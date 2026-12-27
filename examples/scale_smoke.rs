@@ -194,6 +194,29 @@ impl Frame {
             .save(path)?;
         Ok(())
     }
+    // Both controls sit on the same line in the plain HTML fixture. The
+    // block margins above them change the row, even at a fixed scale.
+    // Locate both painted borders before sending independent X11 input.
+    fn form_row(&self, scale: u16) -> Result<i16> {
+        let px = |n| physical(n, scale) as usize;
+        if usize::from(self.width) <= px(320) || usize::from(self.height) <= px(93) {
+            return Err("fixture viewport too small for form".into());
+        }
+        let mut edges = (px(64)..usize::from(self.height) - px(29)).filter(|&y| {
+            [100, 150, 200]
+                .iter()
+                .all(|&x| matches!(self.pixel(px(x), y), 0x888888 | 0x277453))
+                && [250, 280, 320]
+                    .iter()
+                    .all(|&x| self.pixel(px(x), y) == 0x888888)
+        });
+        let top = edges.next().ok_or("form controls not painted")?;
+        let bottom = edges.next_back().ok_or("missing lower form border")?;
+        if !(px(16)..=px(26)).contains(&(bottom - top)) {
+            return Err(format!("unexpected form borders at {top}..{bottom}").into());
+        }
+        Ok((top + bottom).div_ceil(2) as i16)
+    }
     fn sharp_two_x_text(&self, logical_rect: (usize, usize, usize, usize)) {
         let (x, y, w, h) = logical_rect;
         let varied = (y..y + h)
@@ -568,7 +591,8 @@ impl<'a> Browser<'a> {
     fn journey(&self) -> Result<()> {
         self.navigate("/")?;
         let events = self.applied_event_count()?;
-        self.click(100, 196)?;
+        let row = self.frame()?.form_row(self.scale)?;
+        self.button(physical(100, self.scale), row, 1)?;
         // The field click uses the retained worker even on this script-free
         // fixture. Wait for its actual completion before submitting another
         // activation; fixed input delays can outrun a large native repaint.
@@ -577,7 +601,7 @@ impl<'a> Browser<'a> {
         })?;
         self.text(&format!("scale{}", self.scale))?;
         let count = self.loaded_count()?;
-        self.click(90, 243)?;
+        self.button(physical(280, self.scale), row, 1)?;
         self.loaded_after(count, "Local fixture results")?;
         // Locate the actual rendered blue link, then deliver independent X11 input.
         let frame = self.frame()?;
@@ -586,7 +610,7 @@ impl<'a> Browser<'a> {
             ..usize::from(frame.height) - physical(29, self.scale) as usize
         {
             for x in 0..usize::from(frame.width) - 20 {
-                if frame.pixel(x, y) == 0x174ea6 {
+                if frame.pixel(x, y) == 0x0000ee {
                     bounds = Some(match bounds {
                         None => (x, y, x, y),
                         Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
@@ -732,9 +756,10 @@ fn main() -> Result<()> {
     let mut browser = Browser::start(&display, &payload, &scratch, "system-dpi")?;
     browser.wait_scale(200)?;
     let frame = browser.settled()?;
-    frame.sharp_two_x_text((206, 22, 200, 20));
-    frame.sharp_two_x_text((32, 132, 300, 30));
     frame.save(&scratch.join("native-200.png"))?;
+    frame.sharp_two_x_text((206, 22, 200, 20));
+    // Sample the heading, above the collapsible paragraph margin.
+    frame.sharp_two_x_text((32, 96, 300, 30));
     browser.journey()?;
     browser.cdp_journey(&scratch)?;
     display.dpi("120")?;
@@ -916,6 +941,33 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn form_requires_both_controls_on_a_common_row_at_native_scale() {
+        for (scale, y) in [(100, 204), (125, 188), (200, 188)] {
+            let width = physical(360, scale) as usize;
+            let height = physical(300, scale) as usize;
+            let mut frame = Frame {
+                width: width as u16,
+                height: height as u16,
+                bytes: vec![255; width * height * 4],
+            };
+            let border = |frame: &mut Frame, left, right, color: u32| {
+                for edge in [y, y + 20] {
+                    for x in physical(left, scale)..physical(right, scale) {
+                        let i = (physical(edge, scale) as usize * width + x as usize) * 4;
+                        frame.bytes[i..i + 4].copy_from_slice(&color.to_le_bytes());
+                    }
+                }
+            };
+            border(&mut frame, 62, 239, 0x277453);
+            assert!(frame.form_row(scale).is_err());
+            border(&mut frame, 239, 341, 0x888888);
+            assert_eq!(frame.form_row(scale).unwrap(), physical(y + 10, scale));
+            border(&mut frame, 62, 239, 0x888888);
+            assert_eq!(frame.form_row(scale).unwrap(), physical(y + 10, scale));
+        }
+    }
 
     fn trace(executed: usize) -> String {
         format!(
