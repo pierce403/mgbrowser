@@ -541,11 +541,11 @@ impl PageRealm {
             }
             self.listeners_at(id, *owner, true, 1, errors);
         }
-        if !self.runtime.is_fatal() && !self.host.events[id].stopped {
-            self.listeners_at(id, path[0], true, 2, errors);
-            if !self.runtime.is_fatal() && !self.host.events[id].immediate {
-                self.listeners_at(id, path[0], false, 2, errors);
+        for capture in [true, false] {
+            if self.runtime.is_fatal() || self.host.events[id].stopped {
+                break;
             }
+            self.listeners_at(id, path[0], capture, 2, errors);
         }
         for owner in &path[1..len] {
             if self.runtime.is_fatal() || self.host.events[id].stopped {

@@ -1653,9 +1653,9 @@ pub(super) fn dispatch_modern_event(
                 context,
             ));
         }
+        // A caller may have stopped this event before dispatch. Clear the
+        // stop flags with the rest of the dispatch state at the end.
         ev.dispatching = true;
-        ev.stopped = false;
-        ev.immediate = false;
         ev.target = Some(target);
         ev.current = None;
         ev.phase = 0;
@@ -1692,30 +1692,22 @@ pub(super) fn dispatch_modern_event(
                 context,
             )?;
         }
-        // 2. At-target phase
-        if !state(context).borrow().modern_events[mevent_id].stopped {
+        // Both invocations use AT_TARGET, even for a non-bubbling event.
+        // Stopping propagation in capture skips the second invocation.
+        for capture in [true, false] {
+            if state(context).borrow().modern_events[mevent_id].stopped {
+                break;
+            }
             dispatch_modern_at(
                 mevent_id,
                 path[0],
                 &event_type,
-                true,
+                capture,
                 2,
                 cancelable,
                 &wrapper,
                 context,
             )?;
-            if !state(context).borrow().modern_events[mevent_id].immediate {
-                dispatch_modern_at(
-                    mevent_id,
-                    path[0],
-                    &event_type,
-                    false,
-                    2,
-                    cancelable,
-                    &wrapper,
-                    context,
-                )?;
-            }
         }
         // 3. Bubbling phase
         if bubbles {

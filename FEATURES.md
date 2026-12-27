@@ -784,6 +784,12 @@ See [the process-v1 profile](docs/BOA.md) and the preserved
 JSPLAN exit gates, JIT, full Test262 and browser framework compatibility remain
 open. Exact release and public-installer receipts belong in the dated work log.
 
+The [retained interaction tests](docs/PAGE_SESSIONS.md) run the same
+click and submit cases in separate original and Boa engines. A target
+capture listener can stop the next group of listeners without canceling
+the default action. The `target_capture_stop` tests also check modern
+synthetic events with and without bubbling, including redispatch.
+
 ### Test Criteria
 
 - [x] Pinned selected Test262 baseline and explicit full/profile denominators,

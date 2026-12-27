@@ -277,3 +277,7 @@
   the content and its aligned peer together. Include a second legend,
   an ordinary heading and an empty fieldset to identify which box
   supplies the baseline.
+- 2026-12-27: Test stopPropagation at the target in capture as well
+  as in non-capture. The reported phase is the same, but these are
+  separate listener groups. Put a canceling handler in the second
+  group and check whether the link or form keeps its default action.

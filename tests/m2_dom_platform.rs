@@ -824,3 +824,70 @@ fn fieldset_baseline_live_legend_changes_realign_the_peer() {
     );
     assert_eq!(text_of(&reply, "#out"), "20:0:34:0:20");
 }
+
+#[test]
+fn target_capture_stop_distinguishes_bubbling_and_nonbubbling_dispatch() {
+    for bubbles in [false, true] {
+        let html = r#"<!doctype html><body><div id="parent"><button id="target"></button></div>
+    <p id="out"></p><script>
+    const p = document.getElementById('parent'), t = document.getElementById('target');
+    const results = [];
+    const bubbles = BUBBLES;
+    for (const mode of ['stopPropagation', 'stopImmediatePropagation', 'cancelBubble', 'none']) {
+        const kind = mode + bubbles, log = [];
+        const event=new Event(kind,{bubbles, cancelable:true});
+        p.addEventListener(kind,e=>log.push('C'+e.eventPhase),true);
+        t.addEventListener(kind,e=>{
+          log.push('A'+e.eventPhase);
+          if (mode==='cancelBubble') e.cancelBubble=true;
+          else if(mode!=='none') e[mode]();
+        },{capture:true,once:true});
+        t.addEventListener(kind,e=>log.push('B'+e.eventPhase),true);
+        t.addEventListener(kind,e=>{log.push('D'+e.eventPhase);e.preventDefault();});
+        p.addEventListener(kind,e=>log.push('P'+e.eventPhase));
+        for(let i=0;i<2;++i) {
+          const ok=t.dispatchEvent(event);
+          if (event.cancelBubble || event.currentTarget !== null || event.eventPhase !== 0 ||
+              event.defaultPrevented === ok) throw 'dispatch cleanup';
+          results.push(log.splice(0).join('')+'/'+ok);
+        }
+    }
+    document.getElementById('out').textContent=results.join(' ');
+    </script>"#
+            .replace("BUBBLES", &bubbles.to_string());
+        let (_, reply) = start(&html);
+        let outer = if bubbles { "P3" } else { "" };
+        let second = format!("C1B2D2{outer}/false");
+        assert_eq!(
+            text_of(&reply, "#out"),
+            format!(
+                "C1A2B2/true {second} C1A2/true {second} C1A2B2/true {second} C1A2B2D2{outer}/false {second}"
+            )
+        );
+    }
+}
+
+#[test]
+fn target_capture_stop_before_dispatch_clears_only_after_dispatch() {
+    let (_, reply) = start(
+        r#"<!doctype html><body><p id="out"></p><script>
+    const out=document.getElementById('out'),results=[];
+    for(const method of ['stopPropagation','stopImmediatePropagation']) {
+        const event=new Event(method);
+        const calls=[];
+        out.addEventListener(method,e=>calls.push('C'),true);
+        out.addEventListener(method,e=>calls.push('T'));
+        event[method]();
+        for(let i=0;i<2;++i) {
+            out.dispatchEvent(event);
+            results.push(calls.join('')+'/'+event.cancelBubble+'/'+(event.target===out));
+        }
+    }
+    out.textContent=results.join(' ');
+    </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "/false/true CT/false/true /false/true CT/false/true"
+    );
+}

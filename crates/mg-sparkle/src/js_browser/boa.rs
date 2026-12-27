@@ -4679,11 +4679,11 @@ impl BoaPageRealm {
             }
             self.listeners_at(id, *owner, true, 1, errors);
         }
-        if !self.engine.is_fatal() && !self.state.borrow().host.events[id].stopped {
-            self.listeners_at(id, path[0], true, 2, errors);
-            if !self.engine.is_fatal() && !self.state.borrow().host.events[id].immediate {
-                self.listeners_at(id, path[0], false, 2, errors);
+        for capture in [true, false] {
+            if self.engine.is_fatal() || self.state.borrow().host.events[id].stopped {
+                break;
             }
+            self.listeners_at(id, path[0], capture, 2, errors);
         }
         for owner in &path[1..length] {
             if self.engine.is_fatal() || self.state.borrow().host.events[id].stopped {

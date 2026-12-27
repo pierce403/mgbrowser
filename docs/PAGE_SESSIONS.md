@@ -75,6 +75,16 @@ lifetime bounds; this is not full DOM ephemeron GC. See [BOA.md](BOA.md).
   have distinct effects. Only a property handler returning literal false cancels
   through its return value. Ordinary callback errors are reported and other
   listeners continue; latched runtime failure stops callbacks and defaults.
+- The target receives separate capture and non-capture
+  [listener invocations](https://dom.spec.whatwg.org/#concept-event-listener-invoke).
+  Both report phase 2. A capture listener calling `stopPropagation()`
+  allows the other capture listeners on that target to run, then skips
+  the non-capture invocation and ancestors. `stopImmediatePropagation()`
+  also stops the remaining capture listeners. Neither method cancels
+  a click or submit default on its own. The modern DOM path honors
+  stop flags set before `dispatchEvent()` and clears them after
+  [dispatch](https://dom.spec.whatwg.org/#concept-event-dispatch),
+  including when the event does not bubble.
 - Clicking a submit button delivers click and then, if uncanceled, submit in one
   transaction. Enter activates the default submit button where available.
   Submit targets the form and exposes submitter. The parent constructs the real
