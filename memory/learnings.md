@@ -209,3 +209,6 @@
   second click. A worker's node arena omits the original doctype, and a
   native edit must project in the page's original scripting mode to keep
   visible `noscript` content.
+- 2026-12-26: A flattened range from a flex or grid participant list can
+  span several sources under one `display: contents` child. Test baseline
+  alignment as well as normal paint. Index the same flattened list in both.

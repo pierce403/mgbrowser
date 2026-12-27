@@ -931,3 +931,130 @@ fn plain_html_keeps_readable_text_when_layout_rejects_a_long_word() {
     assert_eq!(fallback.text_runs, fragment.text_runs);
     assert!(!fallback.text_runs.is_empty());
 }
+
+#[test]
+fn anonymous_flex_runs_split_at_out_of_flow_boxes_without_allocating_them_space() {
+    for (between, split) in [
+        ("<span style='display:none'></span>", false),
+        ("<span style='display:contents'></span>", false),
+        (
+            "<span style='position:absolute;width:70px;height:80px'></span>",
+            true,
+        ),
+        ("<span style='position:fixed'></span>", true),
+        (
+            "<span style='position:absolute;display:none'></span>",
+            false,
+        ),
+        (
+            "<span style='display:contents'><b style='position:absolute'></b></span>",
+            true,
+        ),
+        (
+            "<b style='position:fixed'></b> <i style='position:absolute'></i>",
+            true,
+        ),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div id=wrap style='display:flex;flex-direction:column;gap:7px;line-height:24px'>\
+                 First {between}last</div>"
+            ),
+            180,
+            120,
+        );
+        let first = frame
+            .text_runs
+            .iter()
+            .find(|run| run.text.contains("First"))
+            .unwrap();
+        let last = frame
+            .text_runs
+            .iter()
+            .find(|run| run.text.contains("last"))
+            .unwrap();
+        assert_eq!(last.y - first.y, if split { 31 } else { 0 }, "{between}");
+        assert_eq!(
+            box_of(&doc, &frame, "#wrap").height,
+            if split { 55 } else { 24 },
+            "{between}"
+        );
+    }
+}
+
+#[test]
+fn anonymous_items_use_flattened_text_sources_for_baselines() {
+    let (_, frame) = render_html(
+        "<div style='display:flex;align-items:baseline;gap:7px;line-height:24px'>\
+         <span style='display:contents'>Start<i style='position:absolute'></i>End</span></div>",
+        180,
+        80,
+    );
+    let start = frame
+        .text_runs
+        .iter()
+        .find(|run| run.text == "Start")
+        .unwrap();
+    let end = frame
+        .text_runs
+        .iter()
+        .find(|run| run.text == "End")
+        .unwrap();
+    assert_eq!(start.y, end.y);
+    assert!((end.x - start.x - start.width as i32 - 7).abs() <= 1);
+}
+
+#[test]
+fn anonymous_grid_text_uses_rows_only_for_visible_sequences() {
+    for (between, gap) in [
+        ("<span style='display:none'>ignored</span>", 0),
+        (
+            "<span style='position:absolute;width:90px;height:75px'></span>",
+            29,
+        ),
+        (
+            "<span style='position:fixed'></span> \n <span style='position:absolute'></span>",
+            29,
+        ),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div id=grid style='display:grid;row-gap:9px;line-height:20px'>\
+                 First {between}last</div>"
+            ),
+            200,
+            120,
+        );
+        let y = |text| {
+            frame
+                .text_runs
+                .iter()
+                .find(|run| run.text == text)
+                .unwrap()
+                .y
+        };
+        assert_eq!(y("last") - y("First"), gap, "{between}");
+        assert_eq!(box_of(&doc, &frame, "#grid").height as i32, 20 + gap);
+    }
+}
+
+#[test]
+fn anonymous_text_separator_does_not_count_against_the_flex_item_limit() {
+    // Exactly 512 in-flow sources. Only the two text runs have nonzero sizes.
+    let (_, frame) = render_html(
+        &format!(
+            "<div style='display:flex'>{}one<b style='position:absolute'></b>two</div>",
+            "<i></i>".repeat(510)
+        ),
+        200,
+        100,
+    );
+    assert_eq!(
+        frame
+            .text_runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "two"]
+    );
+}

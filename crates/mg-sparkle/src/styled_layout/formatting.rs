@@ -36,6 +36,11 @@ enum Kind {
     Anonymous { start: usize, end: usize },
 }
 
+struct Source {
+    node: usize,
+    split_before: bool,
+}
+
 struct Slot {
     node: usize,
     kind: Kind,
@@ -73,7 +78,7 @@ impl Slot {
 struct Adapter<'l, 'a, 'c> {
     layout: &'l mut Layout<'a, 'c>,
     slots: Vec<Slot>,
-    sources: Vec<usize>,
+    sources: Vec<Source>,
     depth: usize,
     charge: usize,
     parent_size: (Option<f32>, Option<f32>),
@@ -428,22 +433,18 @@ fn participants(
             return false;
         }
         let style = &layout.styles[child];
-        if style.display == Display::None
-            || matches!(style.layout.position, Position::Absolute | Position::Fixed)
-        {
+        if style.display == Display::None {
             continue;
         }
-        if style.display == Display::Contents && layout.document.nodes[child].tag != "#text" {
+        let positioned = matches!(style.layout.position, Position::Absolute | Position::Fixed);
+        let node = &layout.document.nodes[child];
+        if !positioned && style.display == Display::Contents && node.tag != "#text" {
             if !participants(layout, child, depth + 1, visit) {
                 return false;
             }
-        } else {
-            let node = &layout.document.nodes[child];
-            let text = node.tag == "#text";
-            if !visit(child, text, if text { node.text.len() } else { 0 }) {
-                layout.fail(id, "formatting participant count bound exceeded");
-                return false;
-            }
+        } else if !visit(child, positioned, node.text.len()) {
+            layout.fail(id, "formatting participant count bound exceeded");
+            return false;
         }
     }
     true
@@ -498,8 +499,8 @@ fn run_inner<const EMIT: bool>(
     }
     let mut count = 0usize;
     let mut text_bytes = 0usize;
-    if !participants(layout, id, depth + 1, &mut |_, _, bytes| {
-        count += 1;
+    if !participants(layout, id, depth + 1, &mut |_, positioned, bytes| {
+        count += usize::from(!positioned);
         text_bytes = text_bytes.saturating_add(bytes);
         count <= MAX_ITEMS
     }) {
@@ -527,8 +528,18 @@ fn run_inner<const EMIT: bool>(
         invalid: Cell::new(false),
     };
     adapter.sources.reserve_exact(count);
-    if !participants(adapter.layout, id, depth + 1, &mut |node, _, _| {
-        adapter.sources.push(node);
+    // Out-of-flow boxes separate adjacent text runs but consume no
+    // flex/grid track, item or gap. Hidden nodes generate no box.
+    let mut split = false;
+    if !participants(adapter.layout, id, depth + 1, &mut |node, positioned, _| {
+        if positioned {
+            split = true;
+        } else {
+            adapter.sources.push(Source {
+                node,
+                split_before: std::mem::take(&mut split),
+            });
+        }
         true
     }) {
         return None;
@@ -546,14 +557,15 @@ fn run_inner<const EMIT: bool>(
     adapter.slots.push(root);
     let mut index = 0;
     while index < adapter.sources.len() {
-        let node = adapter.sources[index];
+        let node = adapter.sources[index].node;
         if adapter.layout.document.nodes[node].tag == "#text" {
             let start = index;
             let mut visible = false;
             while index < adapter.sources.len()
-                && adapter.layout.document.nodes[adapter.sources[index]].tag == "#text"
+                && (index == start || !adapter.sources[index].split_before)
+                && adapter.layout.document.nodes[adapter.sources[index].node].tag == "#text"
             {
-                visible |= adapter.layout.document.nodes[adapter.sources[index]]
+                visible |= adapter.layout.document.nodes[adapter.sources[index].node]
                     .text
                     .chars()
                     .any(|ch| !is_css_space(ch));
@@ -1015,7 +1027,7 @@ impl Adapter<'_, '_, '_> {
         let mut tokens = Vec::new();
         for source in start..end {
             self.layout
-                .tokens(self.sources[source], &mut tokens, self.depth + 1);
+                .tokens(self.sources[source].node, &mut tokens, self.depth + 1);
         }
         (!self.failed()).then_some(tokens)
     }
@@ -1761,12 +1773,9 @@ impl LayoutPartialTree for Adapter<'_, '_, '_> {
                                 tree.depth + 1,
                             ),
                             Kind::Anonymous { start, end } => {
-                                let children = tree.layout.document.nodes[tree.slots[0].node]
-                                    .children[start..end]
-                                    .to_vec();
-                                children.into_iter().find_map(|child| {
+                                tree.sources[start..end].iter().find_map(|source| {
                                     tree.layout.first_baseline(
-                                        child,
+                                        source.node,
                                         output.size.width,
                                         tree.depth + 1,
                                     )

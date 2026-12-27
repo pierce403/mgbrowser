@@ -1278,6 +1278,14 @@ ratio transfers its height using the declared sizing box. The flex tests in
 capped, nested and stretched boxes. This covers horizontal writing and does
 not establish general intrinsic sizing or vertical layout.
 
+In flex and grid containers, consecutive text forms one anonymous item.
+An absolutely positioned or fixed box starts a new text sequence without
+taking a track or gap of its own. Hidden boxes and empty `display: contents`
+wrappers leave the sequence intact. The baseline calculation follows the
+same flattened sources as paint. The `anonymous_*` visual parity tests cover
+position, gaps, hidden and whitespace-only items, baselines and the 512
+in-flow source boundary.
+
 Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
 
 ### Test Criteria
