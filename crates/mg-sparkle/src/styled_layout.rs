@@ -314,8 +314,35 @@ fn rounded_background_box(
 }
 
 impl Rect {
+    fn border_edges(self, b: [f32; 4]) -> [Self; 4] {
+        [
+            Rect { h: b[0], ..self },
+            Rect {
+                x: self.x + self.w - b[1],
+                w: b[1],
+                ..self
+            },
+            Rect {
+                y: self.y + self.h - b[2],
+                h: b[2],
+                ..self
+            },
+            Rect { w: b[3], ..self },
+        ]
+    }
+
+    // Round the two absolute edges independently, as in Taffy. Keep
+    // fractional dimensions for measuring and laying out descendants.
+    fn pixel_aligned(self) -> Self {
+        let (x, y) = (self.x.round(), self.y.round());
+        Self {
+            x,
+            y,
+            w: (self.x + self.w).round() - x,
+            h: (self.y + self.h).round() - y,
+        }
+    }
     /// Match software paint's logical-edge contract for explicit clip paths.
-    /// Keep the historical unclipped layout/hit rounding otherwise unchanged.
     fn paint_edges(self) -> Self {
         Self {
             x: self.x.round(),
@@ -373,6 +400,14 @@ struct Scene {
 }
 
 impl Scene {
+    fn for_styles(styles: &[ComputedStyle]) -> Self {
+        let mut scene = Self::default();
+        if styles.iter().any(|s| s.transform.is_some()) {
+            scene.node_scales = vec![(1.0, 1.0); styles.len()];
+        }
+        scene
+    }
+
     // Explicit block heights can be smaller than their visible contents. Keep
     // that laid-out overflow reachable even when html/body has height:100%.
     fn scroll_height(&self, height: f32) -> f32 {
@@ -705,10 +740,10 @@ pub(crate) fn compute_boxes(
         document,
         fonts,
         controls: &controls,
+        scene: Scene::for_styles(&styles),
         styles,
         viewport,
         viewport_overflow,
-        scene: Scene::default(),
         intrinsic: HashMap::new(),
         content_intrinsic_cache: HashMap::new(),
         content_height_cache: HashMap::new(),
@@ -832,10 +867,10 @@ pub(crate) fn render_scaled_profiled(
         document,
         fonts,
         controls,
+        scene: Scene::for_styles(&styles),
         styles,
         viewport,
         viewport_overflow,
-        scene: Scene::default(),
         intrinsic: HashMap::new(),
         content_intrinsic_cache: HashMap::new(),
         content_height_cache: HashMap::new(),
@@ -1939,6 +1974,27 @@ fn viewport_overflow_node(document: &Document, styles: &[ComputedStyle]) -> Opti
 }
 
 impl Layout<'_, '_> {
+    // Structural border boxes retain fractions for layout and transforms.
+    // An ancestor scale can enlarge even a subpixel box into visible content.
+    fn visual_rect(&self, mut id: usize, r: Rect) -> Rect {
+        if [r.x, r.y, r.w, r.h].iter().all(|v| v.fract() == 0.0) {
+            return r;
+        }
+        if self.scene.node_scales.is_empty() {
+            return r.pixel_aligned();
+        }
+        for _ in 0..=MAX_DEPTH {
+            if self.styles[id].has_transform {
+                break;
+            }
+            if id == 0 {
+                return r.pixel_aligned();
+            }
+            id = self.document.nodes[id].parent;
+        }
+        r
+    }
+
     fn prepare_replaced_nodes(&mut self) {
         self.replaced_nodes.resize(self.document.nodes.len(), false);
         for id in 0..self.document.nodes.len() {
@@ -2053,6 +2109,23 @@ impl Layout<'_, '_> {
         self.failure.get_or_insert((node, reason));
         self.exhausted = true;
     }
+    fn scaled_border(&self, id: usize) -> ((f32, f32), [f32; 4]) {
+        let s = &self.styles[id];
+        let (sx, sy) = self
+            .scene
+            .node_scales
+            .get(id)
+            .copied()
+            .unwrap_or((1.0, 1.0));
+        let b = [
+            s.border_width[0] * sy,
+            s.border_width[1] * sx,
+            s.border_width[2] * sy,
+            s.border_width[3] * sx,
+        ];
+        ((sx, sy), b)
+    }
+
     /// Overflow clips descendants at the padding edge. An unconstrained axis
     /// remains unbounded within this renderer's finite coordinate envelope.
     fn clip_for(&self, id: usize, r: Rect) -> Option<Rect> {
@@ -2066,18 +2139,7 @@ impl Layout<'_, '_> {
         if !x && !y {
             return None;
         }
-        let (sx, sy) = self
-            .scene
-            .node_scales
-            .get(id)
-            .copied()
-            .unwrap_or((1.0, 1.0));
-        let b = [
-            s.border_width[0] * sy,
-            s.border_width[1] * sx,
-            s.border_width[2] * sy,
-            s.border_width[3] * sx,
-        ];
+        let (_, b) = self.scaled_border(id);
         Some(Rect {
             x: if x { r.x + b[3] } else { -MAX_EXTENT },
             y: if y { r.y + b[0] } else { -MAX_EXTENT },
@@ -2105,18 +2167,7 @@ impl Layout<'_, '_> {
         if !x || !y {
             return None;
         }
-        let (sx, sy) = self
-            .scene
-            .node_scales
-            .get(id)
-            .copied()
-            .unwrap_or((1.0, 1.0));
-        let b = [
-            s.border_width[0] * sy,
-            s.border_width[1] * sx,
-            s.border_width[2] * sy,
-            s.border_width[3] * sx,
-        ];
+        let ((sx, sy), b) = self.scaled_border(id);
         Some(resolve_rounded_rect_scaled(s, r, (sx, sy)).inset(b))
     }
 
@@ -2126,12 +2177,10 @@ impl Layout<'_, '_> {
         r: Rect,
     ) -> (Option<Rect>, Option<crate::paint::RoundedRect>) {
         let s = &self.styles[id];
-        let (sx, sy) = self
-            .scene
-            .node_scales
-            .get(id)
-            .copied()
-            .unwrap_or((1.0, 1.0));
+        if s.clip_rect.is_none() && s.clip_path_inset.is_none() {
+            return (None, None);
+        }
+        let ((sx, sy), _) = self.scaled_border(id);
         let mut clip: Option<Rect> = None;
         let mut rounded: Option<crate::paint::RoundedRect> = None;
         if let Some([top, right, bottom, left]) = s.clip_rect
@@ -2553,7 +2602,11 @@ impl Layout<'_, '_> {
             && self.styles[id].pointer_events
             && let Some(action) = self.action(id)
         {
-            if let Action::Link { node, .. } = &action {
+            // Only descendants need to add coverage to a link. The link's
+            // own box already exists and transforms from its raw border.
+            if let Action::Link { node, .. } = &action
+                && *node != id
+            {
                 self.scene.box_for(*node, r);
             }
             self.scene.hit(id, r, action);
@@ -2647,21 +2700,7 @@ impl Layout<'_, '_> {
                 .paint(id, Paint::RoundedDecoration(r, id, padding));
         } else {
             self.scene.paint(id, Paint::Background(r, id, padding));
-            let b = s.border_width;
-            let edges = [
-                Rect { h: b[0], ..r },
-                Rect {
-                    x: r.x + r.w - b[1],
-                    w: b[1],
-                    ..r
-                },
-                Rect {
-                    y: r.y + r.h - b[2],
-                    h: b[2],
-                    ..r
-                },
-                Rect { w: b[3], ..r },
-            ];
+            let edges = r.border_edges(s.border_width);
             for (i, edge) in edges.into_iter().enumerate() {
                 self.scene.paint(id, Paint::Rect(edge, s.border_color[i]));
             }
@@ -3862,26 +3901,29 @@ impl Layout<'_, '_> {
                     h: (h - padding[0] - padding[2]).max(0.0),
                 },
             );
+            let visual = self.visual_rect(id, rect);
             if s.display != Display::TableCell {
-                if let Some(clip) = self.clip_for(id, rect) {
+                if let Some(clip) = self.clip_for(id, visual) {
                     self.scene.clip(children_start, clip);
                 }
-                if let Some(rr) = self.rounded_clip_for(id, rect) {
+                if let Some(rr) = self.rounded_clip_for(id, visual) {
                     self.scene.clip_rounded(children_start, rr);
                 }
             }
-            self.finish_decoration(start, id, rect, padding);
+            self.finish_decoration(start, id, visual, padding);
             self.scene.border_for(id, rect);
             if s.display != Display::TableCell || forced.is_none() {
+                // Ordinary flow exposes the full measured extent, including
+                // fractional text advances. Only paint and hits use visual edges.
                 self.scene.box_for(id, rect);
-                self.hit(id, rect);
+                self.hit(id, visual);
             }
             self.finish_box(id, rect, self_start_mark);
         }
         (width + margin[1] + margin[3], h + margin[0] + margin[2])
     }
     fn finish_box(&mut self, id: usize, r: Rect, start: (usize, usize, usize, usize)) {
-        let (clip, rounded) = self.self_clip_for(id, r);
+        let (clip, rounded) = self.self_clip_for(id, self.visual_rect(id, r));
         if let Some(c) = clip {
             self.scene.clip(start, c);
         }
@@ -3921,23 +3963,8 @@ impl Layout<'_, '_> {
             }
             cursor += 1;
         } else {
-            let b = s.border_width;
-            let rects = [
-                r,
-                Rect { h: b[0], ..r },
-                Rect {
-                    x: r.x + r.w - b[1],
-                    w: b[1],
-                    ..r
-                },
-                Rect {
-                    y: r.y + r.h - b[2],
-                    h: b[2],
-                    ..r
-                },
-                Rect { w: b[3], ..r },
-            ];
-            for (i, rect) in rects.into_iter().enumerate() {
+            let rects = std::iter::once(r).chain(r.border_edges(s.border_width));
+            for (i, rect) in rects.enumerate() {
                 if let Some(Paint::Rect(old, _) | Paint::Background(old, ..)) =
                     self.scene.paints.get_mut(cursor + i)
                 {
@@ -4185,6 +4212,7 @@ impl Layout<'_, '_> {
                     cell_rect
                 };
                 self.scene.box_for(cell, bounds);
+                let cell_rect = self.visual_rect(cell, cell_rect);
                 self.hit(cell, cell_rect);
                 if let Some(clip) = self.self_clip_for(cell, cell_rect).0 {
                     self.scene.clip(mark, clip);
@@ -4209,7 +4237,12 @@ impl Layout<'_, '_> {
                     h: height,
                 };
                 self.scene.border_for(row, row_rect);
-                self.finish_decoration(row_start, row, row_rect, self.styles[row].border_width);
+                self.finish_decoration(
+                    row_start,
+                    row,
+                    self.visual_rect(row, row_rect),
+                    self.styles[row].border_width,
+                );
                 self.scene.box_for(row, row_rect);
             }
             top = (top + height + spacing[1]).min(MAX_EXTENT);
@@ -5448,6 +5481,7 @@ impl Layout<'_, '_> {
     /// sizing; this must not resolve CSS dimensions or add margins a second time.
     fn paint_replaced_allocated(&mut self, id: usize, r: Rect, content: Rect) {
         self.scene.border_for(id, r);
+        let (r, content) = (self.visual_rect(id, r), self.visual_rect(id, content));
         self.decorate(
             id,
             r,
@@ -5691,7 +5725,8 @@ impl Layout<'_, '_> {
             return;
         }
         self.scene.border_for(id, r);
-        self.decorate(id, r, padding);
+        let visual = self.visual_rect(id, r);
+        self.decorate(id, visual, padding);
         let children_start = self.scene.mark();
         let saved_floats = (
             std::mem::take(&mut self.floats),
@@ -5745,15 +5780,113 @@ impl Layout<'_, '_> {
         self.floats = saved_floats.0;
         self.last_float_top = saved_floats.1;
         formatting::record_abspos_children(self, id, content);
-        if let Some(clip) = self.clip_for(id, r) {
+        if let Some(clip) = self.clip_for(id, visual) {
             self.scene.clip(children_start, clip);
         }
-        if let Some(rr) = self.rounded_clip_for(id, r) {
+        if let Some(rr) = self.rounded_clip_for(id, visual) {
             self.scene.clip_rounded(children_start, rr);
         }
-        self.scene.box_for(id, r);
-        self.hit(id, r);
+        self.scene.box_for(id, visual);
+        self.hit(id, visual);
         self.finish_box(id, r, self_start_mark);
+    }
+
+    // Shifted and transformed descendants must reapply the same visual
+    // clips as in-flow children, without rounding containing blocks.
+    fn visual_borders(&self) -> Vec<Option<Rect>> {
+        let mut borders = vec![None; self.document.nodes.len()];
+        for &(node, r) in &self.scene.borders {
+            if let Some(slot) = borders.get_mut(node) {
+                *slot = Some(self.visual_rect(node, r));
+            }
+        }
+        borders
+    }
+
+    fn collect_clips(
+        &self,
+        owner: usize,
+        borders: &[Option<Rect>],
+        viewport_fixed: impl Fn(usize) -> bool,
+    ) -> (Option<Rect>, Vec<crate::paint::RoundedRect>) {
+        let mut clip: Option<Rect> = None;
+        let mut rounded = Vec::new();
+        let mut intersect = |r: Rect| {
+            let r = r.paint_edges();
+            clip = Some(clip.map_or(r, |prev| prev.intersect(r)));
+        };
+        let mut node = owner;
+        loop {
+            if let Some(r) = borders.get(node).copied().flatten() {
+                if node != owner {
+                    if let Some(c) = self.clip_for(node, r) {
+                        intersect(c);
+                    }
+                    rounded.extend(self.rounded_clip_for(node, r));
+                }
+                let (own, mask) = self.self_clip_for(node, r);
+                if let Some(c) = own {
+                    intersect(c);
+                }
+                rounded.extend(mask);
+            }
+            if node == 0 || viewport_fixed(node) {
+                break;
+            }
+            node = self.document.nodes[node].parent;
+            if node == 0 {
+                break;
+            }
+        }
+        (clip, rounded)
+    }
+
+    fn update_paint_clip(
+        &mut self,
+        p: usize,
+        borders: &[Option<Rect>],
+        mut clip: Option<Rect>,
+        mut rounded: Vec<crate::paint::RoundedRect>,
+    ) {
+        let owner = self.scene.paint_nodes[p];
+        if matches!(
+            self.scene.paints[p],
+            Paint::Image(_, ImageSource::Resource(_), None)
+        ) && let Some(own_r) = borders.get(owner).copied().flatten()
+        {
+            let bg_c = own_r.paint_edges();
+            clip = Some(clip.map_or(bg_c, |prev| prev.intersect(bg_c)));
+            if has_nonzero_border_radius(&self.styles[owner]) {
+                let own_parent_w = if owner == 0 {
+                    own_r.w
+                } else {
+                    borders
+                        .get(self.document.nodes[owner].parent)
+                        .copied()
+                        .flatten()
+                        .map_or(self.viewport.width as f32, |r| r.w)
+                };
+                let (_, own_pad) = self.edges(owner, own_parent_w);
+                let ((osx, osy), scaled_bw) = self.scaled_border(owner);
+                let scaled_pad = [
+                    own_pad[0] * osy,
+                    own_pad[1] * osx,
+                    own_pad[2] * osy,
+                    own_pad[3] * osx,
+                ];
+                let outer = resolve_rounded_rect_scaled(&self.styles[owner], own_r, (osx, osy));
+                if let Some(bg_rr) = rounded_background_box(
+                    outer,
+                    scaled_bw,
+                    scaled_pad,
+                    self.styles[owner].background_clip,
+                ) {
+                    rounded.insert(0, bg_rr);
+                }
+            }
+        }
+        self.scene.clips[p] = clip;
+        self.scene.rounded_clips[p] = rounded;
     }
 
     fn apply_sticky_offsets(&mut self, doc_scroll_height: f32) {
@@ -5936,93 +6069,20 @@ impl Layout<'_, '_> {
             }
             // Recompute clips on shifted paints so ancestor overflow clips stay stationary
             // while sticky/descendant clips move with the sticky subtree.
-            let mut updated_borders = vec![None; self.document.nodes.len()];
-            for &(node, br) in &self.scene.borders {
-                if let Some(slot) = updated_borders.get_mut(node) {
-                    *slot = Some(br);
-                }
-            }
+            let borders = self.visual_borders();
             for p in start.0..end.0 {
                 let owner = self.scene.paint_nodes[p];
-                let mut clip: Option<Rect> = None;
-                let mut rrs: Vec<crate::paint::RoundedRect> = Vec::new();
-                // Preserve own background-image rectangular clip and rounded mask if present.
-                if matches!(
-                    self.scene.paints[p],
-                    Paint::Image(_, ImageSource::Resource(_), None)
-                ) && let Some(own_r) = updated_borders.get(owner).copied().flatten()
-                {
-                    let bg_c = own_r.paint_edges();
-                    clip = Some(clip.map_or(bg_c, |prev| prev.intersect(bg_c)));
-                    if has_nonzero_border_radius(&self.styles[owner]) {
-                        let own_parent_w = if owner == 0 {
-                            own_r.w
-                        } else {
-                            updated_borders
-                                .get(self.document.nodes[owner].parent)
-                                .copied()
-                                .flatten()
-                                .map_or(self.viewport.width as f32, |r| r.w)
-                        };
-                        let (_, own_pad) = self.edges(owner, own_parent_w);
-                        let outer = resolve_rounded_rect(&self.styles[owner], own_r);
-                        if let Some(bg_rr) = rounded_background_box(
-                            outer,
-                            self.styles[owner].border_width,
-                            own_pad,
-                            self.styles[owner].background_clip,
-                        ) {
-                            rrs.push(bg_rr);
-                        }
-                    }
-                }
-                if let Some(own_r) = updated_borders.get(owner).copied().flatten() {
-                    let (sc, sr) = self.self_clip_for(owner, own_r);
-                    if let Some(c) = sc {
-                        let c = c.paint_edges();
-                        clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                    }
-                    if let Some(rr) = sr {
-                        rrs.push(rr);
-                    }
-                }
-                let mut anc = if owner == 0 {
-                    0
-                } else {
-                    self.document.nodes[owner].parent
-                };
-                while anc != 0 {
-                    if let Some(ar) = updated_borders.get(anc).copied().flatten() {
-                        if let Some(c) = self.clip_for(anc, ar) {
-                            let c = c.paint_edges();
-                            clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                        }
-                        if let Some(rr) = self.rounded_clip_for(anc, ar) {
-                            rrs.push(rr);
-                        }
-                        let (sc, sr) = self.self_clip_for(anc, ar);
-                        if let Some(c) = sc {
-                            let c = c.paint_edges();
-                            clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                        }
-                        if let Some(rr) = sr {
-                            rrs.push(rr);
-                        }
-                    }
-                    anc = self.document.nodes[anc].parent;
-                }
-                self.scene.clips[p] = clip;
-                self.scene.rounded_clips[p] = rrs;
+                let (clip, rounded) = self.collect_clips(owner, &borders, |_| false);
+                self.update_paint_clip(p, &borders, clip, rounded);
             }
         }
     }
 
     fn apply_transforms(&mut self) {
-        if self.exhausted || !self.styles.iter().any(|s| s.transform.is_some()) {
+        if self.exhausted || self.scene.node_scales.is_empty() {
             return;
         }
         let n = self.document.nodes.len();
-        self.scene.node_scales = vec![(1.0, 1.0); n];
 
         let mut postorder = Vec::new();
         let mut stack = vec![(0usize, false)];
@@ -6231,13 +6291,7 @@ impl Layout<'_, '_> {
             }
         }
 
-        let mut updated_borders = vec![None; n];
-        for &(node, br) in &self.scene.borders {
-            if let Some(slot) = updated_borders.get_mut(node) {
-                *slot = Some(br);
-            }
-        }
-
+        let updated_borders = self.visual_borders();
         type NodeClipEntry = (Option<Rect>, Vec<crate::paint::RoundedRect>);
         let mut node_clips: Vec<Option<NodeClipEntry>> = vec![None; n];
         {
@@ -6258,47 +6312,8 @@ impl Layout<'_, '_> {
                 if !any_transformed[owner] {
                     continue;
                 }
-                let mut clip: Option<Rect> = None;
-                let mut rrs: Vec<crate::paint::RoundedRect> = Vec::new();
-                if let Some(own_r) = updated_borders.get(owner).copied().flatten() {
-                    let (sc, sr) = self.self_clip_for(owner, own_r);
-                    if let Some(c) = sc {
-                        let c = c.paint_edges();
-                        clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                    }
-                    if let Some(rr) = sr {
-                        rrs.push(rr);
-                    }
-                }
-                let mut anc = if owner == 0 || is_viewport_fixed(owner) {
-                    0
-                } else {
-                    self.document.nodes[owner].parent
-                };
-                while anc != 0 {
-                    if let Some(ar) = updated_borders.get(anc).copied().flatten() {
-                        if let Some(c) = self.clip_for(anc, ar) {
-                            let c = c.paint_edges();
-                            clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                        }
-                        if let Some(rr) = self.rounded_clip_for(anc, ar) {
-                            rrs.push(rr);
-                        }
-                        let (sc, sr) = self.self_clip_for(anc, ar);
-                        if let Some(c) = sc {
-                            let c = c.paint_edges();
-                            clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                        }
-                        if let Some(rr) = sr {
-                            rrs.push(rr);
-                        }
-                    }
-                    if is_viewport_fixed(anc) {
-                        break;
-                    }
-                    anc = self.document.nodes[anc].parent;
-                }
-                node_clips[owner] = Some((clip, rrs));
+                node_clips[owner] =
+                    Some(self.collect_clips(owner, &updated_borders, is_viewport_fixed));
             }
         }
 
@@ -6307,53 +6322,7 @@ impl Layout<'_, '_> {
             let Some((clip, base_rrs)) = node_clips.get(owner).and_then(|c| c.as_ref()) else {
                 continue;
             };
-            let mut clip = *clip;
-            let mut rrs = base_rrs.clone();
-            if matches!(
-                self.scene.paints[p],
-                Paint::Image(_, ImageSource::Resource(_), None)
-            ) && let Some(own_r) = updated_borders.get(owner).copied().flatten()
-            {
-                let bg_c = own_r.paint_edges();
-                clip = Some(clip.map_or(bg_c, |prev| prev.intersect(bg_c)));
-                if has_nonzero_border_radius(&self.styles[owner]) {
-                    let own_parent_w = if owner == 0 {
-                        own_r.w
-                    } else {
-                        updated_borders
-                            .get(self.document.nodes[owner].parent)
-                            .copied()
-                            .flatten()
-                            .map_or(self.viewport.width as f32, |r| r.w)
-                    };
-                    let (_, own_pad) = self.edges(owner, own_parent_w);
-                    let (osx, osy) = self
-                        .scene
-                        .node_scales
-                        .get(owner)
-                        .copied()
-                        .unwrap_or((1.0, 1.0));
-                    let bw = self.styles[owner].border_width;
-                    let scaled_bw = [bw[0] * osy, bw[1] * osx, bw[2] * osy, bw[3] * osx];
-                    let scaled_pad = [
-                        own_pad[0] * osy,
-                        own_pad[1] * osx,
-                        own_pad[2] * osy,
-                        own_pad[3] * osx,
-                    ];
-                    let outer = resolve_rounded_rect_scaled(&self.styles[owner], own_r, (osx, osy));
-                    if let Some(bg_rr) = rounded_background_box(
-                        outer,
-                        scaled_bw,
-                        scaled_pad,
-                        self.styles[owner].background_clip,
-                    ) {
-                        rrs.insert(0, bg_rr);
-                    }
-                }
-            }
-            self.scene.clips[p] = clip;
-            self.scene.rounded_clips[p] = rrs;
+            self.update_paint_clip(p, &updated_borders, *clip, base_rrs.clone());
         }
 
         for b in &mut self.scene.boxes {

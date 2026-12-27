@@ -604,3 +604,29 @@ fn viewport_overflow_without_html_keeps_live_links_below_a_short_body() {
     );
     assert_eq!(text_of(&reply, "#out"), "45:100:18|45:100:18|45:100:18");
 }
+
+#[test]
+fn item_edge_rounding_leaves_live_dom_layout_fractional() {
+    let (_, reply) = start(
+        r#"<!doctype html><body style="margin:0">
+        <div id="row" style="display:flex;width:100px">
+          <a style="flex:1;height:20px"></a><a id="link" style="flex:1;height:20px"></a>
+          <a style="flex:1;height:20px"></a>
+        </div>
+        <p id="out"></p>
+        <script>
+            const row = document.getElementById('row');
+            const link = document.getElementById('link');
+            function measure() {
+                const r = link.getBoundingClientRect();
+                return [Math.round(r.x * 100), Math.round(r.width * 100)].join(':');
+            }
+            const before = measure();
+            row.style.width = '101px';
+            const after = measure();
+            row.style.width = '100px';
+            document.getElementById('out').textContent = [before, after, measure()].join('|');
+        </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "3333:3333|3367:3367|3333:3333");
+}

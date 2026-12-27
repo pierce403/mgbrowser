@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 305,
-    "PASS": 644,
+    "FAIL": 298,
+    "PASS": 651,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -995,7 +995,7 @@
       "test": "css/css-flexbox/flex-basis-007.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-basis-008.html"
     },
     {
@@ -1155,7 +1155,7 @@
       "test": "css/css-flexbox/flex-grow-008.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-grow-009.html"
     },
     {
@@ -2091,7 +2091,7 @@
       "test": "css/css-flexbox/flexbox-mbp-horiz-004.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-height-auto-001.html"
     },
     {
@@ -2107,7 +2107,7 @@
       "test": "css/css-flexbox/flexbox-min-height-auto-002c.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-width-auto-001.html"
     },
     {
@@ -2147,7 +2147,7 @@
       "test": "css/css-flexbox/flexbox-overflow-horiz-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-overflow-horiz-002.html"
     },
     {
@@ -2175,7 +2175,7 @@
       "test": "css/css-flexbox/flexbox-overflow-vert-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-overflow-vert-002.html"
     },
     {
@@ -4039,7 +4039,7 @@
       "test": "css/css-flexbox/table-with-float-paint.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-with-infinite-max-intrinsic-width.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "6135dae4ad80fb31acc9e5bd6b555bcf77919fb500c585c8767a76ad453cca12",
+  "source_sha256": "aff16f0202a35f7a96c0b8e303445c01910f732c1d1d32f5548f521735ec31dc",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

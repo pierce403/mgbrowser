@@ -240,3 +240,8 @@
 - 2026-12-27: Pair explicit html/body fixtures with versions omitting
   one or both start tags. An unclipped DOM bounding rectangle can be
   correct while paint, viewport extent and input still lose a link.
+- 2026-12-27: For adjacent proportional allocations, inspect every
+  boundary pixel and count hits on both sides. Painting from rounded
+  origins and hitting from floored origins can disagree even when
+  widths match. Test tiny scaled links with and without a transformed
+  ancestor and check rebuilt clips after sticky or positioned layout.

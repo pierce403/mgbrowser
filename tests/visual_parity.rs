@@ -1865,3 +1865,181 @@ fn viewport_overflow_keeps_an_ordinary_scroll_container_clipped() {
     assert_eq!(pixel(&f, 10, 19) & 0xffffff, 0x008000);
     assert_eq!(pixel(&f, 10, 20) & 0xffffff, 0xffffff);
 }
+
+#[test]
+fn item_edge_rounding_tiles_flex_and_grid_without_overlapping_hits() {
+    for layout in [
+        "display:flex",
+        "display:flex;flex-direction:row-reverse",
+        "display:grid;grid-template-columns:repeat(3,1fr)",
+    ] {
+        for scale in [1., 1.25, 2.] {
+            let doc = parse(
+                &format!(
+                    "<!doctype html><style>body{{margin:0}}a{{height:20px;flex:1 1 0;background:green}}</style>\
+                 <div style='{layout};width:100px'><a id=a href='/a'></a>\
+                 <a id=b href='/b' style='background:blue'></a><a id=c href='/c'></a></div>"
+                ),
+                "https://visual.example/",
+            );
+            let f = render_scaled(
+                &doc,
+                &mut fonts(),
+                Viewport {
+                    width: 160,
+                    height: 80,
+                    scroll: 0,
+                },
+                &Controls::default(),
+                scale,
+            );
+            assert!(
+                f.diagnostics.entries.is_empty(),
+                "{layout} {:?}",
+                f.diagnostics
+            );
+            let mut rects = ["#a", "#b", "#c"].map(|s| box_of(&doc, &f, s));
+            rects.sort_by_key(|r| r.x);
+            assert_eq!(
+                rects.map(|r| (r.x, r.width)),
+                [(0, 33), (33, 34), (67, 33)],
+                "{layout} {scale}"
+            );
+            for x in 0..=100 {
+                let hits = f
+                    .hits
+                    .iter()
+                    .filter(|h| h.x <= x && x < h.x + h.w as i32)
+                    .count();
+                assert_eq!(hits, usize::from(x < 100), "{layout} {x}");
+                let expected = match x {
+                    0..=32 | 67..=99 => 0x008000,
+                    33..=66 => 0x0000ff,
+                    _ => 0xffffff,
+                };
+                let physical = f.canvas.physical_edge(i64::from(x));
+                assert_eq!(
+                    pixel(&f, physical as u32, 5) & 0xffffff,
+                    expected,
+                    "{layout} {scale} {x}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn item_edge_rounding_preserves_partial_rows_and_columns() {
+    for (direction, dimension) in [("row", "width"), ("column", "height")] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='display:flex;flex-direction:{direction};width:100px;height:100px'>\
+             <div style='{dimension}:40px'></div>\
+             <a href='/after' id=link style='flex-basis:60%;background:green'></a></div>"
+            ),
+            160,
+            160,
+        );
+        let r = box_of(&doc, &f, "#link");
+        let (x, y, w, h) = if direction == "row" {
+            (40, 0, 60, 100)
+        } else {
+            (0, 40, 100, 60)
+        };
+        assert_eq!((r.x, r.y, r.width, r.height), (x, y, w, h), "{direction}");
+        assert_eq!(pixel(&f, 99, 99) & 0xffffff, 0x008000);
+        assert_eq!(pixel(&f, 100, 99) & 0xffffff, 0xffffff);
+        assert_eq!(pixel(&f, 99, 100) & 0xffffff, 0xffffff);
+        assert!(
+            f.hits
+                .iter()
+                .any(|hit| (hit.x, hit.y, hit.w, hit.h) == (x, y, w, h))
+        );
+    }
+}
+
+#[test]
+fn item_edge_rounding_keeps_fractional_sizes_for_descendant_layout() {
+    let (doc, f) = render_html(
+        "<div style='display:flex;width:30.25px'><div id=outer style='display:flex;flex:1 1 0'>\
+         <div id=inner style='width:48%;height:20px;background:green'></div>\
+         </div></div>",
+        120,
+        90,
+    );
+    // 48% of 30.25 is 14.52, whereas rounding the parent first gives 14.4.
+    assert_eq!(box_of(&doc, &f, "#inner").width, 15);
+    assert_eq!(box_of(&doc, &f, "#outer").width, 30);
+}
+
+#[test]
+fn item_edge_rounding_keeps_subpixel_geometry_until_transforms() {
+    for (container, link) in [
+        ("", "transform-origin:0 0;transform:scaleX(80)"),
+        ("transform-origin:0 0;transform:scaleX(80)", ""),
+        ("display:flex", "transform-origin:0 0;transform:scaleX(80)"),
+        ("display:flex;transform-origin:0 0;transform:scaleX(80)", ""),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='{container}'><a id=scaled href='/scaled' style='display:block;width:0.25px;\
+                 height:20px;background:green;{link}'></a></div>"
+            ),
+            100,
+            60,
+        );
+        assert_eq!(box_of(&doc, &f, "#scaled").width, 20, "{container} {link}");
+        let h = f.hits.first().expect("scaled link must be clickable");
+        assert_eq!((h.x, h.w), (0, 20), "{container} {link}");
+        assert_eq!(pixel(&f, 19, 5) & 0xffffff, 0x008000, "{container} {link}");
+        assert_eq!(pixel(&f, 20, 5) & 0xffffff, 0xffffff, "{container} {link}");
+    }
+}
+
+#[test]
+fn item_edge_rounding_clips_in_flow_and_positioned_descendants_together() {
+    for extra in ["", "border-radius:2px"] {
+        let (doc, f) = render_html(
+            &format!(
+                "<style>a{{display:block;width:40px;height:10px;background:green}}</style>\
+                 <div style='display:flex;width:30.25px'><div style='flex:1;position:relative;\
+                 height:20px;overflow:hidden;{extra}'><a id=flow href='/flow'></a>\
+                 <a id=abs href='/abs' style='position:absolute;left:0;top:10px'></a></div></div>"
+            ),
+            100,
+            60,
+        );
+        for (id, y) in [("#flow", 5), ("#abs", 15)] {
+            assert_eq!(box_of(&doc, &f, id).width, 30, "{id} {extra}");
+            assert_eq!(pixel(&f, 29, y) & 0xffffff, 0x008000);
+            assert_eq!(pixel(&f, 30, y) & 0xffffff, 0xffffff);
+        }
+        assert_eq!(f.hits.len(), 2);
+        assert!(f.hits.iter().all(|h| (h.x, h.w) == (0, 30)));
+    }
+}
+
+#[test]
+fn item_edge_rounding_reapplies_clips_after_sticky_and_transform_offsets() {
+    for (parent, child) in [
+        ("position:sticky;top:10px", ""),
+        ("", "transform:translateY(10px)"),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='display:flex;width:30.25px;height:80px'>\
+                 <div style='flex:1;height:30px;overflow:hidden;border-radius:2px;{parent}'>\
+                 <a id=link href='/moved' style='display:block;width:40px;height:20px;\
+                 background:green;{child}'></a></div></div>"
+            ),
+            100,
+            90,
+        );
+        let link = box_of(&doc, &f, "#link");
+        assert_eq!((link.y, link.width), (10, 30), "{parent} {child}");
+        assert_eq!(pixel(&f, 29, 15) & 0xffffff, 0x008000);
+        assert_eq!(pixel(&f, 30, 15) & 0xffffff, 0xffffff);
+        assert_eq!(f.hits.len(), 1);
+        assert_eq!((f.hits[0].y, f.hits[0].w), (10, 30));
+    }
+}

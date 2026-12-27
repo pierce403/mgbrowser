@@ -1298,6 +1298,15 @@ same flattened sources as paint. The `anonymous_*` visual parity tests cover
 position, gaps, hidden and whitespace-only items, baselines and the 512
 in-flow source boundary.
 
+Adjacent flex and grid items round each shared edge once in logical
+pixels. Paint, hits and allocated item bounds use those edges. Layout
+and script geometry retain fractional sizes for descendants. Ordinary
+block measurements still cover their full text advances. Transformed
+subtrees retain fractional geometry until the transform is applied.
+The `item_edge_rounding` tests check thirds, partial percentages,
+clipped links and live size changes. General subpixel rasterization
+and transformed track alignment remain open.
+
 In ordinary vertical block flow, adjoining sibling margins use the largest
 positive and most negative values in the group. Empty blocks can continue
 the group across collapsible whitespace and hidden children. A line of
