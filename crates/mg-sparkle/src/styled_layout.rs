@@ -2214,10 +2214,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         let mut clip: Option<Rect> = None;
         let mut rounded: Option<crate::paint::RoundedRect> = None;
         if let Some([top, right, bottom, left]) = s.clip_rect
-            && matches!(
-                s.layout.position,
-                crate::style::Position::Absolute | crate::style::Position::Fixed
-            )
+            && self.absolutely_positioned(id)
         {
             let cx0 = r.x + left.unwrap_or(0.0) * sx;
             let cy0 = r.y + top.unwrap_or(0.0) * sy;
@@ -4317,10 +4314,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         top - y
     }
     fn tokens(&mut self, id: usize, out: &mut Vec<Token>, depth: usize) {
-        if matches!(
-            self.styles[id].layout.position,
-            crate::style::Position::Absolute | crate::style::Position::Fixed
-        ) {
+        if self.absolutely_positioned(id) {
             if out.len() < MAX_OPS {
                 out.push(Token::StaticPos(id));
             }
@@ -4440,10 +4434,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         }
         let s = &self.styles[id];
         if s.layout.float != crate::style::FloatSide::None
-            || matches!(
-                s.layout.position,
-                crate::style::Position::Absolute | crate::style::Position::Fixed
-            )
+            || self.absolutely_positioned(id)
             || matches!(
                 s.display,
                 Display::InlineBlock
@@ -4531,13 +4522,16 @@ impl<'a, 'c> Layout<'a, 'c> {
         )
     }
 
+    fn absolutely_positioned(&self, id: usize) -> bool {
+        use crate::style::Position;
+        matches!(
+            self.styles[id].layout.position,
+            Position::Absolute | Position::Fixed
+        )
+    }
+
     fn hidden_or_out_of_flow(&self, id: usize) -> bool {
-        let style = &self.styles[id];
-        style.display == Display::None
-            || matches!(
-                style.layout.position,
-                crate::style::Position::Absolute | crate::style::Position::Fixed
-            )
+        self.styles[id].display == Display::None || self.absolutely_positioned(id)
     }
 
     // A zero-height box can still contain a line. Carry margins through
@@ -6449,33 +6443,44 @@ impl<'a, 'c> Layout<'a, 'c> {
         let inner_w = (width - p[1] - p[3]).max(0.0);
         let mut y = p[0];
         let mut margins = AdjoiningMargins::default();
-        let collapse = !is_format(self.styles[id].display) && self.floats.is_empty();
+        let display = self.styles[id].display;
+        let collapse = !is_format(display) && self.floats.is_empty();
+        let mut seek_legend = self.document.nodes[id].tag == "fieldset"
+            && matches!(display, Display::Block | Display::InlineBlock);
         for child in self.document.nodes[id].children.clone() {
+            let style = &self.styles[child];
             if self.hidden_or_out_of_flow(child)
-                || self.styles[child].layout.float != crate::style::FloatSide::None
+                || style.layout.float != crate::style::FloatSide::None
             {
                 continue;
             }
-            if self.document.nodes[child].tag != "#text" && is_block(self.styles[child].display) {
+            let tag = self.document.nodes[child].tag.as_str();
+            let height = |layout: &mut Self| {
+                layout
+                    .block_layout::<false>(child, 0.0, 0.0, inner_w, None, None, depth + 1)
+                    .1
+            };
+            if tag != "#text" && is_block(style.display) {
                 let (m, _) = self.edges(child, inner_w);
                 if collapse {
                     y += margins.add(m[0]);
                 }
-                if let Some(b) = self.first_baseline(child, inner_w, depth + 1, export) {
+                // The rendered legend reserves space before the fieldset's
+                // content box. Only the content can supply its first baseline.
+                if seek_legend && tag == "legend" {
+                    seek_legend = false;
+                } else if let Some(b) = self.first_baseline(child, inner_w, depth + 1, export) {
                     return Some(y + m[0] + b);
                 }
-                let (_, h) =
-                    self.block_layout::<false>(child, 0.0, 0.0, inner_w, None, None, depth + 1);
+                let h = height(self);
                 y += h;
                 if collapse {
                     y += self.end_margins(&mut margins, child, m, h);
                 }
-            } else if self.styles[child].display == Display::InlineBlock
-                && self.styles[child].layout.overflow != [crate::style::Overflow::Visible; 2]
+            } else if style.display == Display::InlineBlock
+                && style.layout.overflow != [crate::style::Overflow::Visible; 2]
             {
-                let (_, h) =
-                    self.block_layout::<false>(child, 0.0, 0.0, inner_w, None, None, depth + 1);
-                return Some(y + h.max(0.0));
+                return Some(y + height(self).max(0.0));
             } else if let Some(b) = self.first_baseline(child, inner_w, depth + 1, export) {
                 return Some(y + b);
             }

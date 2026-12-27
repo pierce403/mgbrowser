@@ -2948,3 +2948,145 @@ fn row_basis_reserves_padding_before_sharing_negative_free_space() {
         assert_eq!(pixel(&f, 60, 5) & 0xffffff, 0xffffff);
     }
 }
+
+#[test]
+fn fieldset_baseline_comes_from_content_after_the_rendered_legend() {
+    for (leading, peer_y, body_y) in [
+        ("<legend>Title</legend>", 20, 20),
+        ("", 0, 0),
+        ("<legend hidden>Hidden</legend>", 0, 0),
+        ("<legend style='position:absolute'>Overlay</legend>", 0, 0),
+        ("<legend style='position:fixed'>Overlay</legend>", 0, 0),
+        ("<legend style='visibility:hidden'>Title</legend>", 20, 20),
+        (
+            "<legend style='position:absolute'>Overlay</legend><legend>Title</legend>",
+            20,
+            20,
+        ),
+        ("<legend style='float:left'>Float</legend>", 0, 0),
+        (
+            "<legend style='float:left'>Float</legend><legend>Title</legend>",
+            20,
+            20,
+        ),
+        ("<legend>First<br>Second</legend>", 40, 40),
+        (
+            "<legend hidden>Hidden</legend><legend>Title</legend>",
+            20,
+            20,
+        ),
+        (
+            "<legend>First</legend><legend style='font:16px/16px sans-serif'>Second</legend>",
+            20,
+            36,
+        ),
+        ("<legend></legend>", 0, 0),
+        ("<legend></legend><legend>Second</legend>", 4, 20),
+        ("<legend style='margin-bottom:5px'>Title</legend>", 25, 25),
+        ("<h2>Heading</h2>", 4, 20),
+        ("<div><legend>Nested</legend></div>", 4, 20),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<style>*{{font:16px/16px sans-serif}}legend,h2{{font:20px/20px sans-serif}}</style>\
+                 <div style='display:flex;align-items:baseline'>\
+                 <div id=peer>Peer</div><fieldset style='width:160px'>{leading}\
+                 <div id=body>Content<br>Next</div></fieldset></div>"
+            ),
+            320,
+            100,
+        );
+        assert_eq!(box_of(&doc, &f, "#peer").y, peer_y, "{leading}");
+        assert_eq!(box_of(&doc, &f, "#body").y, body_y, "{leading}");
+    }
+}
+
+#[test]
+fn fieldset_baseline_synthesizes_the_bottom_edge_for_legend_only() {
+    let (doc, f) = render_html(
+        "<style>*{font:16px/16px sans-serif}legend{height:30px}</style>\
+         <div style='display:flex;align-items:baseline'><div id=peer>Peer</div>\
+         <fieldset id=field><legend>Title</legend></fieldset></div>",
+        320,
+        100,
+    );
+    let field = box_of(&doc, &f, "#field");
+    assert_eq!((field.y, field.height), (0, 30));
+    assert_eq!(box_of(&doc, &f, "#peer").y, 14);
+}
+
+#[test]
+fn fieldset_baseline_distinguishes_the_first_and_last_content_lines() {
+    for (display, field_display, content, expected) in [
+        ("flex", "block", "One", 24),
+        ("flex", "block", "One<br>Two", 24),
+        ("block", "inline-block", "One", 24),
+        ("block", "inline-block", "One<br>Two", 40),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<style>#peer{{font:12px/12px sans-serif;display:inline-block}}\
+                 fieldset{{font:16px/16px sans-serif;display:{field_display};width:130px}}\
+                 legend{{font:20px/20px sans-serif}}</style>\
+                 <div style='display:{display};align-items:baseline'>\
+                 <div id=peer>Peer</div><fieldset><legend>Title</legend>{content}</fieldset></div>"
+            ),
+            320,
+            100,
+        );
+        assert_eq!(box_of(&doc, &f, "#peer").y, expected, "{display} {content}");
+    }
+}
+
+#[test]
+fn fieldset_baseline_keeps_link_ink_and_hits_on_the_same_line() {
+    for scale in [1., 1.25, 2.] {
+        let doc = parse(
+            "<!doctype html><style>*{margin:0;padding:0;border:0;font:16px/16px sans-serif}\
+             #row{display:flex;align-items:baseline}legend{font:20px/20px sans-serif}\
+             a{display:block;width:80px;height:16px;background:green}</style>\
+             <div id=row><a id=peer href='/peer'>Peer</a><fieldset><legend>Title</legend>\
+             <a id=body href='/body'>Content</a></fieldset></div>",
+            "https://visual.example/",
+        );
+        let f = render_scaled(
+            &doc,
+            &mut fonts(),
+            Viewport {
+                width: 240,
+                height: 100,
+                scroll: 0,
+            },
+            &Controls::default(),
+            scale,
+        );
+        assert!(f.diagnostics.entries.is_empty(), "{:?}", f.diagnostics);
+        for (sel, x) in [("#peer", 0), ("#body", 80)] {
+            let r = box_of(&doc, &f, sel);
+            assert_eq!(
+                (r.x, r.y, r.width, r.height),
+                (x, 20, 80, 16),
+                "{scale} {sel}"
+            );
+            assert!(
+                f.hits
+                    .iter()
+                    .any(|h| (h.x, h.y, h.w, h.h) == (x, 20, 80, 16))
+            );
+            let column = f.canvas.physical_edge(i64::from(x + 78)) as u32;
+            for (y, color) in [
+                (19, 0xffffff),
+                (20, 0x008000),
+                (35, 0x008000),
+                (36, 0xffffff),
+            ] {
+                let line = f.canvas.physical_edge(y) as u32;
+                assert_eq!(
+                    pixel(&f, column, line) & 0xffffff,
+                    color,
+                    "{scale} {sel} {y}"
+                );
+            }
+        }
+    }
+}

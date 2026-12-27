@@ -793,3 +793,34 @@ fn row_basis_live_style_edits_remeasure_the_same_flex_row() {
     );
     assert_eq!(text_of(&reply, "#out"), "72:38:28:104:72");
 }
+
+#[test]
+fn fieldset_baseline_live_legend_changes_realign_the_peer() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>
+           *{font:16px/16px sans-serif;margin:0;padding:0;border:0}
+           #row{display:flex;align-items:baseline}
+           legend{font:20px/20px sans-serif}
+           </style><body>
+           <div id="row"><div id="peer">Peer</div>
+           <fieldset><legend id="title">Name</legend>Content</fieldset></div>
+           <p id="out"></p>
+           <script>
+             const title = document.getElementById('title');
+             const peer = document.getElementById('peer');
+             function measure() { return peer.getBoundingClientRect().top; }
+             const before = measure();
+             title.style.display = 'none';
+             const hidden = measure();
+             title.style.display = 'block';
+             title.style.height = '34px';
+             const tall = measure();
+             title.style.position = 'absolute';
+             const overlay = measure();
+             title.style.position = 'static';
+             title.style.height = 'auto';
+             document.getElementById('out').textContent = [before, hidden, tall, overlay, measure()].join(':');
+           </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "20:0:34:0:20");
+}

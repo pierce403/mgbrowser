@@ -1099,6 +1099,7 @@
     "css/css-flexbox/empty-flex-box-and-margin-collapsing.html",
     "css/css-flexbox/fieldset-as-item-dynamic.html",
     "css/css-flexbox/fieldset-as-item-overflow.html",
+    "css/css-flexbox/fieldset-baseline-alignment.html",
     "css/css-flexbox/fit-content-item-001.html",
     "css/css-flexbox/flex-001.htm",
     "css/css-flexbox/flex-002.htm",

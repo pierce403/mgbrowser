@@ -1356,6 +1356,13 @@ live overflow and order changes, relative offsets, nested rows and
 clickable labels. Grid, table, vertical writing and full font baseline
 metrics remain separate work.
 
+In an ordinary horizontal fieldset, a leading in-flow block legend
+takes up space before the first content baseline. A flex peer aligns
+to that first line. An inline-block fieldset can align by its last
+content line. The `fieldset_baseline` tests cover repeated and hidden
+legends, live changes, empty content and scaled links. General legend
+placement, blockification and border overlap remain open.
+
 Top and bottom aligned text in an inline element and atomic inline
 margin boxes contribute height without moving their peers' shared
 baseline. The `inline_edge_alignment` checks cover multiple lines,

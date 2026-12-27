@@ -272,3 +272,8 @@
   as its child. A correct final child width can mask a bad contribution
   to the parent, especially when min-width or max-width wins over a
   fixed basis. Include the automatic minimum and an explicit zero.
+- 2026-12-27: For baseline alignment, vary the height of a fieldset's
+  legend separately from its font. A taller caption should advance
+  the content and its aligned peer together. Include a second legend,
+  an ordinary heading and an empty fieldset to identify which box
+  supplies the baseline.

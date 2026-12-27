@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 282,
-    "PASS": 667,
+    "FAIL": 281,
+    "PASS": 668,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -739,7 +739,7 @@
       "test": "css/css-flexbox/fieldset-as-item-overflow.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/fieldset-baseline-alignment.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "60a5497fd6a95ae257bff2c3e8f80d1b0a9ad58497cd087ab48af6b386df2789",
+  "source_sha256": "aa06d4d79494cd745693276b157f2e3d2aa4a34ec587c397e01d0179d436627f",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }
