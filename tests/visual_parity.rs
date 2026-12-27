@@ -1202,3 +1202,62 @@ fn details_disclosure_text_stays_on_the_first_summary_or_implicit_label() {
         }
     }
 }
+
+#[test]
+fn row_cross_size_reaches_min_content_queries_with_percentage_height() {
+    for (direction, height, width) in [("row", 42, 30 + 76), ("row-reverse", 60, 30 + 112)] {
+        for sizing in ["min-content", "max-content", "fit-content"] {
+            let (doc, frame) = render_html(
+                &format!(
+                    "<div id=root style='height:{height}px;width:{sizing};background:green'>\
+                      <div id=row style='display:flex;flex-direction:{direction};height:100%'>\
+                        <div style='width:30px'></div>\
+                        <div id=ratio style='margin:2px 0;aspect-ratio:2/1'></div>\
+                      </div></div>"
+                ),
+                260,
+                150,
+            );
+            for selector in ["#root", "#row"] {
+                assert_eq!(
+                    box_of(&doc, &frame, selector).width,
+                    width,
+                    "{sizing} {direction} {selector}"
+                );
+            }
+            let ratio = box_of(&doc, &frame, "#ratio");
+            assert_eq!((ratio.width, ratio.height), (width - 30, height - 4));
+            assert_eq!(pixel(&frame, width - 1, 0) & 0xffffff, 0x008000);
+        }
+    }
+}
+
+#[test]
+fn row_cross_size_reaches_percentage_canvas_in_stretched_auto_item() {
+    for (attr, expected) in [
+        ("", 120),
+        ("padding:3px;border:2px solid", 110),
+        ("align-self:flex-start", 20),
+        ("height:35px", 70),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div id=row style='display:inline-flex;height:60px'>\
+                 <div id=box style='{attr}'><canvas id=picture width=20 height=10 style='width:auto;height:100%'></canvas></div></div>"
+            ),
+            260,
+            140,
+        );
+        assert_eq!(box_of(&doc, &frame, "#row").width, expected, "{attr}");
+        assert_eq!(box_of(&doc, &frame, "#box").width, expected, "{attr}");
+        assert_eq!(
+            box_of(&doc, &frame, "#picture").width,
+            if attr.starts_with("padding") {
+                100
+            } else {
+                expected
+            },
+            "{attr}"
+        );
+    }
+}

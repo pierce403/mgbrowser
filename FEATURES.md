@@ -1273,10 +1273,13 @@ When a flex basis overrides the item's height, an unresolved percentage
 basis uses content. A definite post-flex size can still resolve percentages.
 A definite basis still respects an automatic minimum capped by a specified
 height. In a single-line row, stretching an item with a preferred aspect
-ratio transfers its height using the declared sizing box. The flex tests in
-`visual_parity` check sizes, positions and painted pixels across explicit,
-capped, nested and stretched boxes. This covers horizontal writing and does
-not establish general intrinsic sizing or vertical layout.
+ratio transfers its height using the declared sizing box. A single-line
+row with definite height keeps that height during min-content measurement.
+Replaced descendants such as a percentage-height canvas can use the
+containing content height to determine their width. The flex tests in
+`visual_parity` and `m2_dom_platform` check positions, pixels and live
+height changes in horizontal writing. General intrinsic sizing and
+vertical layout remain open.
 
 In flex and grid containers, consecutive text forms one anonymous item.
 An absolutely positioned or fixed box starts a new text sequence without

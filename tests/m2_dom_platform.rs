@@ -541,3 +541,24 @@ fn plain_html_computed_defaults_and_geometry_survive_style_changes() {
         "block:8:true:none|none|block:8:true:none"
     );
 }
+
+#[test]
+fn row_cross_size_updates_nested_min_content_width_after_height_changes() {
+    let (_, reply) = start(
+        r#"<!doctype html><body>
+          <div id="shell" style="height:30px;width:min-content">
+            <div style="display:flex;height:100%"><div style="aspect-ratio:2/1"></div></div>
+          </div>
+          <p id="out"></p>
+          <script>
+            const shell = document.getElementById('shell');
+            function measure() { return shell.getBoundingClientRect().width; }
+            const before = measure();
+            shell.style.height = '70px';
+            const after = measure();
+            shell.style.height = '30px';
+            document.getElementById('out').textContent = [before, after, measure()].join(':');
+          </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "60:140:60");
+}

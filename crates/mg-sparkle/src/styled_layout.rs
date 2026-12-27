@@ -2230,7 +2230,7 @@ impl Layout<'_, '_> {
         let size = if self.styles[id].display == Display::None {
             Intrinsic::default()
         } else {
-            self.content_intrinsic(id, depth, true, &self.styles[id].clone(), height)
+            self.content_intrinsic(id, depth, true, &self.styles[id].clone(), height, None)
         };
         if self.exhausted {
             return None;
@@ -3152,7 +3152,7 @@ impl Layout<'_, '_> {
         let s = self.styles[id].clone();
         let (margin, padding) = self.edges(id, 0.);
         let height = ContentHeight::resolve(&s, padding, parent, s.height);
-        let mut result = self.content_intrinsic(id, depth, false, &s, height);
+        let mut result = self.content_intrinsic(id, depth, false, &s, height, parent);
         let edges = margin[1] + margin[3] + padding[1] + padding[3];
         let sizing_edges = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
             padding[1] + padding[3]
@@ -3203,30 +3203,27 @@ impl Layout<'_, '_> {
         natural_replaced: bool,
         s: &ComputedStyle,
         height: ContentHeight,
+        parent_height: Option<f32>,
     ) -> Intrinsic {
         if self.document.nodes[id].tag != "#text" && is_format(s.display) {
-            let min = formatting::run::<false>(
-                self,
-                id,
-                0.0,
-                0.0,
-                taffy::AvailableSpace::MinContent,
-                None,
-                depth + 1,
-            );
-            let max = formatting::run::<false>(
-                self,
-                id,
-                0.0,
-                0.0,
-                taffy::AvailableSpace::MaxContent,
-                if matches!(s.display, Display::Flex | Display::InlineFlex) {
+            // The cross size of a single flex line is definite even under
+            // a min-content query. Keep columns on their one-column minimum.
+            let flex = matches!(s.display, Display::Flex | Display::InlineFlex);
+            let row =
+                flex && matches!(
+                    s.layout.flex_direction,
+                    FlexDirection::Row | FlexDirection::RowReverse
+                ) && s.layout.flex_wrap == FlexWrap::NoWrap;
+            let mut measure = |space, use_height: bool| {
+                let constraint = if use_height {
                     height
                 } else {
                     ContentHeight::default()
-                },
-                depth + 1,
-            );
+                };
+                formatting::run::<false>(self, id, 0., 0., space, constraint, depth + 1)
+            };
+            let min = measure(taffy::AvailableSpace::MinContent, row);
+            let max = measure(taffy::AvailableSpace::MaxContent, flex);
             return match (min, max) {
                 (Some(min), Some(max)) => Intrinsic {
                     min: min.width,
@@ -3264,7 +3261,7 @@ impl Layout<'_, '_> {
             let (w, _) = if natural_replaced {
                 self.natural_replaced_size(id, true)
             } else {
-                self.replaced_size(id, 0.0, None)
+                self.replaced_size(id, 0.0, parent_height)
             };
             Intrinsic { min: w, max: w }
         } else if matches!(s.display, Display::Table | Display::InlineTable)

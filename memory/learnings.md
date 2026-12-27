@@ -216,3 +216,11 @@
   next block's top and the parent's measured height. A zero height alone
   does not mean the box has no line. Check whitespace, hidden children
   and text in a clipped empty-height box separately.
+- 2026-12-27: For a native scale probe on plain HTML, sample text away
+  from collapsible margins. Locate both painted form controls before
+  injecting input. Check the result against the actual rendering at
+  fractional scale. A high DPI frame can contain a completely uniform
+  2× sample because the measured rectangle is blank.
+- 2026-12-27: When a replaced child has a percentage height, intrinsic
+  width can depend on its parent's definite content height. Exercise
+  two live containing heights and return to the first to check caching.
