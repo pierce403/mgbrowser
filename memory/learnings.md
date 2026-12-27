@@ -308,3 +308,8 @@
   MIME and URL filters, the standard and interactive response
   loaders, and actual paint. A direct decode test misses cases
   where the browser never requests the supported resource.
+- 2026-12-27: A fetch order change cannot recover a document
+  image omitted during discovery. Exercise candidate slots
+  separately from requests and bytes. Compare both orders on
+  identical saved inputs, including the rejected resources
+  available for the other order.

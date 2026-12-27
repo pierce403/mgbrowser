@@ -1269,6 +1269,14 @@ F-003.
 
 The documented static MVP HTML/CSS subset supports cascade/inheritance, block and inline flow, wrapped UTF-8 text, box styling and PNG images.
 
+The standard resource loader reserves up to 16 candidates for active
+document images before CSS decorations. After stylesheets it tries
+those images in tree order, followed by fonts, stylesheet images
+and remaining document sources and inline styles. A URL
+shared with a font still follows the font policy. The `document_images`
+tests cover the request and byte caps, data and duplicate references,
+cancellation and the unchanged interactive order.
+
 Responsive image selection recognizes WebP in `picture`, `srcset`
 and URLs that request the format. The standard loader accepts
 WebP bytes served as `image/webp`, `application/binary` or

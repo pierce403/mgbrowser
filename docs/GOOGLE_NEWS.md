@@ -59,20 +59,31 @@ There is no C/C++ codec/layout fallback, downloaded font backend or new JS path.
 
 ## Resource and execution bounds
 
-The loader permits one sheet to consume the existing shared 2 MiB CSS/image
-budget, instead of the old 256 KiB partition. Source order, duplicate charging,
-16 sheets, 32 requests and the 10-second scheduling deadline remain unchanged.
-CSS background-image discovery precedes DOM images and retains the 64-candidate
-bound. Style computation separately admits at most 2 MiB combined CSS/media text
-and 8 MiB owned snapshot data, including expanded grid vectors.
+The standard loader permits one sheet to consume the entire shared
+2 MiB budget. It retains the existing 16 sheets, 32 requests, 64 image
+candidates and 10-second scheduling deadline. Style computation separately
+admits at most 2 MiB combined CSS/media text and 8 MiB owned snapshot data,
+including expanded grid vectors.
 
-Stylesheets remain same-origin, including redirects. Images may cross origins
+Sheets and imports still load first. The standard loader reserves up to 16
+candidate slots for the first active document images in tree order. It tries
+these before fonts and stylesheet images. Remaining document images and
+inline styles then compete in tree order for the rest of the same budget.
+The first group is capped at half the request limit so a long gallery alone
+cannot use all 32 requests before the first font. Duplicates and data URLs
+still occupy candidate slots. A URL shared with a font keeps the font fetch
+and MIME rules, even on failure. Bytes can still run out early. The
+interactive profile retains its previous prefetch and loading order.
+
+In the original v0.9.0 release, stylesheets had to stay same-origin,
+including redirects. Images may cross origins
 only over verified HTTPS; policy runs before each request/redirect connection.
 After the first origin crossing, neither Cookie sending nor Set-Cookie storage
 resumes on that image chain, even if it returns to the page origin. URL userinfo
 is rejected. Same-origin HTTP images on HTTP pages are allowed, but an image
-chain cannot downgrade after HTTPS. No imports, external scripts, downloaded
-fonts or data-URL expansion is included. TLS verification is unchanged.
+chain cannot downgrade after HTTPS. Later releases added bounded imports,
+credential-free foreign HTTPS stylesheets, fonts and data images. This
+reading check keeps scripts disabled. TLS verification is unchanged.
 
 - Layout: 2,000,000 shared work steps, 200,000 scene operations/boxes, depth 256,
   16,384 characters per text node, finite extents bounded to 1,000,000px.

@@ -168,7 +168,25 @@ pub fn load_with_profile_mode(
             .collect();
         loader.prefetch_urls(&linked, policy.max_css, ResourceKind::Stylesheet);
     }
+    let max_candidates = policy.max_requests * 2;
+    let nodes = document.resource_nodes();
+    // Give the first document images a turn before decorations can fill
+    // the list. Stop at half the request limit so a long gallery need
+    // not crowd out every font and background. Keep interactive order.
     let mut image_urls = Vec::new();
+    let mut scanned = 0;
+    if !interactive {
+        for &id in &nodes {
+            scanned += 1;
+            if let Some(src) = document.effective_image_reference(id, 1280.0, 1.0) {
+                image_urls.push((document.base_url.clone(), src));
+                if image_urls.len() == policy.max_requests / 2 {
+                    break;
+                }
+            }
+        }
+    }
+    let content_count = image_urls.len();
     let mut font_urls = Vec::new();
     let mut css_cache = HashMap::<String, StylesheetSource>::new();
     let mut sheet_limit_warned = false;
@@ -229,16 +247,13 @@ pub fn load_with_profile_mode(
         );
     }
     document.stylesheets = out_sheets;
-    let max_candidates = policy.max_requests * 2;
-    for id in document.resource_nodes() {
+    for (index, id) in nodes.into_iter().enumerate() {
         if image_urls.len() == max_candidates {
-            loader.warn(format!(
-                "Image candidate count exceeds {max_candidates}; remaining images are skipped"
-            ));
+            loader.warn(format!("Image candidate limit reached ({max_candidates})"));
             break;
         }
         let node = &document.nodes[id];
-        if matches!(node.tag.as_str(), "img" | "canvas")
+        if index >= scanned
             && let Some(src) = document.effective_image_reference(id, 1280.0, 1.0)
         {
             image_urls.push((document.base_url.clone(), src));
@@ -251,15 +266,22 @@ pub fn load_with_profile_mode(
             }
         }
     }
+    let resolved_fonts: Vec<String> = font_urls
+        .into_iter()
+        .filter_map(|(base, reference)| {
+            let Ok(mut url) = Url::parse(&base).and_then(|base| base.join(reference.trim())) else {
+                loader.warn(format!(
+                    "Invalid font resource URL; skipped: {} at {}",
+                    label(&reference),
+                    label(&base)
+                ));
+                return None;
+            };
+            url.set_fragment(None);
+            Some(url.into())
+        })
+        .collect();
     if interactive {
-        let resolved_fonts: Vec<String> = font_urls
-            .iter()
-            .filter_map(|(b, r)| {
-                let mut u = Url::parse(b).and_then(|b| b.join(r.trim())).ok()?;
-                u.set_fragment(None);
-                Some(u.into())
-            })
-            .collect();
         loader.prefetch_urls(&resolved_fonts, policy.max_font, ResourceKind::Stylesheet);
         let resolved_imgs: Vec<String> = image_urls
             .iter()
@@ -276,20 +298,24 @@ pub fn load_with_profile_mode(
         loader.prefetch_urls(&resolved_imgs, policy.max_image, ResourceKind::Image);
     }
     let mut seen = HashSet::new();
-    for (base, reference) in font_urls {
+    if content_count > 0 {
+        // A URL also used by a font keeps its existing fetch policy and
+        // MIME checks. Only the font pass may claim it, even on failure.
+        seen.extend(resolved_fonts.iter().cloned());
+        load_images(
+            &mut loader,
+            document,
+            &mut seen,
+            image_urls.drain(..content_count),
+        );
+        for url in &resolved_fonts {
+            seen.remove(url);
+        }
+    }
+    for url in resolved_fonts {
         if loader.stopped() {
             break;
         }
-        let Ok(mut url) = Url::parse(&base).and_then(|base| base.join(reference.trim())) else {
-            loader.warn(format!(
-                "Invalid font resource URL; skipped: {} at {}",
-                label(&reference),
-                label(&base)
-            ));
-            continue;
-        };
-        url.set_fragment(None);
-        let url = url.to_string();
         if !seen.insert(url.clone()) {
             continue;
         }
@@ -327,6 +353,27 @@ pub fn load_with_profile_mode(
             },
         );
     }
+    load_images(&mut loader, document, &mut seen, image_urls);
+    loader.compact_warnings();
+    document.resource_warnings = loader.warnings;
+    ResourceLoadProfile {
+        total_ms: started.elapsed().as_secs_f64() * 1000.0,
+        requests: loader.requests,
+        bytes: loader.bytes,
+        timings: loader.timings,
+        deadline: Some(loader.deadline),
+        omitted_warnings: loader.omitted_warnings,
+    }
+}
+
+fn load_images(
+    loader: &mut Loader<'_, impl Fn() -> bool>,
+    document: &mut Document,
+    seen: &mut HashSet<String>,
+    image_urls: impl IntoIterator<Item = (String, String)>,
+) {
+    let policy = loader.policy;
+    let interactive = policy.interactive;
     for (base, reference) in image_urls {
         if loader.stopped() {
             break;
@@ -459,16 +506,6 @@ pub fn load_with_profile_mode(
                 content_type,
             },
         );
-    }
-    loader.compact_warnings();
-    document.resource_warnings = loader.warnings;
-    ResourceLoadProfile {
-        total_ms: started.elapsed().as_secs_f64() * 1000.0,
-        requests: loader.requests,
-        bytes: loader.bytes,
-        timings: loader.timings,
-        deadline: Some(loader.deadline),
-        omitted_warnings: loader.omitted_warnings,
     }
 }
 
@@ -2044,8 +2081,8 @@ mod tests {
                 "text/css; charset=utf-8",
                 "a{background:url(arrow.svg)}",
             ),
-            ("200 OK", "image/svg+xml", "<svg/>"),
             ("200 OK", "image/gif", "GIF89a"),
+            ("200 OK", "image/svg+xml", "<svg/>"),
         ]);
         let html = "<style>a{color:red}</style><link rel=stylesheet href=/theme><style media=screen>a{color:blue}</style><link rel=stylesheet href=/assets/theme.css media=print><img src=/space.gif><img src=/space.gif><script src=/must-not-fetch.js></script>";
         let mut doc = parse(html, &base);
@@ -2074,8 +2111,8 @@ mod tests {
             [
                 "/theme",
                 "/assets/theme.css",
-                "/assets/arrow.svg",
-                "/space.gif"
+                "/space.gif",
+                "/assets/arrow.svg"
             ]
         );
     }
@@ -2216,6 +2253,125 @@ mod tests {
         assert_eq!(doc.stylesheets.len(), 1);
         assert_eq!(doc.stylesheets[0].css, css);
         assert!(doc.resource_warnings.is_empty());
+    }
+
+    #[test]
+    fn document_images_keep_slots_when_css_supplies_the_candidate_limit() {
+        let css = (0..MAX_REQUESTS * 2)
+            .map(|i| format!(".x{i}{{background:url(/tile{i})}}"))
+            .collect::<String>();
+        let (base, worker) = server(vec![("200 OK", "image/gif", "GIF89a"); MAX_REQUESTS]);
+        let data = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+        let mut doc = parse(
+            &format!(
+                "<style>{css}</style><img src='{data}'><img src='{data}'><template><img src=/inert></template>\
+             <img src=/first><img src=/first#part><img src=/second>"
+            ),
+            &base,
+        );
+        let p = load_with_profile(&Session::new(), &mut doc, &base, || false);
+        let paths = worker.join().unwrap();
+        assert_eq!(&paths[..3], ["/first", "/second", "/tile0"]);
+        assert_eq!(paths.last().unwrap(), "/tile29");
+        assert_eq!(p.requests, 32);
+        assert_eq!(doc.resources[data].bytes.len(), 34);
+        assert_eq!(p.bytes, css.len() + 32 * 6 + 34);
+        assert_eq!(doc.resources.len(), 33);
+        assert!(
+            doc.resource_warnings
+                .iter()
+                .any(|w| w.contains("request limit"))
+        );
+    }
+
+    #[test]
+    fn document_images_share_the_last_bytes_with_fonts_and_backgrounds() {
+        let mut css =
+            String::from("@font-face{font-family:f;src:url(/face.ttf)}body{background:url(/tile)}");
+        css.push_str(&" ".repeat(MAX_TOTAL - css.len() - 6));
+        let (base, worker) = server(vec![
+            ("200 OK".to_owned(), "text/css".to_owned(), css),
+            (
+                "200 OK".to_owned(),
+                "image/gif".to_owned(),
+                "GIF89a".to_owned(),
+            ),
+        ]);
+        let mut doc = parse(
+            "<link rel=stylesheet href=/theme><img src=/photo><img src=/last>",
+            &base,
+        );
+        let p = load_with_profile(&Session::new(), &mut doc, &base, || false);
+        assert_eq!(worker.join().unwrap(), ["/theme", "/photo"]);
+        assert_eq!((p.requests, p.bytes), (2, MAX_TOTAL));
+        assert_eq!(doc.resources.len(), 1);
+        assert_eq!(doc.resources[&format!("{base}/photo")].bytes, b"GIF89a");
+        assert!(
+            doc.resource_warnings
+                .iter()
+                .any(|w| w.contains("2 MiB total"))
+        );
+    }
+
+    #[test]
+    fn document_images_on_long_pages_leave_a_turn_for_fonts_and_backgrounds() {
+        let mut responses = vec![("200 OK", "image/gif", "GIF89a"); MAX_REQUESTS];
+        responses[16] = ("200 OK", "font/ttf", "font");
+        let (base, worker) = server(responses);
+        let images = (0..70)
+            .map(|i| format!("<img src=/img{i}>"))
+            .collect::<String>();
+        let mut doc = parse(
+            &format!(
+                "<style>@font-face{{font-family:f;src:url(/font.ttf)}}\
+             body{{background:url(/tile)}}</style>{images}"
+            ),
+            &base,
+        );
+        let p = load_with_profile(&Session::new(), &mut doc, &base, || false);
+        let paths = worker.join().unwrap();
+        assert_eq!(&paths[15..19], ["/img15", "/font.ttf", "/tile", "/img16"]);
+        assert_eq!(paths[31], "/img29");
+        assert_eq!(p.requests, MAX_REQUESTS);
+        assert_eq!(doc.resources.len(), MAX_REQUESTS);
+    }
+
+    #[test]
+    fn document_images_leave_shared_font_urls_to_the_font_loader() {
+        let (base, worker) = server(vec![("200 OK", "font/ttf", "font bytes")]);
+        let html = "<style>@font-face{font-family:f;src:url(/asset.ttf)}\
+                  body{background:url(/asset.ttf)}</style><img src=/asset.ttf#fragment>";
+        let mut doc = parse(html, &base);
+        let p = load_with_profile(&Session::new(), &mut doc, &base, || false);
+        assert_eq!(worker.join().unwrap(), ["/asset.ttf"]);
+        assert_eq!(p.timings[0].kind, "font");
+        assert_eq!(
+            doc.resources[&format!("{base}/asset.ttf")].content_type,
+            "font/ttf"
+        );
+        assert!(doc.resource_warnings.is_empty());
+    }
+
+    #[test]
+    fn document_images_keep_the_interactive_order_and_honor_cancellation() {
+        let (base, worker) = server(vec![
+            ("200 OK", "font/ttf", "font"),
+            (
+                "200 OK",
+                "image/svg+xml",
+                "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>",
+            ),
+        ]);
+        let html = "<style>@font-face{font-family:f;src:url(/face.ttf)}</style><img src=/photo>";
+        let mut doc = parse(html, &base);
+        let aborted = load_with_profile(&Session::new(), &mut doc, &base, || true);
+        assert_eq!((aborted.requests, aborted.bytes), (0, 0));
+        let p = load_with_profile_mode(&Session::new(), &mut doc, &base, || false, true);
+        assert_eq!(worker.join().unwrap(), ["/face.ttf", "/photo"]);
+        assert_eq!(p.requests, 2);
+        assert_eq!(p.timings[0].kind, "font");
+        assert_eq!(p.timings[1].kind, "image");
+        assert_eq!(doc.resources.len(), 2);
     }
 
     #[test]
