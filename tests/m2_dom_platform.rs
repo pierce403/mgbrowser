@@ -562,3 +562,22 @@ fn row_cross_size_updates_nested_min_content_width_after_height_changes() {
     );
     assert_eq!(text_of(&reply, "#out"), "60:140:60");
 }
+
+#[test]
+fn late_body_keeps_document_identity_and_style_updates() {
+    let (_, reply) = start(
+        r#"<!doctype html><html><div id="lead">Lead</div>
+        <body id="page" style="margin:17px"><p id="out"></p>
+        <body id="other" lang="en"><script>
+            const lead = document.getElementById('lead');
+            const page = document.getElementById('page');
+            const left = lead.getBoundingClientRect().x;
+            page.style.margin = '33px';
+            document.getElementById('out').textContent = [
+                document.body === page, lead.parentNode === page, page.getAttribute('lang'),
+                document.querySelectorAll('body').length, left, lead.getBoundingClientRect().x
+            ].join(':');
+        </script></body></html>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "true:true:en:1:17:33");
+}

@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 306,
-    "PASS": 643,
+    "FAIL": 305,
+    "PASS": 644,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3419,7 +3419,7 @@
       "test": "css/css-flexbox/grid-flex-item-006.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/grid-flex-item-007.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "98420a9f83fcbf47b71a0267d604aebc990983626791f656f234c933f48c5a9e",
+  "source_sha256": "5349c851873ffb46c3363ca684e900d1f19ab75469ef88616437e121eada655f",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

@@ -1177,6 +1177,15 @@ MVP scope and Rust dependency boundary; initial versioned fixtures.
 
 Our Rust HTML/DOM/style/layout/paint pipeline draws a local heading, paragraph, and link in both a desktop window and headless output.
 
+The bounded HTML parser places earlier document content under a late
+top-level body without changing existing node IDs. Later body start
+tags can add missing attributes. A body end tag leaves open descendants
+in place. Template contents cannot change the outer body's attributes.
+At the nesting limit the parser keeps the readable prefix in place.
+Fragment and XML paths retain their own rules. The `late_body` tests
+cover parent links, projection, hidden text, layout and live style edits.
+Full HTML tree construction remains open.
+
 ### Test Criteria
 
 - [ ] DOM and layout snapshots match required vertical-slice fixtures.

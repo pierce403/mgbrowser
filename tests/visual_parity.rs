@@ -1590,3 +1590,206 @@ fn table_flex_row_percentages_use_the_grid_without_captions() {
         assert_eq!(box_of(&doc, &frame, "#cap").y, label_y);
     }
 }
+
+#[test]
+fn late_body_matches_an_explicit_body_for_layout_and_clicks() {
+    let before = "<p id=lead>Read this</p><div id=back style='position:absolute;width:80px;height:20px;background:red;z-index:-1'></div>";
+    let after = "<a id=item href='/story' style='display:block;width:80px;height:20px;background:green'></a>";
+    let body = "<body style='margin:13px;height:140px'>";
+    for root in ["", "<html>"] {
+        let frame = |markup: &str| {
+            let doc = parse(
+                &format!(
+                    "<!doctype html>{root}<title>Test</title><style>p{{margin:0}}</style>{markup}</body>"
+                ),
+                "https://visual.example/",
+            );
+            let f = render_scaled(
+                &doc,
+                &mut fonts(),
+                Viewport {
+                    width: 240,
+                    height: 180,
+                    scroll: 0,
+                },
+                &Controls::default(),
+                1.,
+            );
+            assert!(f.diagnostics.entries.is_empty());
+            (doc, f)
+        };
+        let (_, control) = frame(&format!("{body}{before}{after}"));
+        let (doc, f) = frame(&format!("{before}{body}{after}"));
+        let b = doc.query_selector(0, "body").unwrap().unwrap();
+        for selector in ["#lead", "#back", "#item"] {
+            let id = doc.query_selector(0, selector).unwrap().unwrap();
+            assert_eq!(doc.nodes[id].parent, b, "{selector}");
+            assert_eq!(box_of(&doc, &f, selector).x, 13, "{selector}");
+        }
+        let at = box_of(&doc, &f, "#item");
+        assert!(f.hits.iter().any(|h| h.x == 13 && h.y == at.y && h.w == 80));
+        assert!(f.canvas.pixels == control.canvas.pixels);
+        // The two input orders assign different IDs to the same text.
+        let lead = doc.query_selector(0, "#lead").unwrap().unwrap();
+        assert!(!f.text_runs.is_empty());
+        assert_eq!(f.text_runs.len(), control.text_runs.len());
+        for (run, expected) in f.text_runs.iter().zip(&control.text_runs) {
+            assert_eq!(doc.nodes[run.node].parent, lead);
+            assert_eq!(run.node + 1, expected.node);
+            assert_eq!(
+                (
+                    &run.text,
+                    run.x,
+                    run.y,
+                    run.width,
+                    run.height,
+                    run.font_size
+                ),
+                (
+                    &expected.text,
+                    expected.x,
+                    expected.y,
+                    expected.width,
+                    expected.height,
+                    expected.font_size
+                )
+            );
+        }
+        assert_eq!(
+            doc.nodes[b]
+                .children
+                .iter()
+                .map(|&id| doc.nodes[id].tag.as_str())
+                .collect::<Vec<_>>(),
+            ["p", "div", "a"]
+        );
+        mg_sparkle::document::project_nodes(doc.nodes, "https://visual.example/").unwrap();
+    }
+}
+
+#[test]
+fn late_body_preserves_metadata_and_merges_only_missing_attributes() {
+    let doc = parse(
+        "<html><head><title>News</title></head><script></script>\nFirst<body id=page class=first><b>Second</b><body id=other lang=en class=second><em>Third</em></body></html>",
+        "https://visual.example/",
+    );
+    let id = doc.query_selector(0, "#page").unwrap().unwrap();
+    let body = &doc.nodes[id];
+    assert_eq!(doc.nodes.iter().filter(|n| n.tag == "body").count(), 1);
+    assert_eq!(body.attr("class"), Some("first"));
+    assert_eq!(body.attr("lang"), Some("en"));
+    assert_eq!(doc.nodes[body.children[0]].text, "\nFirst");
+    assert_eq!(body.children.len(), 3);
+    let script = doc.query_selector(0, "script").unwrap().unwrap();
+    assert_eq!(doc.nodes[script].parent, body.parent);
+    let fragment =
+        mg_sparkle::document::parse_html_fragment("<p>first</p><body id=late><b>second</b></body>");
+    assert_eq!(fragment[0].children.len(), 2);
+    let xhtml = parse(
+        "<html xmlns='http://www.w3.org/1999/xhtml'><p>first</p><body><b>second</b></body></html>",
+        "https://visual.example/doc.xhtml",
+    );
+    assert!(
+        !xhtml
+            .nodes
+            .iter()
+            .any(|n| n.tag == "p" && xhtml.nodes[n.parent].tag == "body")
+    );
+}
+
+#[test]
+fn late_body_rejects_template_attributes_and_keeps_the_attribute_limit() {
+    let repeated = (0..275)
+        .map(|i| format!("<body data-{i}='{i}'>"))
+        .collect::<String>();
+    let doc = parse(
+        &format!("<body id=one><template><body class=bad></body></template>{repeated}<p>ok</p>"),
+        "https://visual.example/",
+    );
+    let id = doc.query_selector(0, "body").unwrap().unwrap();
+    let body = &doc.nodes[id];
+    assert_eq!(body.attr("class"), None);
+    assert_eq!(body.attr("data-254"), Some("254"));
+    assert_eq!(body.attr("data-255"), None);
+    assert_eq!(body.attributes.len(), 256);
+    assert_eq!(doc.nodes.iter().filter(|n| n.tag == "body").count(), 1);
+    assert!(doc.query_selector(0, "body p").unwrap().is_some());
+    mg_sparkle::document::project_nodes(doc.nodes, "https://visual.example/").unwrap();
+}
+
+#[test]
+fn late_body_can_follow_an_unclosed_head_and_a_body_end_tag() {
+    let doc = parse(
+        "<html><head><title>News</title><body id=main><p>one</p></body><body lang=en><p>two</p></body></html>",
+        "https://visual.example/",
+    );
+    let body = doc.query_selector(0, "body").unwrap().unwrap();
+    assert_eq!(doc.nodes[doc.nodes[body].parent].tag, "html");
+    assert_eq!(doc.nodes[body].attr("lang"), Some("en"));
+    assert_eq!(doc.nodes[body].children.len(), 2);
+    assert!(doc.query_selector(0, "head title").unwrap().is_some());
+    mg_sparkle::document::project_nodes(doc.nodes, "https://visual.example/").unwrap();
+}
+
+#[test]
+fn late_body_end_tokens_do_not_expose_hidden_content() {
+    let doc = parse(
+        "<!doctype html><body><div hidden><body></body>secret</div><p>shown</p>",
+        "https://visual.example/",
+    );
+    let secret = doc.nodes.iter().find(|n| n.text == "secret").unwrap();
+    assert!(doc.nodes[secret.parent].has("hidden"));
+    assert!(doc.query_selector(0, "body p").unwrap().is_some());
+    let frame = render_scaled(
+        &doc,
+        &mut fonts(),
+        Viewport {
+            width: 200,
+            height: 100,
+            scroll: 0,
+        },
+        &Controls::default(),
+        1.,
+    );
+    assert!(frame.text_runs.iter().any(|r| r.text == "shown"));
+    assert!(!frame.text_runs.iter().any(|r| r.text.contains("secret")));
+}
+
+#[test]
+fn late_body_keeps_the_existing_arena_depth_bound() {
+    for suffix in ["<body>last", ""] {
+        for (count, inner) in [(255, "first"), (254, "<textarea>first</textarea>")] {
+            let html = format!(
+                "{}{inner}{}{suffix}",
+                "<div>".repeat(count),
+                "</div>".repeat(count)
+            );
+            let doc = parse(&html, "https://visual.example/");
+            assert!(doc.nodes.iter().any(|n| n.text == "first"));
+            assert_eq!(
+                doc.nodes.iter().any(|n| n.text == "last"),
+                !suffix.is_empty()
+            );
+            mg_sparkle::document::project_nodes(doc.nodes, "https://visual.example/").unwrap();
+        }
+    }
+}
+
+#[test]
+fn late_body_keeps_nonbreaking_spaces_and_decodes_attributes_once() {
+    for body in ["", "<body title='one &amp;amp; two'>"] {
+        let html = format!("<!doctype html><title>News</title>&nbsp;{body}<p>first</p>");
+        let doc = parse(&html, "https://visual.example/");
+        let id = doc.query_selector(0, "body").unwrap().unwrap();
+        assert_eq!(doc.nodes[doc.nodes[id].children[0]].text, "\u{a0}");
+        if !body.is_empty() {
+            assert_eq!(doc.nodes[id].attr("title"), Some("one &amp; two"));
+        }
+    }
+    let xml = parse(
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body title='one &amp;amp; two'/></html>",
+        "https://visual.example/doc.xhtml",
+    );
+    let id = xml.query_selector(0, "body").unwrap().unwrap();
+    assert_eq!(xml.nodes[id].attr("title"), Some("one &amp; two"));
+}

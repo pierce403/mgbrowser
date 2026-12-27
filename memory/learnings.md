@@ -229,3 +229,7 @@
   check click targets against the final row and its clips. Recursively
   measuring a bottom caption twice in a measurement pass can exhaust
   the work budget on a short chain of nested tables.
+- 2026-12-27: After reparents in the HTML parser, validate the whole
+  arena with `project_nodes` as well as comparing rendered pixels. A
+  text child can already be at the maximum depth. Cover duplicate end
+  tokens inside a hidden element even when the start token is ignored.
