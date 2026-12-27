@@ -51,6 +51,7 @@ fn assert_auto_clean(layout: &Layout<'_, '_>, initial_budget: usize) {
     assert!(!layout.exhausted && layout.failure.is_none());
     assert!(layout.budget > 0 && layout.budget < initial_budget);
     assert_eq!(layout.format_scratch, 0);
+    assert!(layout.inline_baseline.is_none());
     assert!(layout.diagnostics.entries.is_empty());
     assert_eq!(layout.diagnostics.omitted, 0);
 }
@@ -602,6 +603,25 @@ fn auto_inline_horizontal_edges_keep_measurement_and_emission_in_sync() {
                 ("#a", (40., 40., 54., 12.)),
                 ("#child", (52., 40., 30., 12.)),
                 ("#b", (84., 40., 30., 12.)),
+            ],
+        );
+    }
+}
+#[test]
+fn inline_block_baseline_inline_flex_measurement_preserves_the_scene() {
+    for format in [AUTO_FORMATS[1], AUTO_FORMATS[2]] {
+        assert_auto_flow(
+            format,
+            100.,
+            "#child{font:16px/16px sans-serif;height:40px}#peer{display:inline-block;width:20px;font:12px/12px sans-serif}",
+            "<span id=a><span id=child>X</span></span><span id=peer>P</span>",
+            (40., 0.),
+            40.,
+            &[("#a", 30.)],
+            &[
+                ("#a", (20., 40., 30., 40.)),
+                ("#child", (20., 40., 30., 40.)),
+                ("#peer", (50., 44., 20., 12.)),
             ],
         );
     }

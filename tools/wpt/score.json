@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 294,
-    "PASS": 655,
+    "FAIL": 291,
+    "PASS": 658,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -1543,11 +1543,11 @@
       "test": "css/css-flexbox/flexbox-align-self-baseline-horiz-008.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-horiz-001-block.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-horiz-001-table.xhtml"
     },
     {
@@ -1555,7 +1555,7 @@
       "test": "css/css-flexbox/flexbox-align-self-horiz-002.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-horiz-003.xhtml"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "c3b8bad2b9c6b0dfd7aeaff09b53879fb13847c59c8fb8d904bab5e0b819639a",
+  "source_sha256": "99c4baa214818c35b9728d53bab8b63b32a75be07285fb7efc540cf0d2142956",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

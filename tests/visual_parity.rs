@@ -2384,3 +2384,226 @@ fn nested_text_preserves_anonymous_space_without_box_edges() {
         (80. + space).ceil() as u32
     );
 }
+#[test]
+fn inline_block_baseline_aligns_labels_and_moves_their_link_targets() {
+    let doc = parse(
+        "<!doctype html><style>body{margin:0;line-height:0}a{display:inline-block;\
+         text-decoration:none}#small{width:48px;font:14px/14px sans-serif;background:green}\
+         #tall{width:68px;height:46px;font:22px/22px sans-serif;background:blue}</style>\
+         <div id=line><a id=small href=/small>Go</a><a id=tall href=/tall>Now</a></div>",
+        "https://visual.example/",
+    );
+    for scale in [1., 1.25, 2.] {
+        let frame = render_scaled(
+            &doc,
+            &mut fonts(),
+            Viewport {
+                width: 180,
+                height: 100,
+                scroll: 0,
+            },
+            &Controls::default(),
+            scale,
+        );
+        assert!(
+            frame.diagnostics.entries.is_empty(),
+            "{:?}",
+            frame.diagnostics
+        );
+        assert_eq!(box_of(&doc, &frame, "#line").height, 46);
+        for (selector, x, y, w, h) in [("#small", 0, 8, 48, 14), ("#tall", 48, 0, 68, 46)] {
+            let r = box_of(&doc, &frame, selector);
+            assert_eq!(
+                (r.x, r.y, r.width, r.height),
+                (x, y, w, h),
+                "{selector} {scale}"
+            );
+            assert!(
+                frame
+                    .hits
+                    .iter()
+                    .any(|hit| (hit.x, hit.y, hit.w, hit.h) == (x, y, w, h))
+            );
+        }
+        for (y, color) in [(7, 0xffffff), (8, 0x008000), (21, 0x008000), (22, 0xffffff)] {
+            let py = frame.canvas.physical_edge(y) as u32;
+            let px = frame.canvas.physical_edge(43) as u32;
+            assert_eq!(pixel(&frame, px, py) & 0xffffff, color, "{scale} {y}");
+        }
+    }
+}
+
+#[test]
+fn inline_block_baseline_uses_last_text_line_or_bottom_margin_edge() {
+    for (content, extra, expected) in [
+        ("M", "", 4),
+        ("M<br>M", "", 20),
+        ("M M", "", 20),
+        ("<span>M</span> <span>M</span>", "", 20),
+        ("M M", "overflow:hidden", 50),
+        ("", "", 50),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='line-height:0'><span id=label style='display:inline-block;\
+                 font:12px/12px sans-serif'>ok</span><span id=tall style='display:inline-block;\
+                 height:56px;margin-bottom:6px;width:16px;font:16px/16px sans-serif;\
+                 {extra}'>{content}</span></div>"
+            ),
+            200,
+            100,
+        );
+        assert_eq!(box_of(&doc, &frame, "#tall").y, 0);
+        assert_eq!(
+            box_of(&doc, &frame, "#label").y,
+            expected,
+            "{content} {extra}"
+        );
+    }
+}
+
+#[test]
+fn inline_block_baseline_reserves_ascent_and_descent_across_boxes() {
+    for direction in ["ltr", "rtl"] {
+        for (edges, y, next) in [
+            ("", 10, 64),
+            ("margin-top:3px;padding-top:2px;border-top:1px solid", 7, 64),
+            ("position:relative;top:3px", 13, 64),
+        ] {
+            let (doc, frame) = render_html(
+                &format!(
+                    "<div id=line style='direction:{direction};line-height:0'>\
+                     <span id=deep style='display:inline-block;height:54px;\
+                     font:12px/12px sans-serif;{edges}'>a</span><span id=high \
+                     style='display:inline-block;font:22px/22px sans-serif'>B</span>\
+                     </div><div id=next style='height:8px'></div>"
+                ),
+                200,
+                120,
+            );
+            assert_eq!(box_of(&doc, &frame, "#deep").y, y, "{direction} {edges}");
+            assert_eq!(box_of(&doc, &frame, "#high").y, 0);
+            assert_eq!(box_of(&doc, &frame, "#line").height, next as u32);
+            assert_eq!(box_of(&doc, &frame, "#next").y, next);
+        }
+    }
+}
+
+#[test]
+fn inline_block_baseline_lines_up_with_surrounding_text() {
+    let (doc, frame) = render_html(
+        "<div id=line style='font:16px/16px sans-serif'>left<span id=badge \
+         style='display:inline-block;font:10px/10px sans-serif;height:70px'>sale</span>right</div>",
+        240,
+        125,
+    );
+    let top = |label| frame.text_runs.iter().find(|r| r.text == label).unwrap().y;
+    assert_eq!(box_of(&doc, &frame, "#badge").y, 6);
+    assert_eq!(box_of(&doc, &frame, "#line").height, 76);
+    assert_eq!(top("left"), top("right"));
+    assert_eq!(top("sale") - top("left"), 6);
+}
+
+#[test]
+fn inline_block_baseline_keeps_overflow_and_nested_lines_separate() {
+    let (doc, frame) = render_html(
+        "<div id=short style='line-height:0'><span id=clamp style='display:inline-block;\
+         height:6px;font:20px/20px sans-serif'>text</span></div>\
+         <div id=line style='line-height:0'><span id=deep style='display:inline-block;\
+         height:50px;padding-top:3px'><span style='display:inline-block;\
+         font:14px/14px sans-serif'>nested</span></span><span id=label \
+         style='display:inline-block;font:12px/12px sans-serif'>peer</span></div>",
+        240,
+        105,
+    );
+    assert_eq!(box_of(&doc, &frame, "#short").height, 6);
+    assert_eq!(box_of(&doc, &frame, "#deep").y, 6);
+    assert_eq!(box_of(&doc, &frame, "#label").y, 11);
+    assert_eq!(box_of(&doc, &frame, "#line").height, 53);
+}
+#[test]
+fn inline_block_baseline_follows_text_through_ordinary_in_flow_blocks() {
+    for display in [
+        "inline-block",
+        "inline-flex",
+        "inline-flex;flex-direction:column",
+    ] {
+        for contents in [
+            "sample",
+            "<div>sample</div>",
+            "<div style='position:absolute;top:0;font:8px/8px sans-serif'>outside</div><div>sample</div>",
+        ] {
+            let (doc, frame) = render_html(
+                &format!(
+                    "<section id=line style='line-height:0'><span id=peer style='display:inline-block;\
+                     font:12px/12px sans-serif'>peer</span><div id=label style='display:{display};\
+                     width:100px;height:42px;padding:4px 2px 12px;border:2px solid;margin-top:3px;\
+                     font:18px/18px sans-serif'>{contents}</div></section>"
+                ),
+                250,
+                110,
+            );
+            assert_eq!(box_of(&doc, &frame, "#label").y, 3);
+            assert_eq!(box_of(&doc, &frame, "#peer").y, 15, "{display} {contents}");
+            assert_eq!(box_of(&doc, &frame, "#line").height, 65, "{display}");
+        }
+    }
+}
+
+#[test]
+fn inline_block_baseline_normal_blocks_keep_last_text_and_ignore_relative_offsets() {
+    let (doc, frame) = render_html(
+        "<div style='line-height:0'><span id=peer style='display:inline-block;font:12px/12px sans-serif'>x</span>\
+         <div style='display:inline-block;height:76px;padding-top:4px;font:16px/16px sans-serif'>\
+         <div style='height:8px'></div><div style='margin-top:3px;position:relative;top:7px'>\
+         <div>one<br>two</div></div><div style='height:6px'></div></div></div>",
+        200,
+        130,
+    );
+    assert_eq!(box_of(&doc, &frame, "#peer").y, 35);
+    assert_eq!(
+        frame.text_runs.iter().find(|r| r.text == "two").unwrap().y,
+        38
+    );
+}
+
+#[test]
+fn inline_block_baseline_inline_flex_uses_first_participating_item() {
+    for (rule, y) in [
+        ("", 4),
+        ("#b{order:-1}", 12),
+        ("#box{align-items:baseline}", 12),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<style>{rule}</style><div id=line style='line-height:0'>\
+                 <span id=peer style='display:inline-block;font:10px/10px sans-serif'>P</span>\
+                 <div id=box style='display:inline-flex;height:48px'>\
+                 <div id=a style='font:14px/14px sans-serif'>a</div>\
+                 <div id=b style='font:22px/22px sans-serif'>b</div></div></div>"
+            ),
+            200,
+            100,
+        );
+        assert_eq!(box_of(&doc, &frame, "#peer").y, y, "{rule}");
+        assert_eq!(box_of(&doc, &frame, "#box").y, 0);
+        assert_eq!(box_of(&doc, &frame, "#line").height, 48);
+    }
+}
+#[test]
+fn inline_block_baseline_nested_flex_exports_the_allocated_row() {
+    let (doc, frame) = render_html(
+        "<div style='line-height:0'><span id=peer style='display:inline-block;\
+         font:10px/10px sans-serif'>P</span><div id=column style='display:inline-flex;\
+         flex-direction:column;height:64px;justify-content:center'>\
+         <div id=row style='display:flex;width:96px;padding-top:2px;border-top:2px solid'>\
+         <div style='font:14px/14px sans-serif'>s</div>\
+         <div style='font:20px/20px sans-serif;align-self:baseline'>t</div></div>\
+         <div style='height:8px'></div></div></div>",
+        200,
+        100,
+    );
+    assert_eq!(box_of(&doc, &frame, "#column").y, 0);
+    assert_eq!(box_of(&doc, &frame, "#row").y, 16);
+    assert_eq!(box_of(&doc, &frame, "#peer").y, 30);
+}

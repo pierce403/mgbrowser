@@ -707,3 +707,48 @@ fn nested_text_live_edits_keep_fixed_box_contributions_stable() {
     );
     assert_eq!(text_of(&reply, "#out"), "122:122:132:132");
 }
+#[test]
+fn inline_block_baseline_updates_after_wrapping_and_overflow_changes() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>body{margin:0;line-height:0}
+        span{display:inline-block}
+        #label{font:12px/12px sans-serif}
+        #amount{font:16px/16px sans-serif;width:48px;height:56px;margin-bottom:6px}
+        </style><body><span id="label">price</span><span id="amount">M M</span><p id="out"></p>
+        <script>
+            const label = document.getElementById('label');
+            const amount = document.getElementById('amount');
+            function topOfLabel() { return label.getBoundingClientRect().top; }
+            const wide = topOfLabel();
+            amount.style.width = '16px';
+            const narrow = topOfLabel();
+            amount.style.overflow = 'hidden';
+            const clipped = topOfLabel();
+            amount.style.overflow = 'visible';
+            document.getElementById('out').textContent = [wide, narrow, clipped, topOfLabel()].join(':');
+        </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "4:20:50:20");
+}
+#[test]
+fn inline_block_baseline_live_order_selects_the_first_flex_item() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>body{margin:0;line-height:0}
+        #label{display:inline-block;font:10px/10px sans-serif}
+        #row{display:inline-flex;height:48px}
+        #small{font:14px/14px sans-serif}
+        #large{font:22px/22px sans-serif}
+        </style><body><span id="label">price</span><div id="row"><div id="small">A</div><div id="large">B</div></div>
+        <p id="out"></p><script>
+            const label = document.getElementById('label');
+            const large = document.getElementById('large');
+            function topOfLabel() { return label.getBoundingClientRect().top; }
+            const first = topOfLabel();
+            large.style.order = '-1';
+            const ordered = topOfLabel();
+            large.style.order = '0';
+            document.getElementById('out').textContent = [first, ordered, topOfLabel()].join(':');
+        </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "4:12:4");
+}

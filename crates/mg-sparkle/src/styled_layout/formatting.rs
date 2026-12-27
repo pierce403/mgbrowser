@@ -83,6 +83,8 @@ struct Adapter<'l, 'a, 'c> {
     charge: usize,
     parent_size: (Option<f32>, Option<f32>),
     invalid: Cell<bool>,
+    export_baseline: bool,
+    has_item_baseline: bool,
 }
 
 impl Drop for Adapter<'_, '_, '_> {
@@ -518,7 +520,17 @@ fn run_inner<const EMIT: bool>(
         return None;
     }
     layout.format_scratch = total;
+    // ComputeSize omits the final item positions and root baseline. For
+    // inline flex only, request those allocations even during measurement.
+    // All writes to the scene remain gated independently by EMIT.
+    let export_baseline = matches!(
+        layout.styles[id].display,
+        Display::Flex | Display::InlineFlex
+    ) && width.into_option().is_some()
+        && layout.inline_baseline.is_some_and(|(owner, _)| owner == id);
     let mut adapter = Adapter {
+        export_baseline,
+        has_item_baseline: false,
         layout,
         slots: Vec::new(),
         sources: Vec::new(),
@@ -772,7 +784,7 @@ fn run_inner<const EMIT: bool>(
     let column_baseline = adapter.prepare_column_baseline(height)?;
     adapter.preflight()?;
     let input = LayoutInput {
-        run_mode: if EMIT {
+        run_mode: if EMIT || export_baseline {
             RunMode::PerformLayout
         } else {
             RunMode::ComputeSize
@@ -845,6 +857,7 @@ fn run_inner<const EMIT: bool>(
             slot.cache.clear();
             slot.written = false;
         }
+        adapter.has_item_baseline = false;
         let mut input2 = input;
         if single_line {
             if is_col && input2.known_dimensions.width.is_none() {
@@ -968,6 +981,16 @@ fn run_inner<const EMIT: bool>(
             }
         }
     }
+    if export_baseline {
+        // Anonymous item flow has the container's id. Only the final
+        // startmost line selected by Taffy can supply this baseline.
+        let offset = output
+            .baselines
+            .first
+            .filter(|_| adapter.has_item_baseline)
+            .map(|baseline| y + baseline);
+        adapter.layout.inline_baseline = Some((id, offset));
+    }
     Some(output.size)
 }
 
@@ -1083,6 +1106,49 @@ impl Adapter<'_, '_, '_> {
             min = max;
         }
         (dimension(min) && dimension(max)).then_some(Intrinsic { min, max })
+    }
+
+    fn item_baseline(&mut self, index: usize, size: Size<f32>, export: bool) -> Option<f32> {
+        let slot = &self.slots[index];
+        let node = slot.node;
+        let depth = self.depth + 1;
+        match slot.kind {
+            Kind::Element
+                if export
+                    && matches!(
+                        self.layout.styles[node].display,
+                        Display::Flex | Display::InlineFlex
+                    ) =>
+            {
+                // A nested row can select a later, baseline-aligned item.
+                // Use the same allocated content box as the final paint pass.
+                let p = self.layout.edges(node, self.parent_size.0.unwrap_or(0.)).1;
+                let w = (size.width - p[1] - p[3]).max(0.);
+                let h = slot
+                    .definite_height
+                    .then_some((size.height - p[0] - p[2]).max(0.));
+                let height = self.item_height(index, h);
+                let saved = self.layout.inline_baseline.replace((node, None));
+                let result = run::<false>(
+                    self.layout,
+                    node,
+                    0.,
+                    p[0],
+                    AvailableSpace::Definite(w),
+                    height,
+                    depth,
+                );
+                let nested = std::mem::replace(&mut self.layout.inline_baseline, saved);
+                result?;
+                nested?.1
+            }
+            Kind::Element => self.layout.first_baseline(node, size.width, depth, export),
+            Kind::Anonymous { start, end } => self.sources[start..end].iter().find_map(|source| {
+                self.layout
+                    .first_baseline(source.node, size.width, depth, export)
+            }),
+            Kind::Root => None,
+        }
     }
 
     // Carry the resolved maximum into both nested measurement and paint.
@@ -1780,29 +1846,16 @@ impl LayoutPartialTree for Adapter<'_, '_, '_> {
                     output.size.height = output.size.height.min(cap);
                 }
                 let root_style = &tree.layout.styles[tree.slots[0].node];
-                if view.container_is_flex && view.container_is_row {
+                if view.container_is_flex && (view.container_is_row || tree.export_baseline) {
                     let align = match tree.slots[index].kind {
                         Kind::Element => item_alignment(root_style, view.style),
                         _ => root_style.layout.align_items,
                     };
-                    if align.keyword == AlignKeyword::Baseline {
-                        output.baselines.first = match tree.slots[index].kind {
-                            Kind::Element => tree.layout.first_baseline(
-                                tree.slots[index].node,
-                                output.size.width,
-                                tree.depth + 1,
-                            ),
-                            Kind::Anonymous { start, end } => {
-                                tree.sources[start..end].iter().find_map(|source| {
-                                    tree.layout.first_baseline(
-                                        source.node,
-                                        output.size.width,
-                                        tree.depth + 1,
-                                    )
-                                })
-                            }
-                            Kind::Root => None,
-                        };
+                    let export = tree.export_baseline && input.run_mode == RunMode::PerformLayout;
+                    if export || (view.container_is_row && align.keyword == AlignKeyword::Baseline)
+                    {
+                        output.baselines.first = tree.item_baseline(index, output.size, export);
+                        tree.has_item_baseline |= export && output.baselines.first.is_some();
                     }
                 }
                 output
@@ -1889,39 +1942,8 @@ mod tests {
         )
         .unwrap();
         let controls = crate::render::Controls::default();
-        let mut layout = Layout {
-            document: &document,
-            fonts: &mut fonts,
-            controls: &controls,
-            viewport_overflow: super::super::viewport_overflow_node(&document, &styles),
-            styles: styles.into(),
-            viewport: crate::render::Viewport {
-                width: 800,
-                height: 600,
-                scroll: 0,
-            },
-            scene: super::super::Scene::default(),
-            intrinsic: Default::default(),
-            content_intrinsic_cache: Default::default(),
-            content_height_cache: Default::default(),
-            natural_images: Default::default(),
-            natural_svg: Default::default(),
-            inline_svg: Default::default(),
-            inline_svg_bytes: 0,
-            inline_svg_limit_reported: false,
-            diagnostics: Default::default(),
-            table_cache: Default::default(),
-            format_scratch: 0,
-            replaced_nodes: Vec::new(),
-            anonymous_tables: Vec::new(),
-            floats: Vec::new(),
-            last_float_top: 0.0,
-            budget: 2_000_000,
-            exhausted: false,
-            failure: None,
-        };
-        layout.prepare_replaced_nodes();
-        super::super::anonymous_table::prepare(&mut layout);
+        let mut layout =
+            super::super::tests::measurement_layout(&document, &mut fonts, &controls, styles);
         check(&mut layout, root);
     }
 

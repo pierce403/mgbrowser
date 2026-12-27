@@ -258,3 +258,7 @@
   short text node inside it. A copied parent style on the text can
   inflate the parent's contribution again. Check the same edge case
   with a collapsible whitespace node between inline siblings.
+- 2026-12-27: When a flex alignment comparison fails, inspect the
+  reference's inline boxes. Matching outer heights can conceal two
+  different baselines. Vary text wrapping and overflow independently
+  and check the following block's position as well as the label.

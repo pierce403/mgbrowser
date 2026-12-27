@@ -1336,6 +1336,15 @@ own box edges and constraints once. The `nested_text` tests check a
 fixed child before and after live text edits, inline wrapping, font
 sizes and whitespace between siblings.
 
+In horizontal flow, an ordinary inline-block with visible overflow
+can align by its [last text line](docs/INLINE_TEXT_BASELINE.md).
+An inline-flex box can align by the first baseline from its allocated
+items. The surrounding line can take its ascent and descent from
+different boxes. The `inline_block_baseline` tests check wrapping,
+live overflow and order changes, relative offsets, nested rows and
+clickable labels. Grid, table, vertical writing and full font baseline
+metrics remain separate work.
+
 HTML and CSS tables can lay out a sequence of direct cells as one row
 without changing the document tree. Tables with only ordinary children
 retain their content. Cell widths contribute preferred column sizes,

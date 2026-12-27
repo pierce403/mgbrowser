@@ -555,6 +555,18 @@ impl Scene {
     }
 }
 
+struct LineMetrics {
+    height: f32,
+    ascent: f32,
+    baseline: f32,
+    shared: bool,
+    has_text: bool,
+}
+
+fn text_baseline(ascent: f32, height: f32) -> f32 {
+    ascent + (height - ascent).max(0.) * 0.1
+}
+
 struct BlockSizing {
     width: f32,
     margin: [f32; 4],
@@ -742,36 +754,14 @@ pub(crate) fn compute_boxes(
         None => (document, styles),
     };
     let controls = Controls::default();
-    let viewport_overflow = viewport_overflow_node(document, &styles);
-    let mut layout = Layout {
+    let mut layout = Layout::new(
         document,
         fonts,
-        controls: &controls,
-        scene: Scene::for_styles(&styles),
+        &controls,
+        Scene::for_styles(&styles),
         styles,
         viewport,
-        viewport_overflow,
-        intrinsic: HashMap::new(),
-        content_intrinsic_cache: HashMap::new(),
-        content_height_cache: HashMap::new(),
-        natural_images: HashMap::new(),
-        natural_svg: HashMap::new(),
-        inline_svg: HashMap::new(),
-        inline_svg_bytes: 0,
-        inline_svg_limit_reported: false,
-        diagnostics: Default::default(),
-        table_cache: HashMap::new(),
-        format_scratch: 0,
-        replaced_nodes: Vec::new(),
-        anonymous_tables: Vec::new(),
-        floats: Vec::new(),
-        last_float_top: 0.0,
-        budget: 2_000_000,
-        exhausted: false,
-        failure: None,
-    };
-    layout.prepare_replaced_nodes();
-    anonymous_table::prepare(&mut layout);
+    );
     let height = layout
         .block(
             0,
@@ -854,7 +844,6 @@ pub(crate) fn render_scaled_profiled(
         Some((doc, st)) => (doc, Arc::clone(st)),
         None => (document, styles),
     };
-    let viewport_overflow = viewport_overflow_node(document, &styles);
     fonts.clear_families();
     for sheet in &document.stylesheets {
         for (family, reference) in
@@ -870,35 +859,14 @@ pub(crate) fn render_scaled_profiled(
             }
         }
     }
-    let mut layout = Layout {
+    let mut layout = Layout::new(
         document,
         fonts,
         controls,
-        scene: Scene::for_styles(&styles),
+        Scene::for_styles(&styles),
         styles,
         viewport,
-        viewport_overflow,
-        intrinsic: HashMap::new(),
-        content_intrinsic_cache: HashMap::new(),
-        content_height_cache: HashMap::new(),
-        natural_images: HashMap::new(),
-        natural_svg: HashMap::new(),
-        inline_svg: HashMap::new(),
-        inline_svg_bytes: 0,
-        inline_svg_limit_reported: false,
-        diagnostics: Default::default(),
-        table_cache: HashMap::new(),
-        format_scratch: 0,
-        replaced_nodes: Vec::new(),
-        anonymous_tables: Vec::new(),
-        floats: Vec::new(),
-        last_float_top: 0.0,
-        budget: 2_000_000,
-        exhausted: false,
-        failure: None,
-    };
-    layout.prepare_replaced_nodes();
-    anonymous_table::prepare(&mut layout);
+    );
     let background = document
         .nodes
         .iter()
@@ -1949,6 +1917,9 @@ struct Layout<'a, 'c> {
     anonymous_tables: Vec<bool>,
     floats: Vec<PlacedFloat>,
     last_float_top: f32,
+    // Only the current inline-block's own lines can supply its baseline.
+    // Nested boxes save and restore this slot around their normal layout.
+    inline_baseline: Option<(usize, Option<f32>)>,
     budget: usize,
     exhausted: bool,
     failure: Option<(usize, &'static str)>,
@@ -1980,7 +1951,48 @@ fn viewport_overflow_node(document: &Document, styles: &[ComputedStyle]) -> Opti
     root
 }
 
-impl Layout<'_, '_> {
+impl<'a, 'c> Layout<'a, 'c> {
+    fn new(
+        document: &'a Document,
+        fonts: &'a mut Fonts,
+        controls: &'a Controls<'c>,
+        scene: Scene,
+        styles: Arc<[ComputedStyle]>,
+        viewport: Viewport,
+    ) -> Self {
+        let mut layout = Self {
+            document,
+            fonts,
+            controls,
+            scene,
+            viewport_overflow: viewport_overflow_node(document, &styles),
+            styles,
+            viewport,
+            intrinsic: HashMap::new(),
+            content_intrinsic_cache: HashMap::new(),
+            content_height_cache: HashMap::new(),
+            natural_images: HashMap::new(),
+            natural_svg: HashMap::new(),
+            inline_svg: HashMap::new(),
+            inline_svg_bytes: 0,
+            inline_svg_limit_reported: false,
+            diagnostics: Default::default(),
+            table_cache: HashMap::new(),
+            format_scratch: 0,
+            replaced_nodes: Vec::new(),
+            anonymous_tables: Vec::new(),
+            floats: Vec::new(),
+            last_float_top: 0.0,
+            inline_baseline: None,
+            budget: 2_000_000,
+            exhausted: false,
+            failure: None,
+        };
+        layout.prepare_replaced_nodes();
+        anonymous_table::prepare(&mut layout);
+        layout
+    }
+
     // Structural border boxes retain fractions for layout and transforms.
     // An ancestor scale can enlarge even a subpixel box into visible content.
     fn visual_rect(&self, mut id: usize, r: Rect) -> Rect {
@@ -3868,6 +3880,12 @@ impl Layout<'_, '_> {
         } else {
             self.flow::<EMIT>(id, content_x, content_y, content_w, child_height, depth + 1)
         };
+        if let Some((owner, Some(offset))) = &mut self.inline_baseline
+            && *owner == id
+        {
+            // Keep the top margin and padding, excluding relative positioning.
+            *offset -= y + dy;
+        }
         if let Some((prev_floats, prev_top)) = saved_floats {
             let float_bottom = self
                 .floats
@@ -4876,6 +4894,17 @@ impl Layout<'_, '_> {
                         if self.floats.is_empty() {
                             top += margins.add(m[0]);
                         }
+                        // Follow the last real in-flow line through ordinary blocks.
+                        // Empty and positioned siblings must not erase an earlier line.
+                        let parent = self.inline_baseline.filter(|(owner, _)| {
+                            *owner == id
+                                && !is_format(self.styles[child].display)
+                                && !is_table(self.styles[child].display)
+                                && self.floats.is_empty()
+                        });
+                        if parent.is_some() {
+                            self.inline_baseline = Some((child, None));
+                        }
                         let (_, outer) = self.block_layout::<EMIT>(
                             child,
                             x,
@@ -4885,6 +4914,10 @@ impl Layout<'_, '_> {
                             None,
                             depth + 1,
                         );
+                        if let Some((_, earlier)) = parent {
+                            let last = self.inline_baseline.and_then(|(_, offset)| offset);
+                            self.inline_baseline = Some((id, last.map(|b| top + b).or(earlier)));
+                        }
                         top += outer;
                         top += self.end_margins(&mut margins, child, m, outer);
                     }
@@ -4996,7 +5029,7 @@ impl Layout<'_, '_> {
             self.inline_button::<false>(id, 0.0, 0.0, width, containing_height, depth)
                 .0
         } else if self.is_definite_atomic_inline(id, width, containing_height) {
-            self.definite_atomic_inline::<false>(id, 0.0, 0.0, width, containing_height, depth)
+            self.allocate_atomic_inline::<false>(id, 0.0, 0.0, width, containing_height, depth)
                 .0
         } else if self.is_auto_atomic_inline(id) && self.has_horizontal_edges(id, width) {
             let styles = Arc::clone(&self.styles);
@@ -5017,30 +5050,31 @@ impl Layout<'_, '_> {
         }
     }
 
+    fn is_atomic_inline(&self, id: usize) -> bool {
+        matches!(
+            self.styles[id].display,
+            Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
+        ) && !self.is_replaced(id)
+            && !self.is_structured_button(id)
+    }
+
     fn is_definite_atomic_inline(
         &self,
         id: usize,
         width: f32,
         containing_height: Option<f32>,
     ) -> bool {
-        matches!(
-            self.styles[id].display,
-            Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
-        ) && (self.styles[id].width.resolve(width).is_some()
-            || (self.styles[id].layout.aspect_ratio.is_some()
-                && height_length(self.styles[id].height, containing_height).is_some()))
-            && !self.is_replaced(id)
-            && !self.is_structured_button(id)
+        let s = &self.styles[id];
+        self.is_atomic_inline(id)
+            && (s.width.resolve(width).is_some()
+                || (s.layout.aspect_ratio.is_some()
+                    && height_length(s.height, containing_height).is_some()))
     }
 
     fn is_auto_atomic_inline(&self, id: usize) -> bool {
-        matches!(
-            self.styles[id].display,
-            Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
-        ) && self.styles[id].width == Length::Auto
+        self.is_atomic_inline(id)
+            && self.styles[id].width == Length::Auto
             && self.styles[id].layout.width_intrinsic.is_none()
-            && !self.is_replaced(id)
-            && !self.is_structured_button(id)
     }
 
     fn has_horizontal_edges(&self, id: usize, width: f32) -> bool {
@@ -5048,37 +5082,10 @@ impl Layout<'_, '_> {
         m[1] != 0.0 || m[3] != 0.0 || p[1] != 0.0 || p[3] != 0.0
     }
 
-    fn auto_atomic_inline<const EMIT: bool>(
-        &mut self,
-        id: usize,
-        x: f32,
-        y: f32,
-        width: f32,
-        containing_height: Option<f32>,
-        depth: usize,
-    ) -> (f32, f32) {
-        if self.has_horizontal_edges(id, width) {
-            return self.block_layout_context::<EMIT>(
-                id,
-                x,
-                y,
-                width,
-                containing_height,
-                None,
-                depth + 1,
-                true,
-            );
-        }
-        // Without horizontal edges, preserve the chosen width as the
-        // percentage basis for vertical edges (AUTO_INLINE_HEIGHT.md).
-        let w = self.intrinsic(id, depth + 1).max.min(width);
-        self.block_layout::<EMIT>(id, x, y, w, containing_height, Some(w), depth + 1)
-    }
-
-    // Admission, line height and painting share the same definite-width box
+    // Admission, line height and painting share the same border-box
     // allocation. Keep the real containing content width as the percentage
     // basis; an intrinsic outer advance is never a forced border-box width.
-    fn definite_atomic_inline<const EMIT: bool>(
+    fn allocate_atomic_inline<const EMIT: bool>(
         &mut self,
         id: usize,
         x: f32,
@@ -5119,6 +5126,52 @@ impl Layout<'_, '_> {
         self.block_layout::<EMIT>(id, x, y, width, containing_height, forced, depth + 1)
     }
 
+    // Share allocation and baseline collection. Measurement preserves the
+    // existing fallback for replaced, inline table and keyword-size controls.
+    fn layout_inline_box<const EMIT: bool>(
+        &mut self,
+        id: usize,
+        x: f32,
+        y: f32,
+        width: f32,
+        containing_height: Option<f32>,
+        depth: usize,
+    ) -> (f32, f32, Option<f32>) {
+        let s = &self.styles[id];
+        let collect = matches!(s.display, Display::InlineBlock | Display::InlineFlex)
+            && s.vertical_align == VerticalAlign::Baseline
+            && s.layout.overflow == [crate::style::Overflow::Visible; 2]
+            && !self.is_replaced(id)
+            && !self.is_structured_button(id);
+        let saved = std::mem::replace(&mut self.inline_baseline, collect.then_some((id, None)));
+        let (w, h) = if self.is_replaced(id) {
+            self.replaced::<EMIT>(id, x, y, width, containing_height)
+        } else if matches!(
+            s.layout.width_intrinsic,
+            Some(IntrinsicSize::MinContent | IntrinsicSize::MaxContent)
+        ) {
+            self.block_layout::<EMIT>(id, x, y, width, containing_height, None, depth + 1)
+        } else if self.is_structured_button(id) {
+            self.inline_button::<EMIT>(id, x, y, width, containing_height, depth + 1)
+        } else if self.is_definite_atomic_inline(id, width, containing_height) {
+            self.allocate_atomic_inline::<EMIT>(id, x, y, width, containing_height, depth + 1)
+        } else if self.is_auto_atomic_inline(id) && self.has_horizontal_edges(id, width) {
+            self.allocate_atomic_inline::<EMIT>(id, x, y, width, containing_height, depth)
+        } else if EMIT || self.is_auto_atomic_inline(id) {
+            // Without horizontal edges, keep the chosen width as the basis
+            // for vertical percentages (AUTO_INLINE_HEIGHT.md).
+            let w = self.intrinsic(id, depth + 1).max.min(width);
+            self.block_layout::<EMIT>(id, x, y, w, containing_height, Some(w), depth + 1)
+        } else {
+            let (_, h) = self.replaced_size(id, width, containing_height);
+            let (m, p) = self.edges(id, width);
+            (0., h + m[0] + m[2] + p[0] + p[2])
+        };
+        let baseline = std::mem::replace(&mut self.inline_baseline, saved).and_then(|(_, b)| b);
+        (w, h.max(0.), baseline)
+    }
+
+    #[cfg(test)]
     fn line_metrics(
         &mut self,
         id: usize,
@@ -5127,79 +5180,77 @@ impl Layout<'_, '_> {
         tokens: &[Token],
         depth: usize,
     ) -> (f32, f32) {
-        // Normal line boxes are driven by their participating inline content.
-        // An explicit containing line-height still contributes a minimum strut.
-        let mut height = self.styles[id].line_height.unwrap_or(0.0);
-        let mut ascent = if height > 0.0 {
+        let m = self.measure_line(id, width, containing_height, tokens, depth);
+        (m.height, m.ascent)
+    }
+
+    fn measure_line(
+        &mut self,
+        id: usize,
+        width: f32,
+        containing_height: Option<f32>,
+        tokens: &[Token],
+        depth: usize,
+    ) -> LineMetrics {
+        let mut text_height = self.styles[id].line_height.unwrap_or(0.);
+        let mut ascent = if text_height > 0. {
             self.styles[id].font_size
         } else {
-            0.0
+            0.
         };
+        let mut height = 0f32;
+        // An overflowing text line may put the baseline outside its margin box.
+        let mut above = f32::NEG_INFINITY;
+        let mut below = f32::NEG_INFINITY;
+        let mut shared = false;
+        let mut has_text = false;
         for token in tokens {
             match token {
                 Token::Word { node, .. } | Token::Space { node, .. } => {
-                    height = height.max(self.line_height(*node));
+                    let h = self.line_height(*node);
+                    has_text |= h > 0.;
+                    text_height = text_height.max(h);
                     ascent = ascent.max(self.styles[*node].font_size);
                 }
                 Token::Box(child) => {
-                    if matches!(
-                        self.styles[*child].layout.width_intrinsic,
-                        Some(
-                            crate::style::IntrinsicSize::MinContent
-                                | crate::style::IntrinsicSize::MaxContent
-                        )
-                    ) && !self.is_replaced(*child)
-                    {
-                        let (_, h) = self.block_layout::<false>(
-                            *child,
-                            0.0,
-                            0.0,
-                            width,
-                            containing_height,
-                            None,
-                            depth + 1,
-                        );
-                        height = height.max(h);
-                    } else if self.is_structured_button(*child) {
-                        let (_, h) = self.inline_button::<false>(
-                            *child,
-                            0.0,
-                            0.0,
-                            width,
-                            containing_height,
-                            depth + 1,
-                        );
-                        height = height.max(h);
-                    } else if self.is_definite_atomic_inline(*child, width, containing_height) {
-                        let (_, h) = self.definite_atomic_inline::<false>(
-                            *child,
-                            0.0,
-                            0.0,
-                            width,
-                            containing_height,
-                            depth + 1,
-                        );
-                        height = height.max(h);
-                    } else if self.is_auto_atomic_inline(*child) {
-                        let (_, h) = self.auto_atomic_inline::<false>(
-                            *child,
-                            0.0,
-                            0.0,
-                            width,
-                            containing_height,
-                            depth,
-                        );
-                        height = height.max(h.max(0.0));
-                    } else {
-                        let (_, h) = self.replaced_size(*child, width, containing_height);
-                        let (m, p) = self.edges(*child, width);
-                        height = height.max(h + m[0] + m[2] + p[0] + p[2]);
+                    let (_, h, offset) = self.layout_inline_box::<false>(
+                        *child,
+                        0.,
+                        0.,
+                        width,
+                        containing_height,
+                        depth,
+                    );
+                    height = height.max(h);
+                    if self.styles[*child].vertical_align == VerticalAlign::Baseline {
+                        shared |= offset.is_some();
+                        let b = offset.unwrap_or(h);
+                        above = above.max(b);
+                        below = below.max(h - b);
                     }
                 }
                 _ => {}
             }
         }
-        (height, ascent)
+        height = height.max(text_height);
+        let baseline = if shared {
+            if text_height > 0. {
+                let b = text_baseline(ascent, text_height);
+                above = above.max(b);
+                below = below.max(text_height - b);
+            }
+            height = height.max(above + below);
+            above
+        } else {
+            text_baseline(ascent, height)
+        };
+        LineMetrics {
+            height,
+            ascent,
+            baseline,
+            shared,
+            has_text,
+        }
     }
     fn ellipsize_line_tokens(
         &mut self,
@@ -5347,7 +5398,18 @@ impl Layout<'_, '_> {
         used: f32,
         depth: usize,
     ) -> f32 {
-        let (height, ascent) = self.line_metrics(id, width, containing_height, tokens, depth);
+        let LineMetrics {
+            height,
+            ascent,
+            baseline,
+            shared,
+            has_text,
+        } = self.measure_line(id, width, containing_height, tokens, depth);
+        if let Some((owner, last)) = &mut self.inline_baseline
+            && *owner == id
+        {
+            *last = (has_text || shared).then_some(y + baseline);
+        }
         let ellipsized_storage: Vec<Token>;
         let (tokens, used) = if EMIT
             && self.styles[id].text_overflow_ellipsis
@@ -5384,8 +5446,11 @@ impl Layout<'_, '_> {
                 } => {
                     if EMIT {
                         let s = &self.styles[*node];
-                        let ty =
-                            y + (ascent - s.font_size).max(0.0) + (height - ascent).max(0.0) * 0.1;
+                        let ty = if shared {
+                            y + baseline - s.font_size
+                        } else {
+                            y + (ascent - s.font_size).max(0.0) + (height - ascent).max(0.0) * 0.1
+                        };
                         let r = Rect {
                             x: left,
                             y: ty,
@@ -5407,66 +5472,22 @@ impl Layout<'_, '_> {
                     } else {
                         (0, 0, 0, 0)
                     };
-                    let (w, h) = if self.is_replaced(*child) {
-                        self.replaced::<EMIT>(*child, left, y, width, containing_height)
-                    } else if matches!(
-                        self.styles[*child].layout.width_intrinsic,
-                        Some(
-                            crate::style::IntrinsicSize::MinContent
-                                | crate::style::IntrinsicSize::MaxContent
-                        )
-                    ) {
-                        self.block_layout::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            width,
-                            containing_height,
-                            None,
-                            depth + 1,
-                        )
-                    } else if self.is_structured_button(*child) {
-                        self.inline_button::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            width,
-                            containing_height,
-                            depth + 1,
-                        )
-                    } else if self.is_definite_atomic_inline(*child, width, containing_height) {
-                        self.definite_atomic_inline::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            width,
-                            containing_height,
-                            depth + 1,
-                        )
-                    } else if self.is_auto_atomic_inline(*child) {
-                        self.auto_atomic_inline::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            width,
-                            containing_height,
-                            depth,
-                        )
-                    } else {
-                        let w = self.intrinsic(*child, depth + 1).max.min(width);
-                        self.block_layout::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            w,
-                            containing_height,
-                            Some(w),
-                            depth + 1,
-                        )
-                    };
-                    let h = h.max(0.0);
-                    if EMIT && h < height {
-                        self.scene.shift(start, 0.0, height - h);
+                    let (w, h, offset) = self.layout_inline_box::<EMIT>(
+                        *child,
+                        left,
+                        y,
+                        width,
+                        containing_height,
+                        depth,
+                    );
+                    if EMIT {
+                        let shift = match self.styles[*child].vertical_align {
+                            VerticalAlign::Baseline if shared => baseline - offset.unwrap_or(h),
+                            _ => height - h,
+                        };
+                        if shift > 0. {
+                            self.scene.shift(start, 0., shift);
+                        }
                     }
                     left += w;
                 }
@@ -6412,7 +6433,13 @@ impl Layout<'_, '_> {
         }
     }
 
-    pub(super) fn first_baseline(&mut self, id: usize, width: f32, depth: usize) -> Option<f32> {
+    pub(super) fn first_baseline(
+        &mut self,
+        id: usize,
+        width: f32,
+        depth: usize,
+        export: bool,
+    ) -> Option<f32> {
         if !self.spend(depth) || self.hidden_or_out_of_flow(id) || self.is_replaced(id) {
             return None;
         }
@@ -6422,7 +6449,7 @@ impl Layout<'_, '_> {
             }
             let lh = self.line_height(id);
             let fs = self.styles[id].font_size;
-            return Some(fs + (lh - fs).max(0.0) * 0.1);
+            return (!export || lh > 0.).then(|| text_baseline(fs, lh));
         }
         let (_, p) = self.edges(id, width);
         let inner_w = (width - p[1] - p[3]).max(0.0);
@@ -6440,7 +6467,7 @@ impl Layout<'_, '_> {
                 if collapse {
                     y += margins.add(m[0]);
                 }
-                if let Some(b) = self.first_baseline(child, inner_w, depth + 1) {
+                if let Some(b) = self.first_baseline(child, inner_w, depth + 1, export) {
                     return Some(y + m[0] + b);
                 }
                 let (_, h) =
@@ -6455,7 +6482,7 @@ impl Layout<'_, '_> {
                 let (_, h) =
                     self.block_layout::<false>(child, 0.0, 0.0, inner_w, None, None, depth + 1);
                 return Some(y + h.max(0.0));
-            } else if let Some(b) = self.first_baseline(child, inner_w, depth + 1) {
+            } else if let Some(b) = self.first_baseline(child, inner_w, depth + 1, export) {
                 return Some(y + b);
             }
         }
@@ -6715,46 +6742,24 @@ mod tests {
         frame.boxes.iter().rev().find(|b| b.node == id).unwrap()
     }
 
-    fn measurement_layout<'a, 'c>(
+    pub(super) fn measurement_layout<'a, 'c>(
         document: &'a Document,
         fonts: &'a mut Fonts,
         controls: &'a Controls<'c>,
         styles: Vec<ComputedStyle>,
     ) -> Layout<'a, 'c> {
-        let mut layout = Layout {
+        Layout::new(
             document,
             fonts,
             controls,
-            viewport_overflow: viewport_overflow_node(document, &styles),
-            styles: styles.into(),
-            viewport: Viewport {
+            Scene::default(),
+            styles.into(),
+            Viewport {
                 width: 800,
                 height: 600,
                 scroll: 0,
             },
-            scene: Scene::default(),
-            intrinsic: HashMap::new(),
-            content_intrinsic_cache: HashMap::new(),
-            content_height_cache: HashMap::new(),
-            natural_images: HashMap::new(),
-            natural_svg: HashMap::new(),
-            inline_svg: HashMap::new(),
-            inline_svg_bytes: 0,
-            inline_svg_limit_reported: false,
-            diagnostics: Default::default(),
-            table_cache: HashMap::new(),
-            format_scratch: 0,
-            replaced_nodes: Vec::new(),
-            anonymous_tables: Vec::new(),
-            floats: Vec::new(),
-            last_float_top: 0.0,
-            budget: 2_000_000,
-            exhausted: false,
-            failure: None,
-        };
-        layout.prepare_replaced_nodes();
-        anonymous_table::prepare(&mut layout);
-        layout
+        )
     }
 
     fn assert_no_scene_allocation(layout: &Layout<'_, '_>) {
@@ -7165,39 +7170,7 @@ mod tests {
         computed[ids[2]].height = Length::Px(0.0);
         let mut fonts = fonts();
         let controls = Controls::default();
-        let mut layout = Layout {
-            document: &doc,
-            fonts: &mut fonts,
-            controls: &controls,
-            viewport_overflow: viewport_overflow_node(&doc, &computed),
-            styles: computed.into(),
-            viewport: Viewport {
-                width: 800,
-                height: 600,
-                scroll: 0,
-            },
-            scene: Scene::default(),
-            intrinsic: HashMap::new(),
-            content_intrinsic_cache: HashMap::new(),
-            content_height_cache: HashMap::new(),
-            natural_images: HashMap::new(),
-            natural_svg: HashMap::new(),
-            inline_svg: HashMap::new(),
-            inline_svg_bytes: 0,
-            inline_svg_limit_reported: false,
-            diagnostics: Default::default(),
-            table_cache: HashMap::new(),
-            format_scratch: 0,
-            replaced_nodes: Vec::new(),
-            anonymous_tables: Vec::new(),
-            floats: Vec::new(),
-            last_float_top: 0.0,
-            budget: 2_000_000,
-            exhausted: false,
-            failure: None,
-        };
-        layout.prepare_replaced_nodes();
-        anonymous_table::prepare(&mut layout);
+        let mut layout = measurement_layout(&doc, &mut fonts, &controls, computed);
         assert_eq!(layout.replaced_size(ids[0], 200.0, None), (18.0, 18.0));
         assert_eq!(layout.replaced_size(ids[1], 200.0, None), (18.0, 18.0));
         assert_eq!(layout.natural_images.len(), 1);
