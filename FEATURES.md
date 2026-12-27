@@ -1330,6 +1330,12 @@ exercise both sizing boxes, signed and automatic margins, exact fit,
 wrapping and live percentage changes. Boxes without horizontal edges
 retain the existing height and percentage basis.
 
+Text inside nested boxes contributes its font metrics and collapsible
+spaces to intrinsic widths. The surrounding element contributes its
+own box edges and constraints once. The `nested_text` tests check a
+fixed child before and after live text edits, inline wrapping, font
+sizes and whitespace between siblings.
+
 HTML and CSS tables can lay out a sequence of direct cells as one row
 without changing the document tree. Tables with only ordinary children
 retain their content. Cell widths contribute preferred column sizes,

@@ -3337,6 +3337,27 @@ impl Layout<'_, '_> {
             let mut pending_space = 0.0;
             let mut result = Intrinsic::default();
             for child in children {
+                // Text snapshots carry the parent's full style for painting.
+                // Inline text contributes its glyph advances, without another
+                // copy of the parent's box, positioning or float properties.
+                let child_node = &self.document.nodes[child];
+                if child_node.tag == "#text" {
+                    let space = s.white_space != WhiteSpace::Pre
+                        && child_node.text.chars().all(is_css_space);
+                    if !space || current > 0.0 {
+                        let text = self
+                            .measure_content_intrinsic(child, depth + 1)
+                            .unwrap_or_default();
+                        if space {
+                            pending_space = text.max;
+                        } else {
+                            result.min = result.min.max(text.min);
+                            current += pending_space + text.max;
+                            pending_space = 0.0;
+                        }
+                    }
+                    continue;
+                }
                 if self.hidden_or_out_of_flow(child) {
                     continue;
                 }
@@ -3356,21 +3377,6 @@ impl Layout<'_, '_> {
                     }
                     continue;
                 }
-                if self.document.nodes[child].tag == "#text"
-                    && !matches!(s.white_space, WhiteSpace::Pre)
-                    && self.document.nodes[child].text.chars().all(is_css_space)
-                {
-                    if current > 0.0 {
-                        let v = if natural_replaced {
-                            self.measure_content_intrinsic(child, depth + 1)
-                                .unwrap_or_default()
-                        } else {
-                            self.intrinsic_with_parent(child, depth + 1, height.definite)
-                        };
-                        pending_space = v.max;
-                    }
-                    continue;
-                }
                 let child_clear = self.styles[child].layout.clear;
                 if child_clear != crate::style::ClearSide::None {
                     result.max = result.max.max(float_left_w + float_right_w + current);
@@ -3384,16 +3390,7 @@ impl Layout<'_, '_> {
                         crate::style::ClearSide::None => {}
                     }
                 }
-                // A content-only text measurement inherits typography, not an
-                // element box. The legacy snapshot keeps parent box fields on
-                // text nodes for other paths: do not count those edges twice.
-                // Keep the historical outer/table intrinsic path unchanged.
-                let v = if natural_replaced && self.document.nodes[child].tag == "#text" {
-                    self.measure_content_intrinsic(child, depth + 1)
-                        .unwrap_or_default()
-                } else {
-                    self.intrinsic_with_parent(child, depth + 1, height.definite)
-                };
+                let v = self.intrinsic_with_parent(child, depth + 1, height.definite);
                 result.min = result.min.max(v.min);
                 match self.styles[child].layout.float {
                     crate::style::FloatSide::Left => {

@@ -2313,3 +2313,74 @@ fn auto_inline_horizontal_edges_keep_negative_advances_and_zero_auto_margins() {
         }
     }
 }
+
+#[test]
+fn nested_text_does_not_duplicate_fixed_inline_boxes_when_wrapping() {
+    for text in ["", "hi"] {
+        for (width, bx, by) in [(276, 146, 0), (275, 8, 18)] {
+            let pair = format!("<span class=entry>{text}</span><span class=entry>{text}</span>");
+            let (doc, f) = render_html(
+                &format!(
+                    "<style>.group{{display:inline-block;margin:0 8px;border:1px solid blue}}\
+                     .entry{{display:inline-block;width:48px;height:16px;margin:0 6px;\
+                     font-size:12px;line-height:16px;background:green}}</style>\
+                     <div id=line style='width:{width}px;line-height:0'>\
+                     <div id=a class=group>{pair}</div><div id=b class=group>{pair}</div></div>"
+                ),
+                340,
+                90,
+            );
+            for (selector, x, y) in [("#a", 8, 0), ("#b", bx, by)] {
+                let r = box_of(&doc, &f, selector);
+                assert_eq!(
+                    (r.x, r.y, r.width, r.height),
+                    (x, y, 122, 18),
+                    "{selector} {width} {text}"
+                );
+                assert_eq!(pixel(&f, x as u32 + 121, y as u32 + 5) & 0xffffff, 0x0000ff);
+            }
+            assert_eq!(box_of(&doc, &f, "#line").height, by as u32 + 18);
+        }
+    }
+}
+
+#[test]
+fn nested_text_inherits_typography_without_adding_outer_edges() {
+    let mut font = fonts();
+    for keyword in ["min-content", "max-content", "fit-content"] {
+        for size in [12., 24.] {
+            let (doc, f) = render_html(
+                &format!(
+                    "<div id=outer style='width:{keyword}'><div id=inner style='font-size:{size}px;\
+                     margin:0 12px;padding:0 4px;border:1px solid blue'>filler</div></div>"
+                ),
+                320,
+                90,
+            );
+            let width = font.width("filler", size);
+            assert_eq!(
+                box_of(&doc, &f, "#outer").width,
+                (width + 34.).ceil() as u32,
+                "{keyword} {size}"
+            );
+            let child = box_of(&doc, &f, "#inner");
+            assert_eq!((child.x, child.width), (12, (width + 10.).ceil() as u32));
+        }
+    }
+}
+
+#[test]
+fn nested_text_preserves_anonymous_space_without_box_edges() {
+    let (doc, f) = render_html(
+        "<div id=outer style='width:max-content'><div style='margin:0 15px;font-size:16px'>\
+         <span style='display:inline-block;width:20px;height:10px'></span> \
+         <span style='display:inline-block;width:30px;height:10px'></span></div></div>",
+        340,
+        80,
+    );
+    let space = fonts().width(" ", 16.);
+    assert_eq!(
+        box_of(&doc, &f, "#outer").width,
+        (80. + space).ceil() as u32
+    );
+}

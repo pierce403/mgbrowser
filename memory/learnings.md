@@ -254,3 +254,7 @@
   still move the next element by 60 px if reused as a border width.
   Include signed negative advances, both sides of a wrap boundary and
   a vertical-only percentage edge as separate controls.
+- 2026-12-27: Compare a fixed-width inline child with and without a
+  short text node inside it. A copied parent style on the text can
+  inflate the parent's contribution again. Check the same edge case
+  with a collapsible whitespace node between inline siblings.

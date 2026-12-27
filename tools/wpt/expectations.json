@@ -1516,6 +1516,7 @@
     "css/css-flexbox/flexbox_margin.html",
     "css/css-flexbox/flexbox_nested-flex.html",
     "css/css-flexbox/flexbox_order-abspos-space-around.html",
+    "css/css-flexbox/flexbox_order-box.html",
     "css/css-flexbox/flexbox_order.html",
     "css/css-flexbox/flexbox_quirks_body.html",
     "css/css-flexbox/flexbox_rtl-direction.html",

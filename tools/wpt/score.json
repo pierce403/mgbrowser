@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 295,
-    "PASS": 654,
+    "FAIL": 294,
+    "PASS": 655,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3091,7 +3091,7 @@
       "test": "css/css-flexbox/flexbox_order-abspos-space-around.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_order-box.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "c2f82df1557f4e17ab6fe4ae681642ad258b8f7d31968b72706dd91ba537682d",
+  "source_sha256": "c3b8bad2b9c6b0dfd7aeaff09b53879fb13847c59c8fb8d904bab5e0b819639a",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

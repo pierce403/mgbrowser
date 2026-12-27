@@ -683,3 +683,27 @@ fn auto_inline_horizontal_edges_follow_live_line_width() {
         "20:54:32:64|30:64:47:79|20:54:32:64"
     );
 }
+
+#[test]
+fn nested_text_live_edits_keep_fixed_box_contributions_stable() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>
+        .group { display:inline-block; margin:0 8px; border:1px solid; line-height:0 }
+        .entry { display:inline-block; margin:0 6px; width:48px; height:16px; font-size:12px }
+        </style><body style="margin:0"><div class="group" id="group"><span class="entry" id="entry"></span><span class="entry"></span></div>
+        <p id="out"></p>
+        <script>
+            const group = document.getElementById('group');
+            const entry = document.getElementById('entry');
+            function width() { return group.getBoundingClientRect().width; }
+            const empty = width();
+            entry.textContent = 'hi';
+            const filled = width();
+            entry.style.marginRight = '16px';
+            const wider = width();
+            entry.textContent = '';
+            document.getElementById('out').textContent = [empty, filled, wider, width()].join(':');
+        </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "122:122:132:132");
+}
