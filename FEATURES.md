@@ -790,6 +790,11 @@ capture listener can stop the next group of listeners without canceling
 the default action. The `target_capture_stop` tests also check modern
 synthetic events with and without bubbling, including redispatch.
 
+Boa scopes passive listener cancellation to the individual event.
+The `passive_listener_scope` tests cover nested events, link defaults,
+listener exceptions and local dispatch on an AbortSignal and an
+XMLHttpRequest without network access.
+
 ### Test Criteria
 
 - [x] Pinned selected Test262 baseline and explicit full/profile denominators,

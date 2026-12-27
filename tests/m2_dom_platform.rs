@@ -891,3 +891,161 @@ fn target_capture_stop_before_dispatch_clears_only_after_dispatch() {
         "/false/true CT/false/true /false/true CT/false/true"
     );
 }
+
+#[test]
+fn passive_listener_scope_is_per_event_even_in_nested_dispatch() {
+    let (_, reply) = start(
+        r#"<!doctype html><body>
+        <div id="target"></div><p id="out"></p><script>
+        const t = document.getElementById('target');
+        const log = [];
+        const extra = new Event('extra', { cancelable: true });
+        const outer = new Event('outer', { cancelable: true });
+        t.addEventListener('inner', e => {
+            outer.preventDefault();
+            log.push('outer=' + outer.defaultPrevented);
+            e.preventDefault();
+        });
+        t.addEventListener('outer', {
+            handleEvent(e) {
+                e.returnValue = false;
+                log.push('ignored=' + e.defaultPrevented);
+                extra.preventDefault();
+                log.push('extra=' + extra.defaultPrevented);
+                const inner = new Event('inner', { cancelable: true });
+                log.push('inner=' + t.dispatchEvent(inner) + '/' + inner.defaultPrevented);
+                e.preventDefault();
+            }
+        }, { passive:true });
+        log.push('first=' + t.dispatchEvent(outer));
+        outer.preventDefault();
+        log.push('after=' + outer.defaultPrevented);
+        const active = new Event('active', { cancelable:true });
+        t.addEventListener('nested', e => {
+            active.returnValue = false;
+            e.preventDefault();
+            log.push('nested=' + e.defaultPrevented);
+        }, { passive: true });
+        t.addEventListener('active', e => {
+            t.dispatchEvent(new Event('nested', { cancelable:true }));
+        });
+        log.push('active=' + t.dispatchEvent(active));
+        document.getElementById('out').textContent=log.join(',');
+        </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        concat!(
+            "ignored=false,extra=true,outer=false,inner=false/true,",
+            "first=true,after=true,nested=false,active=false"
+        )
+    );
+}
+
+#[test]
+fn passive_listener_scope_does_not_leak_between_real_clicks_and_synthetic_events() {
+    use mg_sparkle::page_session::DefaultAction;
+    let (mut realm, initial) = start(
+        r#"<!doctype html><body>
+        <a id="target" href="/destination">Go</a><p id="out"></p><script>
+        const t = document.getElementById('target');
+        const log = [];
+        let current;
+        t.addEventListener('inner', e => {
+            current.preventDefault();
+            log.push('host=' + current.defaultPrevented);
+            e.preventDefault();
+        });
+        t.addEventListener('click', e => {
+            current = e;
+            const inner = new Event('inner', { cancelable:true });
+            log.push('inner=' + t.dispatchEvent(inner));
+            e.preventDefault();
+            log.push('click=' + e.defaultPrevented);
+        }, { passive:true, once:true });
+        t.addEventListener('cancel', e => {
+            current.preventDefault();
+            e.preventDefault();
+            log.push('nested=' + e.defaultPrevented);
+        }, { passive:true });
+        t.addEventListener('click', e => {
+            if (current !== e) {
+                current = e;
+                t.dispatchEvent(new Event('cancel', { cancelable:true }));
+                log.push('second=' + e.defaultPrevented);
+            }
+            document.getElementById('out').textContent = log.join(',');
+        });
+        </script>"#,
+    );
+    let target = node(&initial, "#target");
+    let first = click(&mut realm, target);
+    assert_eq!(
+        text_of(&first, "#out"),
+        "host=false,inner=false,click=false"
+    );
+    assert_eq!(first.outcome.click_canceled, Some(false));
+    assert_eq!(
+        first.default_action,
+        DefaultAction::FollowLink { node: target }
+    );
+
+    let second = click(&mut realm, target);
+    assert_eq!(
+        text_of(&second, "#out"),
+        "host=false,inner=false,click=false,nested=false,second=true"
+    );
+    assert_eq!(second.outcome.click_canceled, Some(true));
+    assert_eq!(second.default_action, DefaultAction::None);
+}
+
+#[test]
+fn passive_listener_scope_is_shared_by_event_targets_without_io() {
+    let (_, reply) = start(
+        r#"<!doctype html><body><p id="out"></p><script>
+        const out = document.getElementById('out');
+        const results = [];
+        for (const target of [new AbortController().signal, new XMLHttpRequest()]) {
+            target.addEventListener('outer', e => {
+                e.preventDefault();
+                const inner = new Event('inner', { cancelable:true });
+                results.push(e.defaultPrevented, out.dispatchEvent(inner), inner.defaultPrevented);
+            }, { passive:true });
+            out.addEventListener('inner', e => e.preventDefault(), { once:true });
+            const event = new Event('outer', { cancelable:true });
+            results.push(target.dispatchEvent(event));
+        }
+        out.textContent = results.join(',');
+        </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "false,false,true,true,false,false,true,true"
+    );
+}
+
+#[test]
+fn passive_listener_scope_ends_even_when_handle_event_throws() {
+    let (_, reply) = BoaPageRealm::start(Request {
+        external_scripts: None,
+        url: PAGE_URL.into(),
+        html: r#"<!doctype html><body><p id="out"></p><script>
+          const out = document.getElementById('out');
+          const errors = { get handleEvent() { throw new Error('listener getter'); } };
+          const event = new Event('candidate', { cancelable: true });
+          out.addEventListener('candidate', errors, { passive: true });
+          const ok = out.dispatchEvent(event);
+          event.preventDefault();
+          out.textContent = [ok, event.defaultPrevented].join(',');
+        </script>"#
+            .into(),
+    });
+    assert_eq!(reply.state, RealmState::Ready, "{:?}", reply.errors);
+    assert_eq!(reply.errors.len(), 1, "{:?}", reply.errors);
+    assert!(
+        reply.errors[0].contains("listener getter"),
+        "{:?}",
+        reply.errors
+    );
+    assert_eq!(text_of(&reply, "#out"), "true,true");
+}

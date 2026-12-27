@@ -121,6 +121,8 @@ pub(super) struct EventRecord {
     pub(super) submitter: Option<usize>,
     pub(super) phase: u8,
     pub(super) canceled: bool,
+    #[cfg(feature = "modern")]
+    pub(super) in_passive_listener: bool,
     pub(super) stopped: bool,
     pub(super) immediate: bool,
 }
@@ -312,6 +314,8 @@ impl BrowserHost {
             submitter,
             phase: 0,
             canceled: false,
+            #[cfg(feature = "modern")]
+            in_passive_listener: false,
             stopped: false,
             immediate: false,
         });

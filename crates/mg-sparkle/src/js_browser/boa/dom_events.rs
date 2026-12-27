@@ -78,6 +78,8 @@ pub(super) struct ModernEvent {
     #[unsafe_ignore_trace]
     pub canceled: bool,
     #[unsafe_ignore_trace]
+    in_passive_listener: bool,
+    #[unsafe_ignore_trace]
     pub stopped: bool,
     #[unsafe_ignore_trace]
     pub immediate: bool,
@@ -139,6 +141,12 @@ pub(super) struct ModernEvent {
 }
 
 impl ModernEvent {
+    fn prevent_default(&mut self) {
+        if self.cancelable && !self.in_passive_listener {
+            self.canceled = true;
+        }
+    }
+
     pub(super) fn simple(
         event_type: &str,
         bubbles: bool,
@@ -153,6 +161,7 @@ impl ModernEvent {
             cancelable,
             composed: false,
             canceled: false,
+            in_passive_listener: false,
             stopped: false,
             immediate: false,
             dispatching: false,
@@ -1098,12 +1107,8 @@ pub(super) fn try_set(
                 if !value.to_boolean() {
                     let shared = state(context);
                     let mut data = shared.borrow_mut();
-                    let passive = data.passive_listener_depth > 0;
-                    if !passive
-                        && let Some(ev) = data.modern_events.get_mut(id)
-                        && ev.cancelable
-                    {
-                        ev.canceled = true;
+                    if let Some(ev) = data.modern_events.get_mut(id) {
+                        ev.prevent_default();
                     }
                 }
                 return Ok(true);
@@ -1143,12 +1148,8 @@ pub(super) fn call(
             let id = mevent_receiver(this, context)?;
             let shared = state(context);
             let mut data = shared.borrow_mut();
-            let passive = data.passive_listener_depth > 0;
-            if !passive
-                && let Some(ev) = data.modern_events.get_mut(id)
-                && ev.cancelable
-            {
-                ev.canceled = true;
+            if let Some(ev) = data.modern_events.get_mut(id) {
+                ev.prevent_default();
             }
             Ok(JsValue::undefined())
         }
@@ -1577,15 +1578,14 @@ fn build_propagation_path(target: Target, nodes: &[Node]) -> Vec<Target> {
 pub(super) fn invoke_callback_object(
     callback: &JsObject,
     this_val: &JsValue,
+    event_id: usize,
     event_wrapper: &JsValue,
     property: bool,
     passive: bool,
     context: &mut Context,
 ) -> JsResult<bool> {
     modern::check_context(context)?;
-    if passive {
-        state(context).borrow_mut().passive_listener_depth += 1;
-    }
+    state(context).borrow_mut().modern_events[event_id].in_passive_listener = passive;
     let call_res = if callback.is_callable() {
         callback.call(this_val, std::slice::from_ref(event_wrapper), context)
     } else {
@@ -1605,9 +1605,7 @@ pub(super) fn invoke_callback_object(
             Err(e) => Err(e),
         }
     };
-    if passive {
-        state(context).borrow_mut().passive_listener_depth -= 1;
-    }
+    state(context).borrow_mut().modern_events[event_id].in_passive_listener = false;
     match call_res {
         Ok(ret) => Ok(property && ret.as_boolean() == Some(false)),
         Err(err) => {
@@ -1948,13 +1946,17 @@ fn dispatch_modern_at(
         };
         let invoke_res = if entry.3 == caller_world {
             let this_val = from_host(owner.value(), context)?;
-            invoke_callback_object(&entry.0, &this_val, wrapper, entry.1, entry.2, context)
+            invoke_callback_object(
+                &entry.0, &this_val, mevent_id, wrapper, entry.1, entry.2, context,
+            )
         } else {
             super::enter_world_in_context(entry.3, context);
             let r = (|| {
                 let this_val = from_host(owner.value(), context)?;
                 let ev_wrap = wrap_modern_event(mevent_id, flavor, context)?;
-                invoke_callback_object(&entry.0, &this_val, &ev_wrap, entry.1, entry.2, context)
+                invoke_callback_object(
+                    &entry.0, &this_val, mevent_id, &ev_wrap, entry.1, entry.2, context,
+                )
             })();
             super::enter_world_in_context(caller_world, context);
             r

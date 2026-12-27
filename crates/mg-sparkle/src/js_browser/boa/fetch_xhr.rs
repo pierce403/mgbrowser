@@ -2162,8 +2162,15 @@ fn dispatch_target_listeners(
     };
     let ev_js = dom_events::wrap_modern_event(mevent_id, flavor, context)?;
     if let Some(cb) = prop_cb {
-        let _ =
-            dom_events::invoke_callback_object(&cb, &receiver_val, &ev_js, true, false, context);
+        let _ = dom_events::invoke_callback_object(
+            &cb,
+            &receiver_val,
+            mevent_id,
+            &ev_js,
+            true,
+            false,
+            context,
+        );
     }
     for slot in slots {
         let (cb_opt, passive) = {
@@ -2192,6 +2199,7 @@ fn dispatch_target_listeners(
             let _ = dom_events::invoke_callback_object(
                 &cb,
                 &receiver_val,
+                mevent_id,
                 &ev_js,
                 false,
                 passive,

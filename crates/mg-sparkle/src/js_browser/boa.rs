@@ -296,8 +296,6 @@ struct State {
     fetch_xhr_prototypes: Option<fetch_xhr::FetchXhrPrototypes>,
     modern_events: Vec<dom_events::ModernEvent>,
     #[unsafe_ignore_trace]
-    passive_listener_depth: usize,
-    #[unsafe_ignore_trace]
     focused_node: Option<usize>,
     #[unsafe_ignore_trace]
     clicking_nodes: HashSet<usize>,
@@ -1820,18 +1818,17 @@ fn call(name: &str, this: &JsValue, args: &[JsValue], context: &mut Context) -> 
             .ok_or_else(|| failure("Invalid Event receiver"))?;
         let shared = state(context);
         let data = shared.borrow();
-        if data.passive_listener_depth > 0 {
-            return Ok(JsValue::undefined());
-        }
         let event = data
             .host
             .events
             .get(id)
             .ok_or_else(|| failure("Stale event handle"))?;
-        if !matches!(
-            event.kind,
-            Kind::Click | Kind::Submit | Kind::Error | Kind::UnhandledRejection
-        ) {
+        if event.in_passive_listener
+            || !matches!(
+                event.kind,
+                Kind::Click | Kind::Submit | Kind::Error | Kind::UnhandledRejection
+            )
+        {
             return Ok(JsValue::undefined());
         }
     }
@@ -2837,7 +2834,6 @@ impl BoaPageRealm {
             event_prototypes: None,
             fetch_xhr_prototypes: None,
             modern_events: Vec::new(),
-            passive_listener_depth: 0,
             focused_node: None,
             clicking_nodes: HashSet::new(),
             suppressed_inline_handlers: HashSet::new(),
@@ -3407,15 +3403,9 @@ impl BoaPageRealm {
                         vec![wrapper.clone()]
                     };
                     let this = self.engine.context().global_object().into();
-                    if passive {
-                        self.state.borrow_mut().passive_listener_depth += 1;
-                    }
-                    let res = self.call_listener_object(&callback, &this, &arguments);
+                    let res =
+                        self.call_event_listener(event, passive, &callback, &this, &arguments);
                     enter_world_in_context(prev_world, self.engine.context_mut());
-                    if passive {
-                        let mut data = self.state.borrow_mut();
-                        data.passive_listener_depth = data.passive_listener_depth.saturating_sub(1);
-                    }
                     match res {
                         Ok(value) if property && value.as_boolean() == Some(true) => {
                             self.state.borrow_mut().host.events[event].canceled = true;
@@ -3814,16 +3804,14 @@ impl BoaPageRealm {
                 };
                 let prev_world = enter_world_in_context(wid, self.engine.context_mut());
                 let this = self.engine.context().global_object().into();
-                if passive {
-                    self.state.borrow_mut().passive_listener_depth += 1;
-                }
-                let res =
-                    self.call_listener_object(&callback, &this, std::slice::from_ref(&wrapper));
+                let res = self.call_event_listener(
+                    event,
+                    passive,
+                    &callback,
+                    &this,
+                    std::slice::from_ref(&wrapper),
+                );
                 enter_world_in_context(prev_world, self.engine.context_mut());
-                if passive {
-                    let mut data = self.state.borrow_mut();
-                    data.passive_listener_depth = data.passive_listener_depth.saturating_sub(1);
-                }
                 match res {
                     Ok(value)
                         if property
@@ -3944,6 +3932,20 @@ impl BoaPageRealm {
         let _ingress = Ingress::enter(self.state.clone());
         self.engine.call_raw(callback, this, arguments)
     }
+    fn call_event_listener(
+        &mut self,
+        event: usize,
+        passive: bool,
+        callback: &JsObject,
+        this: &JsValue,
+        arguments: &[JsValue],
+    ) -> Result<JsValue, modern::ExecutionFailure> {
+        // A callback may synchronously dispatch a different, cancelable event.
+        self.state.borrow_mut().host.events[event].in_passive_listener = passive;
+        let result = self.call_listener_object(callback, this, arguments);
+        self.state.borrow_mut().host.events[event].in_passive_listener = false;
+        result
+    }
     fn call_listener_object(
         &mut self,
         callback: &JsObject,
@@ -3988,7 +3990,7 @@ impl BoaPageRealm {
         &mut self,
         callback: JsObject,
         target: Target,
-        event: &str,
+        event_id: usize,
         property: bool,
         passive: bool,
         errors: &mut Vec<String>,
@@ -3996,20 +3998,13 @@ impl BoaPageRealm {
         let prepared: Result<(JsValue, JsValue), String> = (|| {
             let this = from_host(target.value(), self.engine.context_mut())
                 .map_err(|_| "Invalid callback target".to_string())?;
-            let event = wrap(event, self.engine.context_mut())
+            let event = wrap(&format!("event:{event_id}"), self.engine.context_mut())
                 .map_err(|_| "Invalid event wrapper".to_string())?;
             Ok((this, event))
         })();
         let canceled = match prepared {
             Ok((this, event)) => {
-                if passive {
-                    self.state.borrow_mut().passive_listener_depth += 1;
-                }
-                let res = self.call_listener_object(&callback, &this, &[event]);
-                if passive {
-                    let mut data = self.state.borrow_mut();
-                    data.passive_listener_depth = data.passive_listener_depth.saturating_sub(1);
-                }
+                let res = self.call_event_listener(event_id, passive, &callback, &this, &[event]);
                 match res {
                     Ok(value) => property && value.as_boolean() == Some(false),
                     Err(error) => {
@@ -4642,14 +4637,7 @@ impl BoaPageRealm {
             };
             if let Some((callback, property, passive, wid)) = listener {
                 let prev_world = enter_world_in_context(wid, self.engine.context_mut());
-                let canceled = self.invoke(
-                    callback,
-                    target,
-                    &format!("event:{event}"),
-                    property,
-                    passive,
-                    errors,
-                );
+                let canceled = self.invoke(callback, target, event, property, passive, errors);
                 enter_world_in_context(prev_world, self.engine.context_mut());
                 if canceled {
                     let mut data = self.state.borrow_mut();

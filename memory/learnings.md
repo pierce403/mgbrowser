@@ -281,3 +281,8 @@
   as in non-capture. The reported phase is the same, but these are
   separate listener groups. Put a canceling handler in the second
   group and check whether the link or form keeps its default action.
+- 2026-12-27: For passive listeners, test both nesting directions.
+  An active listener inside a passive one should still be able to
+  cancel its own event. A passive nested listener can also refer
+  to a different, active outer event. Check both flags after return
+  and after a throwing handleEvent getter.

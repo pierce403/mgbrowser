@@ -85,6 +85,13 @@ lifetime bounds; this is not full DOM ephemeron GC. See [BOA.md](BOA.md).
   stop flags set before `dispatchEvent()` and clears them after
   [dispatch](https://dom.spec.whatwg.org/#concept-event-dispatch),
   including when the event does not bubble.
+- In Boa a passive listener prevents cancellation of the event it is
+  currently handling. Follow the [DOM cancellation rule](https://dom.spec.whatwg.org/#set-the-canceled-flag)
+  for each event, including a nested dispatch on the same target.
+  An active listener can still cancel a different event. A passive
+  outer event stays protected until its listener finishes, including
+  while calling a nested active listener. The modern Event API uses
+  that same rule for `preventDefault()` and `returnValue = false`.
 - Clicking a submit button delivers click and then, if uncanceled, submit in one
   transaction. Enter activates the default submit button where available.
   Submit targets the form and exposes submitter. The parent constructs the real
