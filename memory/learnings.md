@@ -262,3 +262,8 @@
   reference's inline boxes. Matching outer heights can conceal two
   different baselines. Vary text wrapping and overflow independently
   and check the following block's position as well as the label.
+- 2026-12-27: Test inline edge alignment with a taller word beside
+  a smaller baseline group, then reverse their sizes. Check the
+  previous and following lines. A correct outer height can hide a
+  shifted group. The outer vertical alignment of an atomic box should
+  not reposition its own anonymous text a second time.

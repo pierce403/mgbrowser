@@ -1345,6 +1345,13 @@ live overflow and order changes, relative offsets, nested rows and
 clickable labels. Grid, table, vertical writing and full font baseline
 metrics remain separate work.
 
+Top and bottom aligned text in an inline element and atomic inline
+margin boxes contribute height without moving their peers' shared
+baseline. The `inline_edge_alignment` checks cover multiple lines,
+both horizontal directions, live alignment changes and scaled link
+targets. Arbitrarily nested aligned subtrees and other alignment
+keywords remain open.
+
 HTML and CSS tables can lay out a sequence of direct cells as one row
 without changing the document tree. Tables with only ordinary children
 retain their content. Cell widths contribute preferred column sizes,

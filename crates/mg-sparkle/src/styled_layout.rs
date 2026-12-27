@@ -559,12 +559,23 @@ struct LineMetrics {
     height: f32,
     ascent: f32,
     baseline: f32,
+    leading: f32,
     shared: bool,
     has_text: bool,
 }
 
-fn text_baseline(ascent: f32, height: f32) -> f32 {
-    ascent + (height - ascent).max(0.) * 0.1
+fn line_leading(ascent: f32, height: f32) -> f32 {
+    (height - ascent).max(0.) * 0.1
+}
+
+fn on_line_edge(s: &ComputedStyle) -> bool {
+    matches!(s.vertical_align, VerticalAlign::Top | VerticalAlign::Bottom)
+}
+
+fn text_advance(fonts: &mut Fonts, s: &ComputedStyle, text: &str) -> f32 {
+    fonts
+        .select_family(&s.font_families)
+        .width_weight(text, s.font_size, s.font_weight >= 600)
 }
 
 struct BlockSizing {
@@ -3300,22 +3311,12 @@ impl<'a, 'c> Layout<'a, 'c> {
         let node = &self.document.nodes[id];
         if node.tag == "#text" {
             let text = collapse(material_icon_ligature(&node.text, &s.font_families));
-            let max = self.fonts.select_family(&s.font_families).width_weight(
-                &text,
-                s.font_size,
-                s.font_weight >= 600,
-            );
+            let max = text_advance(self.fonts, s, &text);
             let min = if matches!(s.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
                 max
             } else {
                 text.split(is_css_space)
-                    .map(|word| {
-                        self.fonts.select_family(&s.font_families).width_weight(
-                            word,
-                            s.font_size,
-                            s.font_weight >= 600,
-                        )
-                    })
+                    .map(|word| text_advance(self.fonts, s, word))
                     .fold(0.0, f32::max)
             };
             Intrinsic { min, max }
@@ -4346,11 +4347,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     return;
                 }
                 for part in parts.into_iter().flatten() {
-                    let width = self.fonts.select_family(&s.font_families).width_weight(
-                        part,
-                        s.font_size,
-                        s.font_weight >= 600,
-                    );
+                    let width = text_advance(self.fonts, &s, part);
                     if part == " " {
                         if !matches!(out.last(), Some(Token::Space { .. })) {
                             out.push(Token::Space { node: id, width });
@@ -4373,11 +4370,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                 }
                 if is_css_space(ch) {
                     if !word.is_empty() {
-                        let width = self.fonts.select_family(&s.font_families).width_weight(
-                            &word,
-                            s.font_size,
-                            s.font_weight >= 600,
-                        );
+                        let width = text_advance(self.fonts, &s, &word);
                         out.push(Token::Word {
                             node: id,
                             text: std::mem::take(&mut word),
@@ -4387,11 +4380,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     if !matches!(out.last(), Some(Token::Space { .. })) {
                         out.push(Token::Space {
                             node: id,
-                            width: self.fonts.select_family(&s.font_families).width_weight(
-                                " ",
-                                s.font_size,
-                                s.font_weight >= 600,
-                            ),
+                            width: text_advance(self.fonts, &s, " "),
                         });
                     }
                 } else {
@@ -4399,11 +4388,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                 }
             }
             if !word.is_empty() {
-                let width = self.fonts.select_family(&s.font_families).width_weight(
-                    &word,
-                    s.font_size,
-                    s.font_weight >= 600,
-                );
+                let width = text_advance(self.fonts, &s, &word);
                 out.push(Token::Word {
                     node: id,
                     text: word,
@@ -5199,6 +5184,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             0.
         };
         let mut height = 0f32;
+        let mut edge_height = 0f32;
         // An overflowing text line may put the baseline outside its margin box.
         let mut above = f32::NEG_INFINITY;
         let mut below = f32::NEG_INFINITY;
@@ -5209,8 +5195,15 @@ impl<'a, 'c> Layout<'a, 'c> {
                 Token::Word { node, .. } | Token::Space { node, .. } => {
                     let h = self.line_height(*node);
                     has_text |= h > 0.;
-                    text_height = text_height.max(h);
-                    ascent = ascent.max(self.styles[*node].font_size);
+                    let s = &self.styles[*node];
+                    // Only inline text participates directly. An atomic box's
+                    // own vertical alignment does not apply to its contents.
+                    if s.display == Display::Inline && on_line_edge(s) {
+                        edge_height = edge_height.max(h);
+                    } else {
+                        text_height = text_height.max(h);
+                        ascent = ascent.max(s.font_size);
+                    }
                 }
                 Token::Box(child) => {
                     let (_, h, offset) = self.layout_inline_box::<false>(
@@ -5221,6 +5214,10 @@ impl<'a, 'c> Layout<'a, 'c> {
                         containing_height,
                         depth,
                     );
+                    if on_line_edge(&self.styles[*child]) {
+                        edge_height = edge_height.max(h);
+                        continue;
+                    }
                     height = height.max(h);
                     if self.styles[*child].vertical_align == VerticalAlign::Baseline {
                         shared |= offset.is_some();
@@ -5233,21 +5230,23 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
         }
         height = height.max(text_height);
+        let leading = line_leading(ascent, height);
         let baseline = if shared {
             if text_height > 0. {
-                let b = text_baseline(ascent, text_height);
+                let b = ascent + line_leading(ascent, text_height);
                 above = above.max(b);
                 below = below.max(text_height - b);
             }
             height = height.max(above + below);
             above
         } else {
-            text_baseline(ascent, height)
+            ascent + leading
         };
         LineMetrics {
-            height,
+            height: height.max(edge_height),
             ascent,
             baseline,
+            leading,
             shared,
             has_text,
         }
@@ -5260,11 +5259,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         tokens: &[Token],
         depth: usize,
     ) -> (Vec<Token>, f32) {
-        let block_s = self.styles[id].clone();
-        let ellipsis_w = self
-            .fonts
-            .select_family(&block_s.font_families)
-            .width_weight("\u{2026}", block_s.font_size, block_s.font_weight >= 600);
+        let ellipsis_w = text_advance(self.fonts, &self.styles[id], "\u{2026}");
         if ellipsis_w >= avail_w {
             return (
                 vec![Token::Word {
@@ -5291,18 +5286,13 @@ impl<'a, 'c> Layout<'a, 'c> {
                         out.push(token.clone());
                         acc += *tw;
                     } else {
-                        let ws = self.styles[*node].clone();
-                        let bold = ws.font_weight >= 600;
+                        let ws = &self.styles[*node];
                         let mut best = String::new();
                         let mut best_w = 0.0;
                         let mut cand = String::new();
                         for ch in text.chars() {
                             cand.push(ch);
-                            let cw = self.fonts.select_family(&ws.font_families).width_weight(
-                                &cand,
-                                ws.font_size,
-                                bold,
-                            );
+                            let cw = text_advance(self.fonts, ws, &cand);
                             if acc + cw <= target_w + 0.01 {
                                 best.push(ch);
                                 best_w = cw;
@@ -5368,14 +5358,8 @@ impl<'a, 'c> Layout<'a, 'c> {
         {
             acc = (acc - *ww).max(0.0);
             wt.push('\u{2026}');
-            let ws = &self.styles[*wn];
-            let merged_w = self.fonts.select_family(&ws.font_families).width_weight(
-                wt,
-                ws.font_size,
-                ws.font_weight >= 600,
-            );
-            *ww = merged_w;
-            acc += merged_w;
+            *ww = text_advance(self.fonts, &self.styles[*wn], wt);
+            acc += *ww;
         } else {
             out.push(Token::Word {
                 node: last_node,
@@ -5402,6 +5386,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             height,
             ascent,
             baseline,
+            leading,
             shared,
             has_text,
         } = self.measure_line(id, width, containing_height, tokens, depth);
@@ -5446,16 +5431,24 @@ impl<'a, 'c> Layout<'a, 'c> {
                 } => {
                     if EMIT {
                         let s = &self.styles[*node];
-                        let ty = if shared {
+                        let h = self.line_height(*node);
+                        let ty = if s.display == Display::Inline && on_line_edge(s) {
+                            let dy = if s.vertical_align == VerticalAlign::Top {
+                                0.
+                            } else {
+                                height - h
+                            };
+                            y + dy + line_leading(s.font_size, h)
+                        } else if shared {
                             y + baseline - s.font_size
                         } else {
-                            y + (ascent - s.font_size).max(0.0) + (height - ascent).max(0.0) * 0.1
+                            y + (ascent - s.font_size).max(0.0) + leading
                         };
                         let r = Rect {
                             x: left,
                             y: ty,
                             w: *tw,
-                            h: self.line_height(*node),
+                            h,
                         };
                         if s.visible {
                             self.scene.paint(*node, Paint::Text(r, *node, text.clone()));
@@ -5482,6 +5475,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     );
                     if EMIT {
                         let shift = match self.styles[*child].vertical_align {
+                            VerticalAlign::Top => 0.,
                             VerticalAlign::Baseline if shared => baseline - offset.unwrap_or(h),
                             _ => height - h,
                         };
@@ -6449,7 +6443,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
             let lh = self.line_height(id);
             let fs = self.styles[id].font_size;
-            return (!export || lh > 0.).then(|| text_baseline(fs, lh));
+            return (!export || lh > 0.).then(|| fs + line_leading(fs, lh));
         }
         let (_, p) = self.edges(id, width);
         let inner_w = (width - p[1] - p[3]).max(0.0);

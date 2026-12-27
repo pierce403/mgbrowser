@@ -752,3 +752,23 @@ fn inline_block_baseline_live_order_selects_the_first_flex_item() {
     );
     assert_eq!(text_of(&reply, "#out"), "4:12:4");
 }
+#[test]
+fn inline_edge_alignment_live_changes_move_the_same_box() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>body{margin:0;line-height:0}
+        span{display:inline-block}
+        #label{font:12px/12px sans-serif}
+        #item{font:20px/20px sans-serif;height:48px}
+        </style><body><span id="label">label</span><span id="item">item</span><p id="out"></p>
+        <script>
+            const label = document.getElementById('label');
+            function move(align) {
+                label.style.verticalAlign = align;
+                return label.getBoundingClientRect().top;
+            }
+            document.getElementById('out').textContent =
+                ['baseline', 'top', 'bottom', 'baseline'].map(move).join(':');
+        </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "8:0:36:8");
+}

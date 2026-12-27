@@ -2607,3 +2607,110 @@ fn inline_block_baseline_nested_flex_exports_the_allocated_row() {
     assert_eq!(box_of(&doc, &frame, "#row").y, 16);
     assert_eq!(box_of(&doc, &frame, "#peer").y, 30);
 }
+#[test]
+fn inline_edge_alignment_excludes_tall_text_from_the_surrounding_baseline() {
+    for direction in ["ltr", "rtl"] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='direction:{direction};line-height:0'>\
+                 <span id=peer style='display:inline-block;font:10px/10px sans-serif'>peer</span>\
+                 <span id=card style='display:inline-block;font:14px/14px sans-serif'>\
+                 token<span style='font:26px/26px sans-serif;vertical-align:top'>tall</span>\
+                 <span style='font:12px/12px sans-serif;vertical-align:bottom'>end</span></span></div>"
+            ),
+            270,
+            100,
+        );
+        let top = |label| frame.text_runs.iter().find(|r| r.text == label).unwrap().y;
+        assert_eq!(box_of(&doc, &frame, "#peer").y, 4);
+        let card = box_of(&doc, &frame, "#card");
+        assert_eq!((card.y, card.height), (0, 26));
+        assert_eq!((top("token"), top("tall"), top("end")), (0, 0, 14));
+    }
+}
+
+#[test]
+fn inline_edge_alignment_preserves_wrapped_line_origins_and_internal_baselines() {
+    let (doc, frame) = render_html(
+        "<div id=line style='font:14px/14px sans-serif'>first<br>next\
+         <span style='vertical-align:top;font:28px/28px sans-serif'>tall</span>\
+         <span style='vertical-align:bottom;display:inline-block;width:40px;height:20px;\
+         font:12px/12px sans-serif'>inside</span></div><div id=after style='height:8px'></div>",
+        275,
+        100,
+    );
+    let top = |label| frame.text_runs.iter().find(|r| r.text == label).unwrap().y;
+    assert_eq!(
+        (top("first"), top("next"), top("tall"), top("inside")),
+        (0, 14, 14, 22)
+    );
+    assert_eq!(box_of(&doc, &frame, "#line").height, 42);
+    assert_eq!(box_of(&doc, &frame, "#after").y, 42);
+}
+
+#[test]
+fn inline_edge_alignment_places_link_margin_boxes_at_line_edges() {
+    for format in INLINE_EDGE_FORMATS {
+        let doc = parse(
+            &format!(
+                "<!doctype html><style>body{{margin:0;line-height:0}}a{{{format};width:44px;\
+                 font:12px/12px sans-serif;text-decoration:none}}\
+                 #a{{vertical-align:top;height:16px;margin-top:3px;background:green}}\
+                 #b{{vertical-align:bottom;height:12px;margin-bottom:5px;background:blue}}\
+                 </style><div id=line><a id=a href=/a>up</a><span style='display:inline-block;\
+                 width:60px;height:50px;font:20px/20px sans-serif'>peer</span>\
+                 <a id=b href=/b>low</a></div>"
+            ),
+            "https://visual.example/",
+        );
+        for scale in [1., 1.25, 2.] {
+            let frame = render_scaled(
+                &doc,
+                &mut fonts(),
+                Viewport {
+                    width: 200,
+                    height: 100,
+                    scroll: 0,
+                },
+                &Controls::default(),
+                scale,
+            );
+            assert!(
+                frame.diagnostics.entries.is_empty(),
+                "{:?}",
+                frame.diagnostics
+            );
+            assert_eq!(box_of(&doc, &frame, "#line").height, 50);
+            for (selector, x, y, h, color) in
+                [("#a", 0, 3, 16, 0x008000), ("#b", 104, 33, 12, 0x0000ff)]
+            {
+                let r = box_of(&doc, &frame, selector);
+                assert_eq!(
+                    (r.x, r.y, r.width, r.height),
+                    (x, y, 44, h),
+                    "{format} {selector}"
+                );
+                assert!(
+                    frame
+                        .hits
+                        .iter()
+                        .any(|hit| (hit.x, hit.y, hit.w, hit.h) == (x, y, 44, h))
+                );
+                for (dy, expected) in [
+                    (-1, 0xffffff),
+                    (0, color),
+                    (h as i32 - 1, color),
+                    (h as i32, 0xffffff),
+                ] {
+                    let px = frame.canvas.physical_edge(i64::from(x + 40)) as u32;
+                    let py = frame.canvas.physical_edge(i64::from(y + dy)) as u32;
+                    assert_eq!(
+                        pixel(&frame, px, py) & 0xffffff,
+                        expected,
+                        "{scale} {format} {selector} {dy}"
+                    );
+                }
+            }
+        }
+    }
+}
