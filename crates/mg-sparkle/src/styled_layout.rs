@@ -444,7 +444,7 @@ impl Scene {
         }
     }
     fn clip(&mut self, start: (usize, usize, usize, usize), clip: Rect) {
-        self.clip_range(start, self.mark(), clip);
+        self.clip_range(start, self.mark(), clip, None);
     }
     fn clip_rounded(&mut self, start: (usize, usize, usize, usize), rr: crate::paint::RoundedRect) {
         let end = self.mark();
@@ -457,12 +457,20 @@ impl Scene {
         start: (usize, usize, usize, usize),
         end: (usize, usize, usize, usize),
         clip: Rect,
+        exclude: Option<usize>,
     ) {
         let clip = clip.paint_edges();
-        for current in &mut self.clips[start.0..end.0] {
+        for p in start.0..end.0 {
+            if Some(self.paint_nodes[p]) == exclude {
+                continue;
+            }
+            let current = &mut self.clips[p];
             *current = Some(current.map_or(clip, |r| r.intersect(clip)));
         }
         for b in &mut self.boxes[start.1..end.1] {
+            if Some(b.node) == exclude {
+                continue;
+            }
             let r = Rect {
                 x: b.x as f32,
                 y: b.y as f32,
@@ -475,7 +483,11 @@ impl Scene {
             b.width = r.w.ceil().max(0.0) as u32;
             b.height = r.h.ceil().max(0.0) as u32;
         }
-        for (r, _) in &mut self.hits[start.2..end.2] {
+        for i in start.2..end.2 {
+            if Some(self.hit_nodes[i]) == exclude {
+                continue;
+            }
+            let r = &mut self.hits[i].0;
             if r.x < clip.x
                 || r.y < clip.y
                 || r.x + r.w > clip.x + clip.w
@@ -543,6 +555,7 @@ struct Cell {
     span: usize,
 }
 struct Table {
+    captions: Vec<usize>,
     rows: Vec<(Option<usize>, bool, Vec<Cell>)>,
     collapsed_cols: Vec<bool>,
     columns: usize,
@@ -2350,16 +2363,14 @@ impl Layout<'_, '_> {
             .height
         } else if self.is_replaced(id) {
             return None;
-        } else if matches!(
-            self.styles[id].display,
-            Display::Table | Display::InlineTable
-        ) {
+        } else if is_table(self.styles[id].display) {
             self.layout_table::<false>(
                 id,
                 0.0,
                 0.0,
                 content_width,
                 definite_content_height,
+                false,
                 depth + 1,
             )
         } else if anonymous_table::contains(self, id) {
@@ -3179,7 +3190,11 @@ impl Layout<'_, '_> {
         }
         if let Length::Px(width) = s.width {
             let width = (width - sizing_edges).max(0.0);
-            result.min = result.min.max(width);
+            // A cell's width contributes to its preferred column size.
+            // Only the contents and min-width constrain its minimum.
+            if s.display != Display::TableCell {
+                result.min = result.min.max(width);
+            }
             result.max = result.max.max(width);
         }
         if let Length::Px(width) = s.min_width {
@@ -3264,15 +3279,21 @@ impl Layout<'_, '_> {
                 self.replaced_size(id, 0.0, parent_height)
             };
             Intrinsic { min: w, max: w }
-        } else if matches!(s.display, Display::Table | Display::InlineTable)
+        } else if (is_table(s.display) && !self.table(id).rows.is_empty())
             || anonymous_table::contains(self, id)
         {
             let (mins, maxs) = self.table_columns(id, depth + 1);
             let spacing = self.table_spacing(id)[0] * (mins.len() + 1) as f32;
-            Intrinsic {
+            let mut size = Intrinsic {
                 min: mins.iter().sum::<f32>() + spacing,
                 max: maxs.iter().sum::<f32>() + spacing,
+            };
+            for caption in self.table(id).captions.clone() {
+                let cap = self.intrinsic(caption, depth + 1);
+                size.min = size.min.max(cap.min);
+                size.max = size.max.max(cap.max);
             }
+            size
         } else {
             let children = node.children.clone();
             let mut current = 0.0f32;
@@ -3373,6 +3394,7 @@ impl Layout<'_, '_> {
     fn table(&mut self, id: usize) -> &Table {
         if !self.table_cache.contains_key(&id) {
             let mut rows = Vec::new();
+            let mut captions = Vec::new();
             let mut collapsed_cols = Vec::new();
             let mut todo: Vec<(usize, bool)> = self.document.nodes[id]
                 .children
@@ -3385,48 +3407,29 @@ impl Layout<'_, '_> {
                 if self.styles[child].display == Display::None {
                     continue;
                 }
-                let own_collapsed =
-                    self.styles[child].visibility == crate::style::Visibility::Collapse;
+                let collapsed = grp_collapsed
+                    || self.styles[child].visibility == crate::style::Visibility::Collapse;
+                let node = &self.document.nodes[child];
                 match self.styles[child].display {
-                    Display::TableColumnGroup => {
-                        let col_grp_collapsed = grp_collapsed || own_collapsed;
-                        let has_col_children = self.document.nodes[child]
+                    Display::TableCaption if !self.hidden_or_out_of_flow(child) => {
+                        captions.push(child)
+                    }
+                    Display::TableColumnGroup
+                        if node
                             .children
                             .iter()
-                            .any(|&c| self.styles[c].display == Display::TableColumn);
-                        if has_col_children {
-                            todo.extend(
-                                self.document.nodes[child]
-                                    .children
-                                    .iter()
-                                    .rev()
-                                    .map(|&c| (c, col_grp_collapsed)),
-                            );
-                        } else {
-                            let span = self.document.nodes[child]
-                                .attr("span")
-                                .and_then(|n| n.parse::<usize>().ok())
-                                .unwrap_or(1)
-                                .clamp(1, MAX_COLUMNS);
-                            for _ in 0..span {
-                                if collapsed_cols.len() < MAX_COLUMNS {
-                                    collapsed_cols.push(col_grp_collapsed);
-                                }
-                            }
-                        }
+                            .any(|&c| self.styles[c].display == Display::TableColumn) =>
+                    {
+                        todo.extend(node.children.iter().rev().map(|&c| (c, collapsed)));
                     }
-                    Display::TableColumn => {
-                        let col_collapsed = grp_collapsed || own_collapsed;
-                        let span = self.document.nodes[child]
+                    Display::TableColumnGroup | Display::TableColumn => {
+                        let span = node
                             .attr("span")
                             .and_then(|n| n.parse::<usize>().ok())
                             .unwrap_or(1)
                             .clamp(1, MAX_COLUMNS);
-                        for _ in 0..span {
-                            if collapsed_cols.len() < MAX_COLUMNS {
-                                collapsed_cols.push(col_collapsed);
-                            }
-                        }
+                        collapsed_cols
+                            .resize((collapsed_cols.len() + span).min(MAX_COLUMNS), collapsed);
                     }
                     Display::TableRow => {
                         let mut column = 0;
@@ -3450,19 +3453,12 @@ impl Layout<'_, '_> {
                             column += span;
                         }
                         count = count.max(column);
-                        rows.push((Some(child), grp_collapsed || own_collapsed, cells));
+                        rows.push((Some(child), collapsed, cells));
                     }
                     Display::TableRowGroup
                     | Display::TableHeaderGroup
                     | Display::TableFooterGroup => {
-                        let next_collapsed = grp_collapsed || own_collapsed;
-                        todo.extend(
-                            self.document.nodes[child]
-                                .children
-                                .iter()
-                                .rev()
-                                .map(|&c| (c, next_collapsed)),
-                        );
+                        todo.extend(node.children.iter().rev().map(|&c| (c, collapsed)));
                     }
                     _ => {}
                 }
@@ -3470,6 +3466,7 @@ impl Layout<'_, '_> {
             self.table_cache.insert(
                 id,
                 Table {
+                    captions,
                     rows,
                     collapsed_cols,
                     columns: count,
@@ -3580,7 +3577,7 @@ impl Layout<'_, '_> {
         }
         let s = self.styles[id].clone();
         let (mut margin, padding) = self.edges(id, available);
-        let is_table = matches!(s.display, Display::Table | Display::InlineTable);
+        let is_table = is_table(s.display);
         let horizontal = padding[1] + padding[3];
         let sizing_edges = if is_table || s.layout.box_sizing == crate::style::BoxSizing::BorderBox
         {
@@ -3781,7 +3778,15 @@ impl Layout<'_, '_> {
             )
             .map_or_else(|| 0.0, |size| size.height)
         } else if is_table {
-            self.layout_table::<EMIT>(id, content_x, content_y, content_w, child_height, depth + 1)
+            self.layout_table::<EMIT>(
+                id,
+                content_x,
+                content_y,
+                content_w,
+                child_height,
+                false,
+                depth + 1,
+            )
         } else if anonymous_table::contains(self, id) {
             anonymous_table::run::<EMIT>(
                 self,
@@ -3878,22 +3883,27 @@ impl Layout<'_, '_> {
             }
             self.finish_decoration(start, id, rect, padding);
             self.scene.border_for(id, rect);
-            self.scene.box_for(id, rect);
-            self.hit(id, rect);
-            let (sc, sr) = self.self_clip_for(id, rect);
-            if let Some(c) = sc {
-                self.scene.clip(self_start_mark, c);
+            if s.display != Display::TableCell || forced.is_none() {
+                self.scene.box_for(id, rect);
+                self.hit(id, rect);
             }
-            if let Some(rr) = sr {
-                self.scene.clip_rounded(self_start_mark, rr);
-            }
-            if s.layout.position == crate::style::Position::Sticky {
-                self.scene
-                    .sticky_ranges
-                    .push((id, self_start_mark, self.scene.mark(), rect));
-            }
+            self.finish_box(id, rect, self_start_mark);
         }
         (width + margin[1] + margin[3], h + margin[0] + margin[2])
+    }
+    fn finish_box(&mut self, id: usize, r: Rect, start: (usize, usize, usize, usize)) {
+        let (clip, rounded) = self.self_clip_for(id, r);
+        if let Some(c) = clip {
+            self.scene.clip(start, c);
+        }
+        if let Some(rr) = rounded {
+            self.scene.clip_rounded(start, rr);
+        }
+        if self.styles[id].layout.position == crate::style::Position::Sticky {
+            self.scene
+                .sticky_ranges
+                .push((id, start, self.scene.mark(), r));
+        }
     }
     fn finish_decoration(&mut self, start: usize, id: usize, r: Rect, padding: [f32; 4]) {
         if !self.styles[id].visible {
@@ -3995,31 +4005,28 @@ impl Layout<'_, '_> {
         y: f32,
         width: f32,
         containing_height: Option<f32>,
+        allocated: bool,
         depth: usize,
     ) -> f32 {
+        // Without internal table boxes the ordinary children form the
+        // contents of one anonymous cell. Preserve their flow and hit targets.
+        if self.table(id).rows.is_empty() {
+            return self.flow::<EMIT>(id, x, y, width, containing_height, depth + 1);
+        }
         let (mut min, mut max) = self.table_columns(id, depth + 1);
         let collapsed_cols = self.table(id).collapsed_cols.clone();
         let rows = self.table(id).rows.clone();
         let spacing = self.table_spacing(id);
-        let visible_cols = (0..min.len())
-            .filter(|&c| collapsed_cols.get(c) != Some(&true))
-            .count();
-        let space = spacing[0] * (visible_cols + 1) as f32;
-        let mut fixed = vec![false; min.len()];
-        for (c, &is_col_collapsed) in collapsed_cols.iter().enumerate() {
-            if is_col_collapsed && c < min.len() {
-                min[c] = 0.0;
-                max[c] = 0.0;
-                fixed[c] = true;
-            }
-        }
+        let mut fixed: Vec<_> = (0..min.len())
+            .map(|c| collapsed_cols.get(c) == Some(&true))
+            .collect();
+        let space = spacing[0] * (fixed.iter().filter(|&&v| !v).count() + 1) as f32;
         for (_, _, cells) in &rows {
             for cell in cells {
                 if cell.span == 1 && collapsed_cols.get(cell.column) != Some(&true) {
                     let style = &self.styles[cell.node];
                     if let Some(w) = style.width.resolve(width) {
-                        min[cell.column] = min[cell.column].max(w);
-                        max[cell.column] = max[cell.column].max(min[cell.column]);
+                        max[cell.column] = max[cell.column].max(w);
                         fixed[cell.column] = true;
                     }
                 }
@@ -4051,11 +4058,44 @@ impl Layout<'_, '_> {
                 })
                 .collect()
         } else {
+            // Honor constrained columns before growing auto columns.
+            let preferred: f32 = (0..min.len())
+                .map(|i| if fixed[i] { max[i] } else { min[i] })
+                .sum();
+            for i in 0..min.len() {
+                if available >= preferred && fixed[i] {
+                    min[i] = max[i];
+                } else if available < preferred && !fixed[i] {
+                    max[i] = min[i];
+                }
+            }
             allocate_columns(&min, &max, available)
         };
         let is_rtl = self.styles[id].direction == crate::style::TextDirection::Rtl;
         let total_table_w = (widths.iter().sum::<f32>() + space).max(width);
-        let mut top = y + spacing[1];
+        let captions = self.table(id).captions.clone();
+        let mut top = y;
+        let mut bottom = 0.;
+        for &c in &captions {
+            if self.styles[c].caption_bottom {
+                bottom += self
+                    .block_layout::<false>(c, x, top, width, None, None, depth + 1)
+                    .1;
+            } else {
+                top += self
+                    .block_layout::<EMIT>(c, x, top, width, None, None, depth + 1)
+                    .1;
+            }
+        }
+        // CSS height applies to the grid. A flex allocation includes captions.
+        let captions_h = if allocated { top - y + bottom } else { 0. };
+        let grid = containing_height.map(|h| (h - captions_h).max(0.));
+        let grid_h = grid
+            .filter(|_| is_table(self.styles[id].display))
+            .unwrap_or_default();
+        let grid_end = top + grid_h;
+        let single = rows.len() == 1;
+        top += spacing[1];
         for (row, row_collapsed, cells) in rows {
             if row_collapsed {
                 continue;
@@ -4076,18 +4116,15 @@ impl Layout<'_, '_> {
             } else {
                 0
             };
-            let row_height = row.and_then(|row| {
-                height_length(self.styles[row].height, containing_height)
-                    .map(|height| constrain_height(&self.styles[row], height, containing_height))
-            });
-            let mut height = row.map_or(0.0, |row| {
-                constrain_height(
-                    &self.styles[row],
-                    row_height.unwrap_or(0.0),
-                    containing_height,
-                )
-            });
+            let row_style = row.map(|r| &self.styles[r]);
+            let specified = row_style.and_then(|s| height_length(s.height, grid));
+            let mut height =
+                row_style.map_or(0., |s| constrain_height(s, specified.unwrap_or(0.), grid));
+            let row_height = specified.map(|_| height);
             let mut ranges = Vec::new();
+            if single && row_height.is_none() {
+                height = height.max(grid_h - 2. * spacing[1]);
+            }
             for cell in cells {
                 let active_cols = (cell.column..cell.column + cell.span)
                     .filter(|&c| collapsed_cols.get(c) != Some(&true))
@@ -4147,43 +4184,25 @@ impl Layout<'_, '_> {
                 let (_, cell_padding) = self.edges(cell, cw);
                 // The cell background/border spans the complete row, not only its content.
                 self.scene.border_for(cell, cell_rect);
+                let mark = self.scene.mark();
+                // Preserve the measured box of a cell sized against a definite row.
+                let bounds = if row_height.is_some() && self.styles[cell].height != Length::Auto {
+                    Rect {
+                        y: top + dy,
+                        h,
+                        ..cell_rect
+                    }
+                } else {
+                    cell_rect
+                };
+                self.scene.box_for(cell, bounds);
+                self.hit(cell, cell_rect);
+                if let Some(clip) = self.self_clip_for(cell, cell_rect).0 {
+                    self.scene.clip(mark, clip);
+                }
                 self.finish_decoration(start.0, cell, cell_rect, cell_padding);
                 if let Some(clip) = self.clip_for(cell, cell_rect) {
-                    let clip = clip.paint_edges();
-                    for p in start.0..end.0 {
-                        if self.scene.paint_nodes[p] != cell {
-                            let cur = &mut self.scene.clips[p];
-                            *cur = Some(cur.map_or(clip, |r| r.intersect(clip)));
-                        }
-                    }
-                    for b_idx in start.1..end.1 {
-                        if self.scene.boxes[b_idx].node != cell {
-                            let b = &mut self.scene.boxes[b_idx];
-                            let r = Rect {
-                                x: b.x as f32,
-                                y: b.y as f32,
-                                w: b.width as f32,
-                                h: b.height as f32,
-                            }
-                            .intersect(clip);
-                            b.x = r.x.round() as i32;
-                            b.y = r.y.round() as i32;
-                            b.width = r.w.ceil().max(0.0) as u32;
-                            b.height = r.h.ceil().max(0.0) as u32;
-                        }
-                    }
-                    for hi in start.2..end.2 {
-                        if self.scene.hit_nodes[hi] != cell {
-                            let r = &mut self.scene.hits[hi].0;
-                            if r.x < clip.x
-                                || r.y < clip.y
-                                || r.x + r.w > clip.x + clip.w
-                                || r.y + r.h > clip.y + clip.h
-                            {
-                                *r = r.paint_edges().intersect(clip);
-                            }
-                        }
-                    }
+                    self.scene.clip_range(start, end, clip, Some(cell));
                 }
                 if let Some(rr) = self.rounded_clip_for(cell, cell_rect) {
                     for p in start.0..end.0 {
@@ -4205,6 +4224,17 @@ impl Layout<'_, '_> {
                 self.scene.box_for(row, row_rect);
             }
             top = (top + height + spacing[1]).min(MAX_EXTENT);
+        }
+        top = top.max(grid_end);
+        if !EMIT {
+            return top - y + bottom;
+        }
+        for c in captions {
+            if self.styles[c].caption_bottom {
+                top += self
+                    .block_layout::<EMIT>(c, x, top, width, None, None, depth + 1)
+                    .1;
+            }
         }
         top - y
     }
@@ -4356,6 +4386,7 @@ impl Layout<'_, '_> {
                 s.display,
                 Display::InlineBlock
                     | Display::TableCell
+                    | Display::TableCaption
                     | Display::Table
                     | Display::InlineTable
                     | Display::Flex
@@ -4430,7 +4461,7 @@ impl Layout<'_, '_> {
         let has_explicit_w = s.width != Length::Auto
             || s.layout.width_intrinsic.is_some()
             || (s.layout.aspect_ratio.is_some() && height_length(s.height, containing_h).is_some())
-            || matches!(s.display, Display::Table | Display::InlineTable);
+            || is_table(s.display);
         let forced = if has_explicit_w {
             None
         } else {
@@ -4711,7 +4742,7 @@ impl Layout<'_, '_> {
                     if !self.floats.is_empty() && self.establishes_bfc(child) {
                         let (m, p) = self.edges(child, width);
                         let cs = self.styles[child].clone();
-                        let is_tbl = matches!(cs.display, Display::Table | Display::InlineTable);
+                        let is_tbl = is_table(cs.display);
                         let is_auto_w = cs.width == Length::Auto
                             && cs.layout.width_intrinsic.is_none()
                             && !is_tbl
@@ -5420,18 +5451,7 @@ impl Layout<'_, '_> {
             h,
         };
         self.paint_replaced_allocated(id, r, content);
-        let (sc, sr) = self.self_clip_for(id, r);
-        if let Some(c) = sc {
-            self.scene.clip(self_start_mark, c);
-        }
-        if let Some(rr) = sr {
-            self.scene.clip_rounded(self_start_mark, rr);
-        }
-        if self.styles[id].layout.position == crate::style::Position::Sticky {
-            self.scene
-                .sticky_ranges
-                .push((id, self_start_mark, self.scene.mark(), r));
-        }
+        self.finish_box(id, r, self_start_mark);
         (r.w + m[1] + m[3], r.h + m[0] + m[2])
     }
 
@@ -5678,18 +5698,7 @@ impl Layout<'_, '_> {
         };
         if self.is_replaced(id) {
             self.paint_replaced_allocated(id, r, content);
-            let (self_clip, self_rr) = self.self_clip_for(id, r);
-            if let Some(sc) = self_clip {
-                self.scene.clip(self_start_mark, sc);
-            }
-            if let Some(sr) = self_rr {
-                self.scene.clip_rounded(self_start_mark, sr);
-            }
-            if self.styles[id].layout.position == crate::style::Position::Sticky {
-                self.scene
-                    .sticky_ranges
-                    .push((id, self_start_mark, self.scene.mark(), r));
-            }
+            self.finish_box(id, r, self_start_mark);
             return;
         }
         self.scene.border_for(id, r);
@@ -5718,6 +5727,7 @@ impl Layout<'_, '_> {
                     content.y,
                     content.w,
                     definite_content_height,
+                    true,
                     depth + 1,
                 );
             }
@@ -5754,18 +5764,7 @@ impl Layout<'_, '_> {
         }
         self.scene.box_for(id, r);
         self.hit(id, r);
-        let (self_clip, self_rr) = self.self_clip_for(id, r);
-        if let Some(sc) = self_clip {
-            self.scene.clip(self_start_mark, sc);
-        }
-        if let Some(sr) = self_rr {
-            self.scene.clip_rounded(self_start_mark, sr);
-        }
-        if self.styles[id].layout.position == crate::style::Position::Sticky {
-            self.scene
-                .sticky_ranges
-                .push((id, self_start_mark, self.scene.mark(), r));
-        }
+        self.finish_box(id, r, self_start_mark);
     }
 
     fn apply_sticky_offsets(&mut self, doc_scroll_height: f32) {
@@ -6512,6 +6511,10 @@ fn collect_node_text(doc: &Document, root: usize) -> String {
     out
 }
 
+fn is_table(display: Display) -> bool {
+    matches!(display, Display::Table | Display::InlineTable)
+}
+
 fn is_format(display: Display) -> bool {
     matches!(
         display,
@@ -6959,7 +6962,7 @@ mod tests {
         assert_eq!(narrow, layout.flow::<true>(id, 0.0, 0.0, 65.5, None, 1));
         assert_eq!(
             table_height,
-            layout.layout_table::<true>(table, 0.0, 0.0, 70.5, None, 1)
+            layout.layout_table::<true>(table, 0.0, 0.0, 70.5, None, false, 1)
         );
     }
 

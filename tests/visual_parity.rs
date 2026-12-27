@@ -1261,3 +1261,332 @@ fn row_cross_size_reaches_percentage_canvas_in_stretched_auto_item() {
         );
     }
 }
+
+#[test]
+fn direct_table_cells_share_the_same_geometry_as_an_explicit_row() {
+    for (tag, style) in [
+        ("table", ""),
+        ("div", "display:table;"),
+        ("div", "display:inline-table;"),
+    ] {
+        let render = |wrap: bool| {
+            let cells = "<div id=a style='display:table-cell;width:30px;height:10px;background:green'></div>\
+                         \n<span style='display:none'>hidden</span>\
+                         <a id=b href='/next' style='display:table-cell;width:45px;height:20px;background:blue'>go</a>";
+            let row = if wrap {
+                format!("<div style='display:table-row'>{cells}</div>")
+            } else {
+                cells.to_owned()
+            };
+            render_html(
+                &format!("<{tag} style='{style}border-spacing:2px'>{row}</{tag}>"),
+                200,
+                100,
+            )
+        };
+        let (direct, frame) = render(false);
+        let (explicit, control) = render(true);
+        for selector in ["#a", "#b"] {
+            let rect = box_of(&direct, &frame, selector);
+            let other = box_of(&explicit, &control, selector);
+            assert_eq!(
+                (rect.x, rect.y, rect.width, rect.height),
+                (other.x, other.y, other.width, other.height)
+            );
+        }
+        assert!(
+            frame.canvas.pixels == control.canvas.pixels,
+            "{tag} {style}"
+        );
+        assert!(!frame.hits.is_empty());
+        assert!(direct.query_selector(0, "tr").unwrap().is_none());
+    }
+}
+
+#[test]
+fn table_flex_item_cannot_be_shrunk_below_its_cells() {
+    for (direction, constraint, item, next_y) in [
+        ("row", "width:100px", "min-width:50px", 0),
+        ("column", "width:50px;height:0", "min-height:0", 50),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='display:flex;flex-direction:{direction};{constraint}'>\
+                 <div id=table style='display:table;{item};background:green'>\
+                   <div id=cell style='display:table-cell'><div style='width:100px;height:50px'></div></div>\
+                 </div><div id=next style='min-width:0;flex:0 1 50px;background:red'></div></div>"
+            ),
+            200,
+            120,
+        );
+        let table = box_of(&doc, &frame, "#table");
+        let next = box_of(&doc, &frame, "#next");
+        assert_eq!((table.width, table.height), (100, 50), "{direction}");
+        assert_eq!(next.y, next_y);
+        if direction == "row" {
+            assert_eq!((next.x, next.width), (100, 0));
+        }
+        assert_eq!(pixel(&frame, 99, 49) & 0xffffff, 0x008000);
+    }
+}
+
+#[test]
+fn table_without_internal_boxes_keeps_ordinary_content_in_the_flow() {
+    for (css, expected_width) in [("width:200px", 100), ("width:50px", 100)] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='display:flex;{css}'>\
+                 <div id=table style='display:table;flex:1 0;min-width:0;background:green'>\
+                   <div id=content style='width:100px;height:50px'>inside</div>\
+                 </div><div style='flex:1 0'></div></div>"
+            ),
+            240,
+            120,
+        );
+        assert_eq!(
+            box_of(&doc, &frame, "#table").width,
+            expected_width,
+            "{css}"
+        );
+        assert_eq!(box_of(&doc, &frame, "#content").height, 50);
+        assert!(frame.text_runs.iter().any(|run| run.text == "inside"));
+        assert_eq!(pixel(&frame, 99, 49) & 0xffffff, 0x008000);
+    }
+}
+
+#[test]
+fn table_cell_preferred_width_shares_space_with_the_neighbor_minimum() {
+    for (minimum, width) in [(0, 70), (80, 80)] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='display:flex;flex-direction:column;width:100px'>\
+             <div id=t style='display:table;width:100%'>\
+               <div id=left style='display:table-cell;width:100px;min-width:{minimum}px'></div>\
+               <div id=right style='display:table-cell'><div style='width:30px;height:20px'></div></div>\
+             </div></div>"
+            ),
+            200,
+            120,
+        );
+        let left = box_of(&doc, &frame, "#left");
+        let right = box_of(&doc, &frame, "#right");
+        assert_eq!(left.width, width);
+        assert_eq!((right.x, right.width), (width as i32, 30));
+        assert_eq!(box_of(&doc, &frame, "#t").width, width + 30);
+    }
+}
+
+#[test]
+fn table_preferred_column_gets_space_before_auto_columns_grow() {
+    for row in [false, true] {
+        let cells = "<div id=preferred style='display:table-cell;width:60px'></div>\
+             <div id=auto style='display:table-cell'><i style='display:inline-block;width:40px;height:10px'></i>\
+             <i style='display:inline-block;width:40px;height:10px'></i></div>";
+        let body = if row {
+            format!("<div style='display:table-row'>{cells}</div>")
+        } else {
+            cells.to_owned()
+        };
+        let (doc, frame) = render_html(
+            &format!("<div style='display:table;width:120px'>{body}</div>"),
+            200,
+            150,
+        );
+        assert_eq!(box_of(&doc, &frame, "#preferred").width, 60, "{row}");
+        assert_eq!(box_of(&doc, &frame, "#auto").width, 60, "{row}");
+    }
+}
+
+#[test]
+fn table_flex_item_uses_final_width_to_measure_line_height() {
+    let measure = |width| {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='display:flex;width:100px;line-height:20px'>\
+             <div id=table style='display:table;width:{width}px;flex:1 1 0'>\
+              <div style='display:table-cell'><i style='display:inline-block;width:40px;height:10px'></i>\
+              <i style='display:inline-block;width:40px;height:10px'></i></div>\
+             </div></div>"
+            ),
+            220,
+            150,
+        );
+        let bounds = box_of(&doc, &frame, "#table");
+        (bounds.width, bounds.height)
+    };
+    let wide = measure(100);
+    assert_eq!(wide.0, 100);
+    assert!(wide.1 > 0 && wide.1 < 40);
+    assert_eq!(measure(40), wide);
+}
+
+#[test]
+fn direct_table_cells_keep_the_column_limit_and_mixed_content_diagnostic() {
+    let cell = "<span style='display:table-cell;width:1px;height:1px'></span>";
+    let draw = |wrapper: &str, children: &str| {
+        let doc = parse(
+            &format!(
+                "<!doctype html><main style='{wrapper}'><div style='display:table'>{children}</div></main>"
+            ),
+            "https://visual.example/",
+        );
+        render_scaled(
+            &doc,
+            &mut fonts(),
+            Viewport {
+                width: 320,
+                height: 100,
+                scroll: 0,
+            },
+            &Controls::default(),
+            1.,
+        )
+    };
+    assert!(draw("", &cell.repeat(256)).diagnostics.entries.is_empty());
+    assert!(
+        draw("display:none", &cell.repeat(257))
+            .diagnostics
+            .entries
+            .is_empty()
+    );
+    let overflow = draw("", &cell.repeat(257));
+    assert!(overflow.diagnostics.entries.iter().any(|d| {
+        d.kind == "layout-fallback" && d.message.contains("anonymous table column limit")
+    }));
+    let mixed = draw("", &format!("{cell}<div>ordinary</div>"));
+    assert!(
+        mixed.diagnostics.entries.iter().any(|d| {
+            d.kind == "css-unsupported" && d.message.contains("Anonymous tables mixed")
+        })
+    );
+}
+
+#[test]
+fn table_captions_keep_side_order_and_reserve_space_in_a_stretched_row() {
+    for (tag, cells) in [
+        ("table", "<td id=cell style='background:#13824c'></td>"),
+        (
+            "div",
+            "<div style='display:table-row'><div id=cell style='display:table-cell;background:#13824c'></div></div>",
+        ),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='display:flex;width:100px;height:100px'>\
+                 <{tag} style='display:table;flex:1;border-spacing:0;caption-side:bottom'>\
+                 <div id=bottom style='display:table-caption;height:20px;background:blue'></div>\
+                 {cells}\
+                 <div id=top style='display:table-caption;caption-side:top;height:10px;background:red'></div>\
+                 </{tag}></div>"
+            ),
+            220,
+            140,
+        );
+        for (selector, y, h, color) in [
+            ("#top", 0, 10, 0xff0000),
+            ("#cell", 10, 70, 0x13824c),
+            ("#bottom", 80, 20, 0x0000ff),
+        ] {
+            let b = box_of(&doc, &frame, selector);
+            assert_eq!((b.y, b.width, b.height), (y, 100, h), "{tag} {selector}");
+            assert_eq!(pixel(&frame, 99, y as u32 + h - 1) & 0xffffff, color);
+        }
+    }
+}
+
+#[test]
+fn table_caption_contributes_to_intrinsic_width_and_sits_outside_grid_height() {
+    let (doc, frame) = render_html(
+        "<div id=t style='display:table;height:40px;border-spacing:0'>\
+         <div style='display:table-caption'><div id=label style='width:80px;height:12px'></div></div>\
+         <div id=c style='display:table-cell;width:30px;height:10px;background:green'></div>\
+         </div><div id=after style='height:1px'></div>",
+        200,
+        100,
+    );
+    let t = box_of(&doc, &frame, "#t");
+    assert_eq!((t.width, t.height), (80, 52));
+    assert_eq!(box_of(&doc, &frame, "#c").y, 12);
+    assert_eq!(box_of(&doc, &frame, "#after").y, 52);
+    assert_eq!(pixel(&frame, 79, 51) & 0xffffff, 0x008000);
+}
+
+#[test]
+fn table_grid_height_uses_the_resolved_content_box_before_captions() {
+    for (sizing, outer) in [
+        ("box-sizing:border-box;height:50px;border:5px solid", 60),
+        ("height:50%", 60),
+        ("height:30%;min-height:45px", 55),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='height:100px'><table id=t style='{sizing};width:100px;border-spacing:0'>\
+            <caption style='height:10px'></caption><tr><td></td></tr></table></div>"
+            ),
+            200,
+            120,
+        );
+        assert_eq!(box_of(&doc, &f, "#t").height, outer, "{sizing}");
+    }
+}
+
+#[test]
+fn table_cell_links_are_clipped_after_receiving_their_full_height() {
+    for (clip, visible) in [("none", true), ("inset(50%)", false)] {
+        let (_, f) = render_html(
+            &format!(
+                "<div style='display:table;width:40px;height:40px;border-spacing:0'>\
+            <a href='/x' style='display:table-cell;width:40px;height:20px;clip-path:{clip}'></a></div>"
+            ),
+            100,
+            80,
+        );
+        assert_eq!(f.hits.iter().any(|h| h.w > 0 && h.h > 0), visible, "{clip}");
+        if visible {
+            assert!(f.hits.iter().any(|h| h.h == 40));
+        }
+    }
+}
+
+#[test]
+fn nested_bottom_table_captions_keep_their_flow_height() {
+    let mut body = "<div style='height:10px'></div>".to_string();
+    for _ in 0..21 {
+        body = format!(
+            "<div style='display:table;width:80px;border-spacing:0'>\
+               <div style='display:table-caption;caption-side:bottom'>{body}</div>\
+               <div style='display:table-cell;height:1px'></div></div>"
+        );
+    }
+    let (doc, f) = render_html(
+        &format!("{body}<div id=after style='height:1px'></div>"),
+        100,
+        80,
+    );
+    assert_eq!(box_of(&doc, &f, "#after").y, 31);
+}
+
+#[test]
+fn table_flex_row_percentages_use_the_grid_without_captions() {
+    for (side, y, label_y) in [("top", 20, 0), ("bottom", 0, 200)] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='display:flex;height:220px;width:100px'>\
+                 <table style='border-spacing:0;flex:1'>\
+                 <caption id=cap style='height:20px;caption-side:{side}'></caption>\
+                 <tr id=row style='height:50%'><td id=cell style='height:50%;padding:0'></td></tr>\
+                 </table></div>"
+            ),
+            320,
+            240,
+        );
+        let row = box_of(&doc, &frame, "#row");
+        assert_eq!(
+            (row.x, row.y, row.width, row.height),
+            (0, y, 100, 100),
+            "{side}"
+        );
+        assert_eq!(box_of(&doc, &frame, "#cell").height, 50);
+        assert_eq!(box_of(&doc, &frame, "#cap").y, label_y);
+    }
+}

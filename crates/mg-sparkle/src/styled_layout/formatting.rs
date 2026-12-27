@@ -601,14 +601,27 @@ fn run_inner<const EMIT: bool>(
                     adapter.slots[index].ratio = Some(size.width / size.height);
                 }
             }
-            let item = &adapter.layout.styles[node].layout;
-            let min_h = item.min_height_intrinsic.is_some();
+            let style = &adapter.layout.styles[node];
+            let item = &style.layout;
+            let border_box = item.box_sizing == BoxSizing::BorderBox;
+            let (min_width, min_height) = (style.min_width, style.min_height);
+            // A flexed table cannot shrink past its grid's minimum, even
+            // when the author supplies a smaller minimum for the wrapper.
+            let table = matches!(
+                adapter.layout.styles[id].display,
+                Display::Flex | Display::InlineFlex
+            ) && super::is_table(style.display);
+            let min_w = item
+                .min_width_intrinsic
+                .or(table.then_some(IntrinsicSize::MinContent));
+            let min_h = item.min_height_intrinsic.is_some()
+                || (table && !adapter.view(index).container_is_row);
             let max_h = item.max_height_intrinsic.is_some();
             let max_width = item.max_width_intrinsic.or_else(|| {
                 item.max_width_fit_content
                     .then_some(IntrinsicSize::FitContent)
             });
-            for (minimum, keyword) in [(true, item.min_width_intrinsic), (false, max_width)] {
+            for (minimum, keyword) in [(true, min_w), (false, max_width)] {
                 let Some(keyword) = keyword else { continue };
                 if keyword == IntrinsicSize::FitContent
                     && matches!(
@@ -650,12 +663,10 @@ fn run_inner<const EMIT: bool>(
                     (IntrinsicSize::FitContent, AvailableSpace::MaxContent) => intrinsic.max,
                     _ => intrinsic.width(keyword, (basis - margin[1] - margin[3] - edges).max(0.)),
                 };
-                let value = content
-                    + if adapter.layout.styles[node].layout.box_sizing == BoxSizing::BorderBox {
-                        edges
-                    } else {
-                        0.
-                    };
+                let mut value = content + if border_box { edges } else { 0. };
+                if minimum && table {
+                    value = value.max(min_width.resolve(basis).unwrap_or_default());
+                }
                 if !dimension(value) {
                     adapter.layout.fail(
                         node,
@@ -687,7 +698,7 @@ fn run_inner<const EMIT: bool>(
                             || width.into_option().is_some()
                     })
                     .map(|w| {
-                        if style.layout.box_sizing == BoxSizing::BorderBox {
+                        if border_box {
                             (w - h_edges).max(0.0)
                         } else {
                             w.max(0.0)
@@ -719,16 +730,25 @@ fn run_inner<const EMIT: bool>(
                             AvailableSpace::MaxContent => intr.max,
                         }
                     };
-                    adapter
-                        .layout
-                        .measure_content_height(node, measure_w, None, depth + 1)?
-                };
-                let box_h = content_h
-                    + if adapter.layout.styles[node].layout.box_sizing == BoxSizing::BorderBox {
-                        v_edges
+                    let grid_height = if table {
+                        adapter
+                            .layout
+                            .intrinsic_height(node, basis_w, height)
+                            .definite
                     } else {
-                        0.0
+                        None
                     };
+                    adapter.layout.measure_content_height(
+                        node,
+                        measure_w,
+                        grid_height,
+                        depth + 1,
+                    )?
+                };
+                let mut box_h = content_h + if border_box { v_edges } else { 0. };
+                if table {
+                    box_h = box_h.max(super::height_length(min_height, height).unwrap_or_default());
+                }
                 if !dimension(box_h) {
                     adapter.layout.fail(
                         node,

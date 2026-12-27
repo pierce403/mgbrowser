@@ -760,6 +760,7 @@ pub struct ComputedStyle {
     pub(crate) opacity: f32,
     pub pointer_events: bool,
     pub border_collapse: bool,
+    pub caption_bottom: bool,
     /// Horizontal, vertical CSS pixel spacing.
     pub border_spacing: [f32; 2],
     /// URL layers in CSS front-to-back order. Paint in reverse order.
@@ -822,6 +823,7 @@ impl ComputedStyle {
             opacity: 1.0,
             pointer_events: true,
             border_collapse: false,
+            caption_bottom: false,
             border_spacing: [2.0; 2],
             background_images: Vec::new(),
             mask_image: None,
@@ -866,6 +868,7 @@ impl ComputedStyle {
             opacity: self.opacity,
             pointer_events: self.pointer_events,
             border_collapse: self.border_collapse,
+            caption_bottom: self.caption_bottom,
             border_spacing: self.border_spacing,
             background_images: self.background_images.clone(),
             ..Self::initial_with_fonts(self.font_families.clone())
@@ -5038,7 +5041,7 @@ fn renderer_clip_path_inset(values: &ComputedValues) -> Option<ClipPathInset> {
 
 fn renderer_style(values: &ComputedValues) -> Result<ComputedStyle, String> {
     use style::properties::longhands::{
-        border_collapse, direction, text_wrap_mode, visibility, white_space_collapse,
+        border_collapse, caption_side, direction, text_wrap_mode, visibility, white_space_collapse,
     };
     use style::values::computed::font::SingleFontFamily;
     use style::values::computed::{AlignmentBaseline, Display as D, LineHeight};
@@ -5431,6 +5434,7 @@ fn renderer_style(values: &ComputedValues) -> Result<ComputedStyle, String> {
         opacity: effects.opacity.clamp(0.0, 1.0),
         pointer_events: values.get_inherited_ui().pointer_events != PointerEvents::None,
         border_collapse: table.border_collapse == border_collapse::computed_value::T::Collapse,
+        caption_bottom: table.caption_side == caption_side::computed_value::T::Bottom,
         border_spacing: [
             table.border_spacing.0.width.0.px(),
             table.border_spacing.0.height.0.px(),

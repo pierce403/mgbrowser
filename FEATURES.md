@@ -1297,6 +1297,20 @@ their individual margins. The `adjoining_margins` tests cover signed
 positions, measured height and flex baseline alignment. Parent-child
 collapse, float clearance and general nested empty blocks remain open.
 
+HTML and CSS tables can lay out a sequence of direct cells as one row
+without changing the document tree. Tables with only ordinary children
+retain their content. Cell widths contribute preferred column sizes,
+while cell contents and minimum widths constrain shrinkage. Flex items
+respect the resulting table minimum. Captions contribute to intrinsic
+width and take space above or below the grid. A single auto-height row
+can fill the grid. Percentage rows use the grid without the captions.
+Cell backgrounds and link hits cover the final row, while a height
+resolved against a definite row keeps its measured box. The table
+tests in `visual_parity` cover both caption sides, clipped links, the
+256-column bound and nested measurement. Mixed direct cells and ordinary
+children remain unsupported. General table fixup, distribution of extra
+height among multiple rows and full border collapse remain open.
+
 Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
 
 ### Test Criteria

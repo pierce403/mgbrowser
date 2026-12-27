@@ -224,3 +224,8 @@
 - 2026-12-27: When a replaced child has a percentage height, intrinsic
   width can depend on its parent's definite content height. Exercise
   two live containing heights and return to the first to check caching.
+- 2026-12-27: A table's CSS height sizes the grid. A flex allocation
+  includes captions. Compare border-box and percentage heights, then
+  check click targets against the final row and its clips. Recursively
+  measuring a bottom caption twice in a measurement pass can exhaust
+  the work budget on a short chain of nested tables.

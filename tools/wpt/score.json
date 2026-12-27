@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 324,
-    "PASS": 625,
+    "FAIL": 306,
+    "PASS": 643,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3599,7 +3599,7 @@
       "test": "css/css-flexbox/multiline-reverse-wrap-baseline.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/multiline-shrink-to-fit.html"
     },
     {
@@ -3919,11 +3919,11 @@
       "test": "css/css-flexbox/synthesize-vrl-baseline.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-flex-item-max-content.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-auto-min-width.html"
     },
     {
@@ -3935,15 +3935,15 @@
       "test": "css/css-flexbox/table-as-item-fixed-min-width-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-fixed-min-width-3.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-fixed-min-width.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-flex-cross-size.html"
     },
     {
@@ -3967,11 +3967,11 @@
       "test": "css/css-flexbox/table-as-item-large-intrinsic-size.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-min-content-height-1.tentative.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-min-content-height-2.tentative.html"
     },
     {
@@ -3983,7 +3983,7 @@
       "test": "css/css-flexbox/table-as-item-narrow-content-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-narrow-content.html"
     },
     {
@@ -4003,39 +4003,39 @@
       "test": "css/css-flexbox/table-as-item-specified-width.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size-3.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size-4.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size-5.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-wide-content.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-item-flex-percentage-min-width.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-item-flex-percentage-width.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-with-float-paint.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "21eec60ba11fd4db50d32c63a14484d1ce424f46256059e819b163b779056c42",
+  "source_sha256": "98420a9f83fcbf47b71a0267d604aebc990983626791f656f234c933f48c5a9e",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }
