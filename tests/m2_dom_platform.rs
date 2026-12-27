@@ -516,3 +516,28 @@ fn web_platform_apis_geometry_computed_style_and_timers() {
         "https://example.org/search?a=1&b=two&c=3#top | 5:café | aGVsbG8h:hello! | true:true | true | true:false | 2px:true | micro,iv1,iv2,raf:true"
     );
 }
+
+#[test]
+fn plain_html_computed_defaults_and_geometry_survive_style_changes() {
+    let (_, reply) = start(
+        r#"<!doctype html><html><body>
+        <div id="box">content</div><p hidden id="hidden">concealed</p><p id="out"></p>
+        <script>
+        const row = document.getElementById('box');
+        function defaults() {
+            const rect = row.getBoundingClientRect();
+            return [getComputedStyle(row).display, rect.x, rect.width === innerWidth - 16,
+                    getComputedStyle(document.getElementById('hidden')).display].join(':');
+        }
+        const before = defaults();
+        row.style.display = 'none';
+        const hiddenDisplay = getComputedStyle(row).display;
+        row.removeAttribute('style');
+        document.getElementById('out').textContent = [before, hiddenDisplay, defaults()].join('|');
+        </script></body></html>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "block:8:true:none|none|block:8:true:none"
+    );
+}

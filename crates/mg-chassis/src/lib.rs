@@ -1713,7 +1713,9 @@ impl Browser {
                     }
                     let source = decode_text(&response.body, &response.content_type);
                     self.devtools.set_page_source(&source);
-                    if response.content_type.contains("html") || response.content_type.is_empty() {
+                    let is_html =
+                        response.content_type.contains("html") || response.content_type.is_empty();
+                    if is_html {
                         let html_cap = if self.child_pool.is_interactive() {
                             mg_sparkle::js_browser::MAX_HTML_INTERACTIVE
                         } else {
@@ -1730,7 +1732,6 @@ impl Browser {
                             escape(&response.content_type)
                         );
                     }
-                    let mut scripting = false;
                     let mut projected = None;
                     let loaded_script_attempted = loaded.script.is_some();
                     let script_status = match loaded.script {
@@ -1810,7 +1811,6 @@ impl Browser {
                                     }
                                     self.ingest_wire_console_and_sync(init_console, true);
                                     projected = document;
-                                    scripting = projected.is_some();
                                     self.lifecycle = lifecycle;
                                     if !rejected {
                                         self.last_accounting =
@@ -1876,39 +1876,21 @@ impl Browser {
                             }
                         }
                     };
+                    if is_html && loaded_script_attempted && projected.is_none() {
+                        // Rejected workers fall back to the original no-script projection.
+                        projected = Some(document::parse(&source, &self.address));
+                    }
                     self.document = if let Some(mut document) = projected {
-                        if let Some(resources) = loaded.document {
-                            document.stylesheets = resources.stylesheets;
-                            document.resources = resources.resources;
-                            document.resource_warnings = resources.resource_warnings;
+                        if let Some(mut page) = loaded.document {
+                            document.take_page_resources(&mut page);
                         }
                         document
-                    } else if response.content_type.contains("html")
-                        || response.content_type.is_empty()
-                    {
-                        if loaded_script_attempted && !scripting {
-                            // Rejected workers retain the original no-script
-                            // projection, while preserving fetched page resources.
-                            let mut document = document::parse(&source, &self.address);
-                            if let Some(resources) = loaded.document {
-                                document.stylesheets = resources.stylesheets;
-                                document.resources = resources.resources;
-                                document.resource_warnings = resources.resource_warnings;
-                            }
-                            document
-                        } else {
-                            loaded.document.unwrap_or_else(|| {
-                                document::parse_with_scripting(&source, &self.address, scripting)
-                            })
-                        }
+                    } else if is_html {
+                        loaded
+                            .document
+                            .unwrap_or_else(|| document::parse(&source, &self.address))
                     } else {
-                        document::parse(
-                            &format!(
-                                "<title>Resource</title><h1>Resource received</h1><p>{}</p><p>This content type is not rendered yet.</p>",
-                                escape(&response.content_type)
-                            ),
-                            &self.address,
-                        )
+                        document::parse(&self.raw_page_html, &self.address)
                     };
                     self.status = format!(
                         "HTTP {} · {} bytes · {} links · {script_status} · {} stylesheets · {} resource warnings",
@@ -2424,15 +2406,7 @@ impl Browser {
         }
     }
     fn reproject_local_document(&mut self) {
-        let stylesheets = std::mem::take(&mut self.document.stylesheets);
-        let resources = std::mem::take(&mut self.document.resources);
-        let resource_warnings = std::mem::take(&mut self.document.resource_warnings);
-        let nodes = std::mem::take(&mut self.document.nodes);
-        if let Ok(mut projected) = document::project_nodes(nodes, &self.page_url) {
-            projected.stylesheets = stylesheets;
-            projected.resources = resources;
-            projected.resource_warnings = resource_warnings;
-            self.document = projected;
+        if self.document.reproject(&self.page_url).is_ok() {
             self.dom_epoch += 1;
             self.style_cache.clear();
             self.frame_cache = None;
@@ -3639,8 +3613,8 @@ impl Browser {
     fn acknowledge_projection(&mut self, mut document: Document, ack: &[(usize, u64)]) {
         // Initial resources stay parent-owned. Dynamic fetches are not supported;
         // workers receive no network/file capabilities or resource payloads.
-        document.stylesheets = std::mem::take(&mut self.document.stylesheets);
-        let mut resources = std::mem::take(&mut self.document.resources);
+        document.take_page_resources(&mut self.document);
+        let resources = &mut document.resources;
         let is_data_image = |s: &str| {
             s.get(..11)
                 .is_some_and(|p| p.eq_ignore_ascii_case("data:image/"))
@@ -3664,9 +3638,7 @@ impl Browser {
                 .collect();
             resources.retain(|k, _| !is_data_image(k) || active_inline.contains(k.as_str()));
         }
-        document.resources = resources;
         document.materialize_inline_canvas_resources();
-        document.resource_warnings = std::mem::take(&mut self.document.resource_warnings);
         self.document = document;
         self.sync_interactive_images();
         for &(node, version) in ack {
@@ -6046,13 +6018,18 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn push_escaped_bounded(out: &mut String, text: &str, max_bytes: usize, attr: bool) -> bool {
+fn push_escaped_bounded(
+    out: &mut String,
+    text: &str,
+    max_bytes: usize,
+    escape_quotes: bool,
+) -> bool {
     for ch in text.chars() {
         let esc = match ch {
             '&' => "&amp;",
             '<' => "&lt;",
             '>' => "&gt;",
-            '"' if attr => "&quot;",
+            '"' if escape_quotes => "&quot;",
             _ => "",
         };
         let need = if esc.is_empty() {
@@ -6084,7 +6061,9 @@ fn synthesize_automation_html(doc: &Document, max_bytes: usize) -> (String, bool
         return ("<!doctype html><html><body></body></html>".into(), false);
     }
     let mut out = String::with_capacity(doc.nodes.len().saturating_mul(24).min(max_bytes));
-    out.push_str("<!doctype html>");
+    if doc.has_html_doctype() {
+        out.push_str("<!doctype html>");
+    }
     let mut stack = vec![Step::Open(0, 0)];
     let mut visited = 0usize;
     let mut truncated = false;

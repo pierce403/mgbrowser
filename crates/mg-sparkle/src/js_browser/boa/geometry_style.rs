@@ -363,14 +363,7 @@ pub(super) fn ensure_layout_cached(data: &mut State) {
     }
 
     let sheets = collect_live_stylesheets(data);
-    let styled = !sheets.is_empty()
-        || !data.host.document.resources.is_empty()
-        || data
-            .host
-            .document
-            .nodes
-            .iter()
-            .any(|node| node.has("style") || matches!(node.tag.as_str(), "svg" | "canvas"));
+    let styled = data.host.document.uses_style(&sheets);
     let mut fonts = crate::paint::Fonts::fallback_metrics();
     let (unstyled, styles, boxes, borders, scroll_height) = if styled
         && let Ok(styles_vec) =

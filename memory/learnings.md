@@ -204,3 +204,8 @@
   small height can be lost as the cap on an automatic minimum. Compare
   `flex-minimum-height-flex-items-029` with `030`. Check a non-square ratio
   with padding to distinguish content-box and border-box stretch transfers.
+- 2026-12-26: Compare a plain HTML document with the same source plus an
+  empty style attribute. Check painted geometry, script measurements and a
+  second click. A worker's node arena omits the original doctype, and a
+  native edit must project in the page's original scripting mode to keep
+  visible `noscript` content.

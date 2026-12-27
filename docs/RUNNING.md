@@ -80,9 +80,16 @@ Wayland scaling or independent page zoom. See [sizing details](APPEARANCE.md).
 
 ## What it renders
 
-HTML uses our bounded tokenizer/tree builder. Styled documents use Rust Stylo for
-computed CSS and our tree-based block/inline/table layout, with bounded Rust Taffy
-flex/grid sizing. Unstyled or rejected documents retain readable flow.
+HTML uses our bounded tokenizer/tree builder. A leading `<!doctype html>` or
+the [HTML legacy-compat form](https://html.spec.whatwg.org/multipage/syntax.html#the-doctype)
+selects the browser's default styles even on a page with no author CSS. Adding
+an empty style no longer changes the body margin, paragraph layout or link
+positions on those pages. Styled documents use Rust Stylo for computed CSS
+and our tree-based block/inline/table layout, with bounded Rust Taffy flex/grid
+sizing. Plain fragments with no style or resource input retain readable flow.
+That flow also remains available if style computation or layout fails. Mg
+does not implement full HTML quirks-mode selection.
+
 Rustybuzz shapes text and fontdue rasterizes regular/bold faces. Chassis downloads
 same-origin linked CSS and policy-checked PNG/JPEG/GIF/restricted static SVG images.
 After an image chain crosses origin, it sends/stores no cookies on later hops,

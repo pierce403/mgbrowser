@@ -55,6 +55,7 @@ pub struct Document {
     pub resources: HashMap<String, ResourceData>,
     /// Bounded, human-readable resource failures, without discarding the page.
     pub resource_warnings: Vec<String>,
+    html_doctype: bool,
     scripting_enabled: bool,
     interactive_style_budget: bool,
 }
@@ -178,6 +179,37 @@ impl Document {
     /// content must stay hidden in both projected and styled DOM rendering.
     pub fn scripting_enabled(&self) -> bool {
         self.scripting_enabled
+    }
+
+    pub fn has_html_doctype(&self) -> bool {
+        self.html_doctype
+    }
+
+    pub(crate) fn uses_style(&self, sheets: &[StylesheetSource]) -> bool {
+        self.html_doctype
+            || !sheets.is_empty()
+            || !self.resources.is_empty()
+            || self
+                .nodes
+                .iter()
+                .any(|node| node.has("style") || matches!(node.tag.as_str(), "svg" | "canvas"))
+    }
+
+    /// A node projection does not carry the original doctype or fetched resources.
+    pub fn take_page_resources(&mut self, page: &mut Self) {
+        self.html_doctype = page.html_doctype;
+        self.stylesheets = std::mem::take(&mut page.stylesheets);
+        self.resources = std::mem::take(&mut page.resources);
+        self.resource_warnings = std::mem::take(&mut page.resource_warnings);
+    }
+
+    /// Rebuild visible items after a native edit in the original parsing mode.
+    pub fn reproject(&mut self, page_url: &str) -> Result<(), String> {
+        let mut next = project_checked(&mut self.nodes, page_url, self.scripting_enabled)?;
+        next.take_page_resources(self);
+        next.interactive_style_budget = self.interactive_style_budget;
+        *self = next;
+        Ok(())
     }
 
     pub fn set_interactive_style_budget(&mut self, enabled: bool) {
@@ -721,17 +753,58 @@ pub fn parse(html: &str, page_url: &str) -> Document {
 /// This remains the documented partial HTML tree builder (plus bounded XML/XHTML
 /// parsing for XML/XHTML documents), not full HTML5 parsing.
 pub fn parse_with_scripting(html: &str, page_url: &str, scripting: bool) -> Document {
-    let nodes = if is_xml_source(html, page_url) {
+    let html = html.strip_prefix('\u{feff}').unwrap_or(html);
+    let xml = is_xml_source(html, page_url);
+    let nodes = if xml {
         build_xml_tree(html)
     } else {
         build_tree(html)
     };
-    project_arena(nodes, page_url, scripting).0
+    let mut doc = project_arena(nodes, page_url, scripting).0;
+    doc.html_doctype = !xml && html_doctype(html);
+    doc
+}
+
+fn html_doctype(input: &str) -> bool {
+    let mut start = input[..input.floor_char_boundary(MAX_SOURCE)].trim_ascii_start();
+    while let Some(comment) = start.strip_prefix("<!--") {
+        let Some((_, rest)) = comment.split_once("-->") else {
+            return false;
+        };
+        start = rest.trim_ascii_start();
+    }
+    let Some((decl, _)) = start.split_once('>') else {
+        return false;
+    };
+    let mut parts = decl.split_ascii_whitespace();
+    parts
+        .next()
+        .is_some_and(|s| s.eq_ignore_ascii_case("<!doctype"))
+        && parts.next().is_some_and(|s| s.eq_ignore_ascii_case("html"))
+        && match parts.next() {
+            None => true,
+            Some(keyword) => {
+                keyword.eq_ignore_ascii_case("system")
+                    && matches!(
+                        parts.next(),
+                        Some("\"about:legacy-compat\"" | "'about:legacy-compat'")
+                    )
+                    && parts.next().is_none()
+            }
+        }
 }
 
 /// Project a worker-owned full arena without reparsing HTML or renumbering nodes.
 /// Detached trees remain in the arena but cannot supply visible content/forms.
-pub fn project_nodes(nodes: Vec<Node>, page_url: &str) -> Result<Document, String> {
+pub fn project_nodes(mut nodes: Vec<Node>, page_url: &str) -> Result<Document, String> {
+    project_checked(&mut nodes, page_url, true)
+}
+
+fn project_checked(
+    nodes: &mut Vec<Node>,
+    page_url: &str,
+    scripting: bool,
+) -> Result<Document, String> {
     if nodes.is_empty() || nodes.len() > MAX_NODES {
         return Err("Invalid script snapshot node count".into());
     }
@@ -838,8 +911,9 @@ pub fn project_nodes(nodes: Vec<Node>, page_url: &str) -> Result<Document, Strin
     if visited != nodes.len() {
         return Err("Cyclic script snapshot arena".into());
     }
-    let (mut document, overflow) = project_arena(nodes, page_url, true);
+    let (mut document, overflow) = project_arena(std::mem::take(nodes), page_url, scripting);
     if overflow {
+        *nodes = document.nodes;
         Err("Script snapshot projection limit exceeded".into())
     } else {
         document.materialize_inline_canvas_resources();
@@ -1223,6 +1297,7 @@ fn project_arena(nodes: Vec<Node>, page_url: &str, scripting: bool) -> (Document
         stylesheets: Vec::new(),
         resources: HashMap::new(),
         resource_warnings: Vec::new(),
+        html_doctype: false,
         scripting_enabled: scripting,
         interactive_style_budget: false,
         refresh: tree_order.iter().find_map(|&id| {
@@ -1502,11 +1577,7 @@ fn build_tree(source: &str) -> Vec<Node> {
 }
 
 fn build_tree_inner(source: &str, synthesize_body: bool) -> Vec<Node> {
-    let mut end = source.len().min(MAX_SOURCE);
-    while !source.is_char_boundary(end) {
-        end -= 1;
-    }
-    let source = &source[..end];
+    let source = &source[..source.floor_char_boundary(MAX_SOURCE)];
     let mut nodes = vec![Node {
         tag: "#document".to_owned(),
         attributes: Vec::new(),

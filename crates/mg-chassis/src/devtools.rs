@@ -1079,32 +1079,6 @@ fn parse_css_color_token(val: &str) -> Option<u32> {
     }
 }
 
-fn push_escaped_html(out: &mut String, text: &str, max_bytes: usize) -> bool {
-    for ch in text.chars() {
-        let esc = match ch {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            _ => "",
-        };
-        let need = if esc.is_empty() {
-            ch.len_utf8()
-        } else {
-            esc.len()
-        };
-        if out.len() + need > max_bytes {
-            return true;
-        }
-        if esc.is_empty() {
-            out.push(ch);
-        } else {
-            out.push_str(esc);
-        }
-    }
-    false
-}
-
 fn dfs_node_order(doc: &Document) -> Vec<usize> {
     if doc.nodes.is_empty() {
         return Vec::new();
@@ -1134,7 +1108,9 @@ fn serialize_document_for_console(doc: &Document, max_bytes: usize) -> (String, 
         return ("<!doctype html><html><body></body></html>".into(), false);
     }
     let mut out = String::with_capacity(doc.nodes.len().saturating_mul(24).min(max_bytes));
-    out.push_str("<!doctype html>");
+    if doc.has_html_doctype() {
+        out.push_str("<!doctype html>");
+    }
     let mut stack = vec![SerStep::Open(0, 0)];
     let mut visited = 0usize;
     let mut truncated = false;
@@ -1165,7 +1141,7 @@ fn serialize_document_for_console(doc: &Document, max_bytes: usize) -> (String, 
                     continue;
                 }
                 if node.tag == "#text" {
-                    if push_escaped_html(&mut out, &node.text, max_bytes) {
+                    if push_escaped_bounded(&mut out, &node.text, max_bytes, true) {
                         truncated = true;
                     }
                     continue;
@@ -1203,7 +1179,7 @@ fn serialize_document_for_console(doc: &Document, max_bytes: usize) -> (String, 
                     out.push_str(&key);
                     out.push_str("=\"");
                     let val_cap = out.len().saturating_add(512).min(max_bytes);
-                    let _ = push_escaped_html(&mut out, v, val_cap);
+                    let _ = push_escaped_bounded(&mut out, v, val_cap, true);
                     out.push('"');
                 }
                 out.push('>');
@@ -7136,6 +7112,18 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serialized_pages_keep_their_layout_mode() {
+        for prefix in ["", "<!doctype html>"] {
+            let doc = document::parse(&format!("{prefix}<p>hello</p>"), "about:blank");
+            for serialize in [serialize_document_for_console, synthesize_automation_html] {
+                let (html, truncated) = serialize(&doc, 4096);
+                assert!(!truncated);
+                assert_eq!(html.starts_with("<!doctype html>"), !prefix.is_empty());
+            }
+        }
+    }
 
     fn fixture() -> Browser {
         let mut app = test_app();

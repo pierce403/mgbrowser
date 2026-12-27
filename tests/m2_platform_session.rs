@@ -542,12 +542,92 @@ mod linux {
         );
     }
 
+    fn test_plain_html_defaults_survive_worker_projection_and_events() {
+        let srv = spawn_server(|_method, _path, _headers, _body| {
+            (
+                200,
+                vec![("Content-Type".into(), "text/html; charset=utf-8".into())],
+                br#"<!doctype html><html><body><a href="/elsewhere" id="link">Click</a>
+                <div id="out"></div><script>
+                  const out = document.getElementById('out');
+                  let count = 0;
+                  function update() {
+                    out.textContent = count + ':' + getComputedStyle(out).display +
+                      ':' + out.getBoundingClientRect().x;
+                  }
+                  document.getElementById('link').addEventListener('click', event => {
+                    event.preventDefault();
+                    count++;
+                    update();
+                  });
+                  update();
+                </script></body></html>"#
+                    .to_vec(),
+            )
+        });
+        let mut browser = new_browser();
+        browser.resize(400, 300);
+        browser.navigate(format!("{}/plain", srv.origin), None, true);
+        settle(&mut browser);
+        for count in 0..=2 {
+            if count > 0 {
+                let _ = browser.paint();
+                // The anchor is at the UA body's 8px margin, below 64px of chrome.
+                browser.pointer_down(13, 64 + 15);
+                browser.pointer_up(13, 64 + 15);
+                settle(&mut browser);
+            }
+            assert!(browser.document().has_html_doctype());
+            assert!(browser.document().stylesheets.is_empty());
+            assert_eq!(
+                text_of(browser.document(), "#out"),
+                format!("{count}:block:8")
+            );
+        }
+    }
+
+    fn test_native_details_keeps_noscript_without_a_worker() {
+        let srv = spawn_server(|_, _, _, _| {
+            (
+                200,
+                vec![("Content-Type".into(), "text/html; charset=utf-8".into())],
+                br#"<!doctype html><html><body>
+                <details id="toggle"><summary>Expand</summary><p>Details</p></details>
+                <noscript><p>Available offline</p></noscript></body></html>"#
+                    .to_vec(),
+            )
+        });
+        let mut browser = new_browser();
+        browser.set_scripts_enabled(false);
+        browser.resize(400, 300);
+        browser.navigate(format!("{}/plain", srv.origin), None, true);
+        settle(&mut browser);
+        for clicks in 0..=2 {
+            if clicks > 0 {
+                browser.pointer_down(28, 64 + 15);
+                browser.pointer_up(28, 64 + 15);
+                settle(&mut browser);
+            }
+            let _ = browser.paint();
+            let doc = browser.document();
+            let details = doc.query_selector(0, "#toggle").unwrap().unwrap();
+            assert_eq!(doc.nodes[details].has("open"), clicks == 1);
+            assert!(doc.has_html_doctype());
+            assert!(!doc.scripting_enabled());
+            assert!(doc.items.iter().any(|item| matches!(item,
+                mg_sparkle::document::Item::Text { text, .. } if text.contains("Available offline")
+            )));
+        }
+    }
+
     pub fn run_all() {
+        test_native_details_keeps_noscript_without_a_worker();
+        test_plain_html_defaults_survive_worker_projection_and_events();
         test_crypto_storage_and_clear_browsing_data();
         test_fetch_xhr_cookies_and_httponly_isolation();
         test_same_document_history_push_replace_popstate_and_hashchange();
         test_select_dropdown_popup_interaction_dispatches_to_worker();
-        println!("m2_platform_session: all 4 end-to-end suites passed");
+        println!("m2_platform_session: all 6 end-to-end suites passed");
     }
 }
 

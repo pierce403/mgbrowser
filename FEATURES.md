@@ -1249,6 +1249,15 @@ F-003.
 
 The documented static MVP HTML/CSS subset supports cascade/inheritance, block and inline flow, wrapped UTF-8 text, box styling and PNG images.
 
+HTML pages with a short or legacy-compat HTML doctype get the same default
+styles in paint and live script geometry, even without author CSS. Native
+edits and worker projections retain the page's layout mode. Opening a
+`details` element with scripting disabled preserves visible `noscript`
+content. Tests in `visual_parity`, `m2_dom_platform` and `m2_platform_session`
+cover pixels, hit targets, computed display, repeated clicks and readable
+fallback. Plain fragments without style or resource input retain their
+previous flow. Full HTML document-mode selection remains open.
+
 The current source accepts explicit `writing-mode: horizontal-tb` in stylesheets,
 inline styles and CSSOM. Computed styles expose the inherited mode. Vertical
 writing still uses horizontal layout with a diagnostic at each visible change

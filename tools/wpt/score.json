@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 354,
-    "PASS": 595,
+    "FAIL": 343,
+    "PASS": 606,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -163,7 +163,7 @@
       "test": "css/css-flexbox/align-content-005.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/align-content-006.htm"
     },
     {
@@ -215,7 +215,7 @@
       "test": "css/css-flexbox/align-items-004.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/align-items-005.htm"
     },
     {
@@ -323,19 +323,19 @@
       "test": "css/css-flexbox/alignment/flow-start-flow-end-wrap-reverse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-block.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-003.html"
     },
     {
@@ -679,7 +679,7 @@
       "test": "css/css-flexbox/css-flexbox-test1.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/display-flex-001.htm"
     },
     {
@@ -763,19 +763,19 @@
       "test": "css/css-flexbox/fixed-table-layout-with-percentage-width-in-flex-item.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-001.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-002.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-003.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-004.htm"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "ac0e3a580cd96ebb42484563d0df0dea934e7d2674e33e596ea49b61f2d9f671",
+  "source_sha256": "cc8dd3c8c7f3f99fcfc2b264516c79bfedc3c54ca1b7fbea07dc27ef66cf5c4d",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

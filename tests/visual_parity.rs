@@ -818,3 +818,116 @@ fn definite_column_basis_respects_an_explicit_minimum_and_scroll_overflow() {
         }
     }
 }
+
+fn plain_frame(prefix: &str, attr: &str) -> (Document, Frame) {
+    let html = format!(
+        "{prefix}<html><body><div id=row{attr}>Read <a href='/more'>more</a></div>\
+         <div hidden id=no>Hidden</div><p id=next>Next</p></body></html>"
+    );
+    let doc = parse(&html, "https://visual.example/");
+    let frame = render_scaled(
+        &doc,
+        &mut fonts(),
+        Viewport {
+            width: 204,
+            height: 96,
+            scroll: 0,
+        },
+        &Controls::default(),
+        1.,
+    );
+    assert!(frame.diagnostics.entries.is_empty());
+    (doc, frame)
+}
+
+#[test]
+fn plain_html_defaults_survive_an_inert_inline_style() {
+    for prefix in [
+        "<!doctype html>",
+        "\u{feff}\n<!--intro-->\r<!DoCtYpE\tHtML >",
+        "<!DOCTYPE html SYSTEM \"about:legacy-compat\">",
+        "<!doctype HTML sYstEm\n'about:legacy-compat' >",
+    ] {
+        let (_, styled) = plain_frame(prefix, " style=''");
+        let (doc, plain) = plain_frame(prefix, "");
+        assert_eq!(plain.boxes, styled.boxes, "{prefix}");
+        assert!(plain.canvas.pixels == styled.canvas.pixels);
+        assert_eq!(plain.text_runs, styled.text_runs);
+        let row = box_of(&doc, &plain, "#row");
+        assert_eq!((row.x, row.width), (8, 188));
+        let hidden = doc.query_selector(0, "#no").unwrap().unwrap();
+        assert!(!plain.boxes.iter().any(|b| b.node == hidden));
+        assert!(plain.hits.iter().any(|hit| hit.x > row.x && hit.y == row.y));
+    }
+}
+
+#[test]
+fn plain_html_leading_bom_never_takes_up_a_line() {
+    for prefix in ["<!doctype html>", "<!DOCTYPE html PUBLIC 'legacy'>"] {
+        let (_, without) = plain_frame(prefix, " style='color:blue'");
+        let (_, with) = plain_frame(&format!("\u{feff}{prefix}"), " style='color:blue'");
+        assert_eq!(with.boxes, without.boxes, "{prefix}");
+        assert_eq!(with.text_runs, without.text_runs, "{prefix}");
+        assert!(with.canvas.pixels == without.canvas.pixels, "{prefix}");
+    }
+    let doc = parse(
+        "<!doctype html><p>a\u{feff}b</p>",
+        "https://visual.example/",
+    );
+    assert!(doc.nodes.iter().any(|node| node.text == "a\u{feff}b"));
+    let xml = parse("<!DOCTYPE html><html/>", "https://visual.example/a.xhtml");
+    assert!(!xml.has_html_doctype());
+}
+
+#[test]
+fn plain_html_fragments_keep_readable_flow() {
+    let (_, fragment) = plain_frame("", "");
+    for prefix in [
+        "<!-- <!doctype html> -->",
+        "<!doctype html-invalid>",
+        "<!doctypehtml>",
+        "<!doctype svg>",
+        "<!doctype html SYSTEM>",
+        "<!doctype html SYSTEM about:legacy-compat>",
+        "<!doctype html SYSTEM 'ABOUT:legacy-compat'>",
+        "<!doctype html PUBLIC 'about:legacy-compat'>",
+        "<!doctype html SYSTEM 'about:legacy-compat' extra>",
+    ] {
+        let (_, frame) = plain_frame(prefix, "");
+        assert!(frame.canvas.pixels == fragment.canvas.pixels, "{prefix}");
+    }
+    let (_, styled) = plain_frame("", " style=''");
+    assert!(fragment.canvas.pixels != styled.canvas.pixels);
+}
+
+#[test]
+fn plain_html_keeps_readable_text_when_layout_rejects_a_long_word() {
+    let body = format!("<p>Readable prefix</p><p>{}</p>", "a".repeat(16_385));
+    let paint = |prefix: &str| {
+        let doc = parse(&format!("{prefix}{body}"), "https://visual.example/");
+        render_scaled(
+            &doc,
+            &mut fonts(),
+            Viewport {
+                width: 240,
+                height: 96,
+                scroll: 0,
+            },
+            &Controls::default(),
+            1.,
+        )
+    };
+    let fragment = paint("");
+    let fallback = paint("<!doctype html>");
+    assert!(fragment.diagnostics.entries.is_empty());
+    assert!(
+        fallback
+            .diagnostics
+            .entries
+            .iter()
+            .any(|d| d.kind == "layout-fallback")
+    );
+    assert!(fallback.canvas.pixels == fragment.canvas.pixels);
+    assert_eq!(fallback.text_runs, fragment.text_runs);
+    assert!(!fallback.text_runs.is_empty());
+}
