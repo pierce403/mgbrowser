@@ -212,3 +212,7 @@
 - 2026-12-26: A flattened range from a flex or grid participant list can
   span several sources under one `display: contents` child. Test baseline
   alignment as well as normal paint. Index the same flattened list in both.
+- 2026-12-26: Test adjoining margins against the first text baseline, the
+  next block's top and the parent's measured height. A zero height alone
+  does not mean the box has no line. Check whitespace, hidden children
+  and text in a clipped empty-height box separately.

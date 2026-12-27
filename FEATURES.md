@@ -1286,6 +1286,14 @@ same flattened sources as paint. The `anonymous_*` visual parity tests cover
 position, gaps, hidden and whitespace-only items, baselines and the 512
 in-flow source boundary.
 
+In ordinary vertical block flow, adjoining sibling margins use the largest
+positive and most negative values in the group. Empty blocks can continue
+the group across collapsible whitespace and hidden children. A line of
+text, a border or padding separates margins. Flex and grid items retain
+their individual margins. The `adjoining_margins` tests cover signed
+positions, measured height and flex baseline alignment. Parent-child
+collapse, float clearance and general nested empty blocks remain open.
+
 Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
 
 ### Test Criteria

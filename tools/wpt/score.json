@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 340,
-    "PASS": 609,
+    "FAIL": 331,
+    "PASS": 618,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -1047,11 +1047,11 @@
       "test": "css/css-flexbox/flex-cross-size-border-box-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-direction-column-reverse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-direction-column.html"
     },
     {
@@ -1255,7 +1255,7 @@
       "test": "css/css-flexbox/flex-lines/multi-line-wrap-with-row-reverse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-margin-no-collapse.html"
     },
     {
@@ -2023,7 +2023,7 @@
       "test": "css/css-flexbox/flexbox-justify-content-vert-003.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-justify-content-vert-004.xhtml"
     },
     {
@@ -2139,7 +2139,7 @@
       "test": "css/css-flexbox/flexbox-min-width-auto-006.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-order-only-flexitems.html"
     },
     {
@@ -2503,11 +2503,11 @@
       "test": "css/css-flexbox/flexbox_columns-flexitems.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_direction-column-reverse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_direction-column.html"
     },
     {
@@ -3639,11 +3639,11 @@
       "test": "css/css-flexbox/ortho-table-item-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/overflow-area-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/overflow-area-002.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "95124d6a590f998d367cea99bc7ee240d841a6816384c7da18f2384114f3be1c",
+  "source_sha256": "3e876dc558aee9dd89c751c3a8f998fd1ec0d43b073641346082d976bda90229",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

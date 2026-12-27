@@ -1058,3 +1058,147 @@ fn anonymous_text_separator_does_not_count_against_the_flex_item_limit() {
         ["one", "two"]
     );
 }
+
+#[test]
+fn adjacent_block_siblings_share_vertical_margins() {
+    for (bottom, top, gap) in [
+        (16, 16, 16),
+        (8, 18, 18),
+        (-4, 18, 14),
+        (15, -6, 9),
+        (-5, -8, -8),
+        (0, 10, 10),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section id=outer><div style='margin-bottom:{bottom}px;height:24px'></div>\n\
+             <div id=b style='margin-top:{top}px;height:12px;background:green'></div></section>"
+            ),
+            180,
+            120,
+        );
+        let second = box_of(&doc, &frame, "#b");
+        assert_eq!(second.y, 24 + gap, "{bottom} {top}");
+        assert_eq!(box_of(&doc, &frame, "#outer").height as i32, 36 + gap);
+        assert_eq!(pixel(&frame, 5, second.y as u32) & 0xffffff, 0x008000);
+    }
+}
+
+#[test]
+fn adjoining_margins_cross_only_empty_flow_and_collapsible_whitespace() {
+    for (between, gap) in [
+        ("<div style='display:none'></div>", 16),
+        ("<span style='position:absolute;height:22px'></span>", 16),
+        ("<div style='margin:22px 0 -7px'></div>", 15),
+        (
+            "<div style='margin-top:22px;margin-bottom:18px;border:1px solid'></div>",
+            42,
+        ),
+        ("<br>", 44),
+        ("text", 44),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='line-height:20px'><div style='margin-bottom:16px;height:24px'></div> {between} \
+             <div id=b style='margin-top:8px;height:12px'></div></section>"
+            ),
+            180,
+            120,
+        );
+        assert_eq!(box_of(&doc, &frame, "#b").y, 24 + gap, "{between}");
+    }
+}
+
+#[test]
+fn flex_and_grid_items_keep_both_vertical_margins() {
+    for display in ["flex;flex-direction:column", "grid"] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='display:{display}'><div style='height:10px;margin-bottom:15px'></div>\
+             <div id=b style='height:15px;margin-top:10px'></div></div>"
+            ),
+            180,
+            120,
+        );
+        assert_eq!(box_of(&doc, &frame, "#b").y, 35, "{display}");
+    }
+}
+
+#[test]
+fn adjoining_margins_pass_through_empty_flow_but_not_clipped_text() {
+    for (inner, y) in [
+        ("", 14),
+        (" \n ", 14),
+        ("<span style='display:none'>hidden</span>", 14),
+        ("<div style='position:absolute;height:10px'></div>", 14),
+        ("ink", -2),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section id=outer><div style='margin-bottom:16px;height:24px'></div>\
+             <div style='height:0;margin:-24px 0 -26px'>{inner}</div>\
+             <div id=b style='margin-top:8px;height:12px'></div></section>"
+            ),
+            180,
+            120,
+        );
+        assert_eq!(box_of(&doc, &frame, "#b").y, y, "{inner:?}");
+        assert_eq!(
+            box_of(&doc, &frame, "#outer").height as i32,
+            y + 12,
+            "{inner:?}"
+        );
+    }
+}
+
+#[test]
+fn adjoining_margins_match_the_measured_flex_baseline() {
+    for (between, gap) in [
+        ("", 16),
+        ("<div style='margin:22px 0 -7px'></div>", 15),
+        ("<div style='margin:22px 0 -7px'> \n </div>", 15),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='display:flex;align-items:baseline;line-height:20px'>\
+               <div id=first><div style='height:24px;margin-bottom:16px'></div>{between}\
+               <div id=label style='margin-top:8px'>label</div></div><div>peer</div></section>"
+            ),
+            220,
+            120,
+        );
+        let y = |text| {
+            frame
+                .text_runs
+                .iter()
+                .find(|run| run.text == text)
+                .unwrap()
+                .y
+        };
+        assert_eq!(
+            box_of(&doc, &frame, "#label").y - box_of(&doc, &frame, "#first").y,
+            24 + gap,
+            "{between}"
+        );
+        assert_eq!(y("label"), y("peer"), "{between}");
+    }
+}
+
+#[test]
+fn details_disclosure_text_stays_on_the_first_summary_or_implicit_label() {
+    for (attrs, marker) in [("", "▸"), (" open", "▾")] {
+        for (contents, label) in [
+            ("<summary>Read</summary><summary>More</summary>", "Read"),
+            ("<div>Section</div>", "Details"),
+        ] {
+            let (_, frame) =
+                render_html(&format!("<details{attrs}>{contents}</details>"), 240, 120);
+            let runs = &frame.text_runs;
+            assert_eq!(runs.iter().filter(|r| r.text == marker).count(), 1);
+            let word = runs.iter().find(|r| r.text == label).unwrap();
+            assert_eq!(runs[0].text, marker);
+            assert_eq!(word.y, runs[0].y);
+            assert!(word.x > runs[0].x);
+        }
+    }
+}

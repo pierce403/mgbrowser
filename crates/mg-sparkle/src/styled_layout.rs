@@ -67,6 +67,24 @@ struct Rect {
     h: f32,
 }
 
+// A group of adjoining vertical margins contributes its largest
+// positive and most negative value. Block layout already counted each
+// margin, so return only the correction to its signed advance.
+#[derive(Default)]
+struct AdjoiningMargins {
+    positive: f32,
+    negative: f32,
+}
+
+impl AdjoiningMargins {
+    fn add(&mut self, value: f32) -> f32 {
+        let old = self.positive + self.negative;
+        self.positive = self.positive.max(value);
+        self.negative = self.negative.min(value);
+        self.positive + self.negative - old - value
+    }
+}
+
 fn wraps_columns(s: &ComputedStyle) -> bool {
     matches!(s.display, Display::Flex | Display::InlineFlex)
         && matches!(
@@ -3266,11 +3284,7 @@ impl Layout<'_, '_> {
             let mut pending_space = 0.0;
             let mut result = Intrinsic::default();
             for child in children {
-                if matches!(
-                    self.styles[child].layout.position,
-                    crate::style::Position::Absolute | crate::style::Position::Fixed
-                ) || self.styles[child].display == Display::None
-                {
+                if self.hidden_or_out_of_flow(child) {
                     continue;
                 }
                 if self.document.nodes[child].tag == "br" {
@@ -4440,6 +4454,44 @@ impl Layout<'_, '_> {
         )
     }
 
+    fn hidden_or_out_of_flow(&self, id: usize) -> bool {
+        let style = &self.styles[id];
+        style.display == Display::None
+            || matches!(
+                style.layout.position,
+                crate::style::Position::Absolute | crate::style::Position::Fixed
+            )
+    }
+
+    // A zero-height box can still contain a line. Carry margins through
+    // only if no in-flow content or formatting boundary intervenes.
+    fn end_margins(
+        &self,
+        margins: &mut AdjoiningMargins,
+        id: usize,
+        m: [f32; 4],
+        outer: f32,
+    ) -> f32 {
+        let through = outer == m[0] + m[2]
+            && self.styles[id].display == Display::Block
+            && !self.establishes_bfc(id)
+            && !self.is_replaced(id)
+            && self.document.nodes[id].children.iter().all(|&child| {
+                let node = &self.document.nodes[child];
+                self.hidden_or_out_of_flow(child)
+                    || (node.tag == "#text"
+                        && matches!(
+                            self.styles[id].white_space,
+                            WhiteSpace::Normal | WhiteSpace::NoWrap
+                        )
+                        && node.text.chars().all(is_css_space))
+            });
+        if !through {
+            *margins = AdjoiningMargins::default();
+        }
+        margins.add(m[2])
+    }
+
     fn flow<const EMIT: bool>(
         &mut self,
         id: usize,
@@ -4450,66 +4502,49 @@ impl Layout<'_, '_> {
         depth: usize,
     ) -> f32 {
         let mut tokens = Vec::new();
-        let tag = self.document.nodes[id].tag.as_str();
-        if tag == "summary" && id != 0 {
-            let parent = self.document.nodes[id].parent;
-            if self.document.nodes[parent].tag == "details" {
-                let first_summary = self.document.nodes[parent]
-                    .children
-                    .iter()
-                    .copied()
-                    .find(|&c| self.document.nodes[c].tag == "summary");
-                if Some(id) == first_summary {
-                    let s = self.styles[id].clone();
-                    let marker = if self.document.nodes[parent].has("open") {
-                        "▾"
-                    } else {
-                        "▸"
-                    };
-                    let font = self.fonts.select_family(&s.font_families);
-                    let mw = font.width_weight(marker, s.font_size, s.font_weight >= 600);
-                    let sw = font.width_weight(" ", s.font_size, s.font_weight >= 600);
-                    tokens.push(Token::Word {
-                        node: id,
-                        text: marker.to_owned(),
-                        width: mw,
-                    });
-                    tokens.push(Token::Space {
-                        node: id,
-                        width: sw,
-                    });
-                }
-            }
-        } else if tag == "details"
-            && !self.document.nodes[id]
+        let node = &self.document.nodes[id];
+        let first_summary = |owner: usize| {
+            self.document.nodes[owner]
                 .children
                 .iter()
-                .any(|&c| self.document.nodes[c].tag == "summary")
-        {
-            let s = self.styles[id].clone();
-            let marker = if self.document.nodes[id].has("open") {
+                .copied()
+                .find(|&child| self.document.nodes[child].tag == "summary")
+        };
+        let disclosure = match node.tag.as_str() {
+            "summary"
+                if self.document.nodes[node.parent].tag == "details"
+                    && first_summary(node.parent) == Some(id) =>
+            {
+                Some(node.parent)
+            }
+            "details" if first_summary(id).is_none() => Some(id),
+            _ => None,
+        };
+        if let Some(owner) = disclosure {
+            let s = &self.styles[id];
+            let marker = if self.document.nodes[owner].has("open") {
                 "▾"
             } else {
                 "▸"
             };
             let font = self.fonts.select_family(&s.font_families);
-            let mw = font.width_weight(marker, s.font_size, s.font_weight >= 600);
-            let sw = font.width_weight(" ", s.font_size, s.font_weight >= 600);
-            let dw = font.width_weight("Details", s.font_size, s.font_weight >= 600);
+            let mut width = |text: &str| font.width_weight(text, s.font_size, s.font_weight >= 600);
             tokens.push(Token::Word {
                 node: id,
-                text: marker.to_owned(),
-                width: mw,
+                text: marker.into(),
+                width: width(marker),
             });
             tokens.push(Token::Space {
                 node: id,
-                width: sw,
+                width: width(" "),
             });
-            tokens.push(Token::Word {
-                node: id,
-                text: "Details".to_owned(),
-                width: dw,
-            });
+            if owner == id {
+                tokens.push(Token::Word {
+                    node: id,
+                    text: "Details".into(),
+                    width: width("Details"),
+                });
+            }
         }
         for child in self.document.nodes[id].children.clone() {
             self.tokens(child, &mut tokens, depth + 1);
@@ -4526,11 +4561,31 @@ impl Layout<'_, '_> {
         tokens: Vec<Token>,
         depth: usize,
     ) -> f32 {
+        let finish_line = |layout: &mut Self, top, line: &[Token], used| {
+            let (left, right, _) = layout.float_band(x, width, top, layout.line_height(id).max(1.));
+            layout.line::<EMIT>(
+                id,
+                left,
+                top,
+                (right - left).max(0.),
+                containing_height,
+                line,
+                used,
+                depth + 1,
+            )
+        };
+        let mut margins = AdjoiningMargins::default();
         let mut top = y;
         let mut line = Vec::new();
         let mut used = 0.0;
         let mut pending_space = None;
         for token in tokens {
+            if !matches!(
+                token,
+                Token::Space { .. } | Token::StaticPos(_) | Token::Block(_)
+            ) {
+                margins = AdjoiningMargins::default();
+            }
             match token {
                 Token::Space { node, width } => {
                     if !line.is_empty() {
@@ -4642,23 +4697,7 @@ impl Layout<'_, '_> {
                 }
                 Token::Block(child) => {
                     if !line.is_empty() {
-                        let (bl, br) = if self.floats.is_empty() {
-                            (x, x + width)
-                        } else {
-                            let (bl, br, _) =
-                                self.float_band(x, width, top, self.line_height(id).max(1.0));
-                            (bl, br)
-                        };
-                        top += self.line::<EMIT>(
-                            id,
-                            bl,
-                            top,
-                            (br - bl).max(0.0),
-                            containing_height,
-                            &line,
-                            used,
-                            depth + 1,
-                        );
+                        top += finish_line(self, top, &line, used);
                         line.clear();
                     }
                     used = 0.0;
@@ -4757,18 +4796,23 @@ impl Layout<'_, '_> {
                             cy = nb - m[0];
                         };
                         top = cy + used_outer_h;
+                        margins = AdjoiningMargins::default();
                     } else {
-                        top += self
-                            .block_layout::<EMIT>(
-                                child,
-                                x,
-                                top,
-                                width,
-                                containing_height,
-                                None,
-                                depth + 1,
-                            )
-                            .1;
+                        let (m, _) = self.edges(child, width);
+                        if self.floats.is_empty() {
+                            top += margins.add(m[0]);
+                        }
+                        let (_, outer) = self.block_layout::<EMIT>(
+                            child,
+                            x,
+                            top,
+                            width,
+                            containing_height,
+                            None,
+                            depth + 1,
+                        );
+                        top += outer;
+                        top += self.end_margins(&mut margins, child, m, outer);
                     }
                 }
                 Token::Break(br_id) => {
@@ -4786,23 +4830,7 @@ impl Layout<'_, '_> {
                             top += self.line_height(id);
                         }
                     } else {
-                        let (bl, br) = if self.floats.is_empty() {
-                            (x, x + width)
-                        } else {
-                            let (bl, br, _) =
-                                self.float_band(x, width, top, self.line_height(id).max(1.0));
-                            (bl, br)
-                        };
-                        top += self.line::<EMIT>(
-                            id,
-                            bl,
-                            top,
-                            (br - bl).max(0.0),
-                            containing_height,
-                            &line,
-                            used,
-                            depth + 1,
-                        );
+                        top += finish_line(self, top, &line, used);
                         if br_clear != crate::style::ClearSide::None && !self.floats.is_empty() {
                             let cy_clear = self.clear_y(br_clear);
                             if cy_clear > top {
@@ -4829,49 +4857,28 @@ impl Layout<'_, '_> {
                         self.styles[id].white_space,
                         WhiteSpace::NoWrap | WhiteSpace::Pre
                     );
-                    if self.floats.is_empty() {
-                        if !nowrap && !line.is_empty() && used + sw + tw > width {
-                            top += self.line::<EMIT>(
-                                id,
-                                x,
-                                top,
-                                width,
-                                containing_height,
-                                &line,
-                                used,
-                                depth + 1,
-                            );
+                    if !nowrap {
+                        let lh = self.line_height(id).max(1.);
+                        let available = if self.floats.is_empty() {
+                            width
+                        } else {
+                            let (left, right, _) = self.float_band(x, width, top, lh);
+                            (right - left).max(0.)
+                        };
+                        if !line.is_empty() && used + sw + tw > available {
+                            top += finish_line(self, top, &line, used);
                             line.clear();
                             used = 0.0;
                             pending_space = None;
                         }
-                    } else {
-                        let lh_probe = self.line_height(id).max(1.0);
-                        let (bl, br, _) = self.float_band(x, width, top, lh_probe);
-                        let avail_line = (br - bl).max(0.0);
-                        if !nowrap && !line.is_empty() && used + sw + tw > avail_line {
-                            top += self.line::<EMIT>(
-                                id,
-                                bl,
-                                top,
-                                avail_line,
-                                containing_height,
-                                &line,
-                                used,
-                                depth + 1,
-                            );
-                            line.clear();
-                            used = 0.0;
-                            pending_space = None;
-                        }
-                        if !nowrap && line.is_empty() {
-                            while let (bl2, br2, Some(nb)) =
-                                self.float_band(x, width, top, lh_probe)
+                        if line.is_empty() && !self.floats.is_empty() {
+                            while let (left, right, Some(bottom)) =
+                                self.float_band(x, width, top, lh)
                             {
-                                if tw <= (br2 - bl2) + 0.01 || nb <= top {
+                                if tw <= (right - left) + 0.01 || bottom <= top {
                                     break;
                                 }
-                                top = nb;
+                                top = bottom;
                             }
                         }
                     }
@@ -4888,22 +4895,7 @@ impl Layout<'_, '_> {
             }
         }
         if !line.is_empty() {
-            let (bl, br) = if self.floats.is_empty() {
-                (x, x + width)
-            } else {
-                let (bl, br, _) = self.float_band(x, width, top, self.line_height(id).max(1.0));
-                (bl, br)
-            };
-            top += self.line::<EMIT>(
-                id,
-                bl,
-                top,
-                (br - bl).max(0.0),
-                containing_height,
-                &line,
-                used,
-                depth + 1,
-            );
+            top += finish_line(self, top, &line, used);
         }
         (top - y).max(0.0)
     }
@@ -6424,14 +6416,7 @@ impl Layout<'_, '_> {
     }
 
     pub(super) fn first_baseline(&mut self, id: usize, width: f32, depth: usize) -> Option<f32> {
-        if !self.spend(depth)
-            || self.styles[id].display == Display::None
-            || matches!(
-                self.styles[id].layout.position,
-                crate::style::Position::Absolute | crate::style::Position::Fixed
-            )
-            || self.is_replaced(id)
-        {
+        if !self.spend(depth) || self.hidden_or_out_of_flow(id) || self.is_replaced(id) {
             return None;
         }
         if self.document.nodes[id].tag == "#text" {
@@ -6445,31 +6430,28 @@ impl Layout<'_, '_> {
         let (_, p) = self.edges(id, width);
         let inner_w = (width - p[1] - p[3]).max(0.0);
         let mut y = p[0];
-        let children = self.document.nodes[id].children.clone();
-        for child in children {
-            if self.styles[child].display == Display::None
+        let mut margins = AdjoiningMargins::default();
+        let collapse = !is_format(self.styles[id].display) && self.floats.is_empty();
+        for child in self.document.nodes[id].children.clone() {
+            if self.hidden_or_out_of_flow(child)
                 || self.styles[child].layout.float != crate::style::FloatSide::None
-                || matches!(
-                    self.styles[child].layout.position,
-                    crate::style::Position::Absolute | crate::style::Position::Fixed
-                )
             {
                 continue;
             }
-            if self.document.nodes[child].tag == "#text" {
-                if !self.document.nodes[child].text.trim().is_empty() {
-                    let lh = self.line_height(child);
-                    let fs = self.styles[child].font_size;
-                    return Some(y + fs + (lh - fs).max(0.0) * 0.1);
-                }
-            } else if is_block(self.styles[child].display) {
+            if self.document.nodes[child].tag != "#text" && is_block(self.styles[child].display) {
                 let (m, _) = self.edges(child, inner_w);
+                if collapse {
+                    y += margins.add(m[0]);
+                }
                 if let Some(b) = self.first_baseline(child, inner_w, depth + 1) {
                     return Some(y + m[0] + b);
                 }
                 let (_, h) =
                     self.block_layout::<false>(child, 0.0, 0.0, inner_w, None, None, depth + 1);
                 y += h;
+                if collapse {
+                    y += self.end_margins(&mut margins, child, m, h);
+                }
             } else if self.styles[child].display == Display::InlineBlock
                 && self.styles[child].layout.overflow != [crate::style::Overflow::Visible; 2]
             {
