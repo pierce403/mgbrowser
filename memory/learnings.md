@@ -237,3 +237,6 @@
   interval after the WebSocket upgrade. Delay acceptance after peeking
   the first client byte to exercise a slow upgrade independently of
   delayed message delivery.
+- 2026-12-27: Pair explicit html/body fixtures with versions omitting
+  one or both start tags. An unclipped DOM bounding rectangle can be
+  correct while paint, viewport extent and input still lose a link.

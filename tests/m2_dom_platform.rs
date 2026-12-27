@@ -581,3 +581,26 @@ fn late_body_keeps_document_identity_and_style_updates() {
     );
     assert_eq!(text_of(&reply, "#out"), "true:true:en:1:17:33");
 }
+
+#[test]
+fn viewport_overflow_without_html_keeps_live_links_below_a_short_body() {
+    let (_, reply) = start(
+        r#"<!doctype html><body style="height:15px;overflow:auto;margin:0">
+        <div style="height:45px"></div>
+        <a id="link" href="/next" style="display:block;height:18px;width:100px"></a>
+        <p id="out"></p>
+        <script>
+            const link = document.getElementById('link');
+            function bounds() {
+                const r = link.getBoundingClientRect();
+                return [r.y, r.width, r.height].join(':');
+            }
+            const first = bounds();
+            document.body.style.overflow = 'visible';
+            const visible = bounds();
+            document.body.style.overflow = 'hidden';
+            document.getElementById('out').textContent = [first, visible, bounds()].join('|');
+        </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "45:100:18|45:100:18|45:100:18");
+}

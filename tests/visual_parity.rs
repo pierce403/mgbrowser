@@ -1793,3 +1793,75 @@ fn late_body_keeps_nonbreaking_spaces_and_decodes_attributes_once() {
     let id = xml.query_selector(0, "body").unwrap().unwrap();
     assert_eq!(xml.nodes[id].attr("title"), Some("one &amp; two"));
 }
+
+#[test]
+fn viewport_overflow_keeps_scrolled_links_when_root_tags_are_omitted() {
+    let content = "<div style='height:160px'></div>\
+            <a href='/news' id=link style='display:block;width:90px;height:30px;background:green'></a>\
+            <div style='height:60px'></div>";
+    let draw = |root: &str, body: &str, overflow: &str, scale: f32| {
+        let doc = parse(
+            &format!(
+                "<!doctype html>{root}<style>html,body{{margin:0}} body{{height:100px;overflow:{overflow}}}</style>{body}{content}"
+            ),
+            "https://visual.example/",
+        );
+        let f = render_scaled(
+            &doc,
+            &mut fonts(),
+            Viewport {
+                width: 160,
+                height: 100,
+                scroll: 150,
+            },
+            &Controls::default(),
+            scale,
+        );
+        assert!(f.diagnostics.entries.is_empty(), "{:?}", f.diagnostics);
+        (doc, f)
+    };
+    for overflow in ["auto", "scroll", "hidden", "clip"] {
+        for scale in [1., 1.25, 2.] {
+            let (_, reference) = draw("<html>", "<body>", overflow, scale);
+            for body in ["", "<body>"] {
+                let (doc, f) = draw("", body, overflow, scale);
+                let link = box_of(&doc, &f, "#link");
+                assert_eq!(f.content_height, 250, "{overflow},{body},{scale}");
+                assert_eq!((link.x, link.y, link.width, link.height), (0, 10, 90, 30));
+                assert!(
+                    f.hits
+                        .iter()
+                        .any(|hit| (hit.x, hit.y, hit.w, hit.h) == (0, 10, 90, 30))
+                );
+                assert_eq!(pixel(&f, 10, 30) & 0xffffff, 0x008000);
+                assert!(f.canvas.pixels == reference.canvas.pixels);
+            }
+        }
+    }
+}
+
+#[test]
+fn viewport_overflow_keeps_an_ordinary_scroll_container_clipped() {
+    let doc = parse(
+        "<!doctype html><body style='margin:0;overflow:hidden;height:10px'>\
+        <main style='height:20px;overflow:hidden'>\
+        <a id=link href='/news' style='width:80px;height:70px;display:block;background:green'></a></main>",
+        "https://visual.example/",
+    );
+    let f = render_scaled(
+        &doc,
+        &mut fonts(),
+        Viewport {
+            width: 160,
+            height: 100,
+            scroll: 0,
+        },
+        &Controls::default(),
+        1.,
+    );
+    assert!(f.diagnostics.entries.is_empty());
+    assert_eq!(box_of(&doc, &f, "#link").height, 20);
+    assert!(f.hits.iter().any(|hit| hit.h == 20));
+    assert_eq!(pixel(&f, 10, 19) & 0xffffff, 0x008000);
+    assert_eq!(pixel(&f, 10, 20) & 0xffffff, 0xffffff);
+}

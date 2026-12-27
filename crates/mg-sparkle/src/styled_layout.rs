@@ -373,6 +373,22 @@ struct Scene {
 }
 
 impl Scene {
+    // Explicit block heights can be smaller than their visible contents. Keep
+    // that laid-out overflow reachable even when html/body has height:100%.
+    fn scroll_height(&self, height: f32) -> f32 {
+        self.boxes
+            .iter()
+            .zip(&self.box_scroll)
+            .fold(height, |height, (rect, contributes)| {
+                if *contributes && rect.width != 0 && rect.height != 0 {
+                    height.max(rect.y as f32 + rect.height as f32)
+                } else {
+                    height
+                }
+            })
+            .clamp(0.0, MAX_EXTENT)
+    }
+
     fn mark(&self) -> (usize, usize, usize, usize) {
         (
             self.paints.len(),
@@ -863,19 +879,7 @@ pub(crate) fn render_scaled_profiled(
             0,
         )
         .1;
-    let pre_sticky_scroll_height = layout
-        .scene
-        .boxes
-        .iter()
-        .zip(&layout.scene.box_scroll)
-        .fold(height, |acc, (rect, contributes)| {
-            if *contributes && rect.width != 0 && rect.height != 0 {
-                acc.max(rect.y as f32 + rect.height as f32)
-            } else {
-                acc
-            }
-        })
-        .clamp(0.0, MAX_EXTENT);
+    let pre_sticky_scroll_height = layout.scene.scroll_height(height);
     layout.apply_sticky_offsets(pre_sticky_scroll_height);
     positioned::run(&mut layout);
     layout.apply_transforms();
@@ -893,21 +897,7 @@ pub(crate) fn render_scaled_profiled(
             reason,
         });
     }
-    // Explicit block heights can be smaller than their visible contents. Keep
-    // that laid-out overflow reachable even when html/body has height:100%.
-    let height = layout
-        .scene
-        .boxes
-        .iter()
-        .zip(&layout.scene.box_scroll)
-        .fold(height, |height, (rect, contributes)| {
-            if *contributes && rect.width != 0 && rect.height != 0 {
-                height.max(rect.y as f32 + rect.height as f32)
-            } else {
-                height
-            }
-        })
-        .clamp(0.0, MAX_EXTENT);
+    let height = layout.scene.scroll_height(height);
     let layout_ms = layout_started.elapsed().as_secs_f64() * 1000.0;
     let paint_ops = layout.scene.paints.len();
     let paint_started = std::time::Instant::now();
@@ -1928,25 +1918,24 @@ struct Layout<'a, 'c> {
 /// viewport after scrolling. Ordinary descendant scroll containers stay clipped.
 fn viewport_overflow_node(document: &Document, styles: &[ComputedStyle]) -> Option<usize> {
     use crate::style::Overflow;
-    let root = document
-        .nodes
-        .first()?
-        .children
-        .iter()
-        .copied()
-        .find(|&id| document.nodes[id].tag == "html")?;
-    if styles[root].layout.overflow == [Overflow::Visible, Overflow::Visible] {
-        if let Some(body) = document.nodes[root]
+    let child = |parent: usize, tag: &str| {
+        document
+            .nodes
+            .get(parent)?
             .children
             .iter()
             .copied()
-            .find(|&id| document.nodes[id].tag == "body")
-            .filter(|&id| !matches!(styles[id].display, Display::None | Display::Contents))
-        {
-            return Some(body);
-        }
+            .find(|&id| document.nodes[id].tag == tag)
+    };
+    // Without an authored html tag the parser attaches body to #document.
+    let root = child(0, "html");
+    if root.is_none_or(|id| styles[id].layout.overflow == [Overflow::Visible; 2])
+        && let Some(body) = child(root.unwrap_or(0), "body")
+        && !matches!(styles[body].display, Display::None | Display::Contents)
+    {
+        return Some(body);
     }
-    Some(root)
+    root
 }
 
 impl Layout<'_, '_> {

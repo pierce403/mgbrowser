@@ -1320,6 +1320,13 @@ tests in `visual_parity` cover both caption sides, clipped links, the
 children remain unsupported. General table fixup, distribution of extra
 height among multiple rows and full border collapse remain open.
 
+When HTML omits the root tag, a displayed body directly under the
+document can still supply overflow to the viewport. Short bodies keep
+later links reachable at a supplied scroll offset. Overflow on nested
+elements still clips their descendants. The `viewport_overflow` tests
+cover paint, target bounds and live style updates. Independent scrolling
+inside arbitrary elements remains open.
+
 Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
 
 ### Test Criteria
