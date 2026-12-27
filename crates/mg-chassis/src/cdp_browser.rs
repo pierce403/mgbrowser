@@ -3338,16 +3338,23 @@ mod tests {
     }
 
     fn wire(cdp: &BrowserCdp, endpoint: &str) -> tungstenite::WebSocket<TcpStream> {
-        let stream = TcpStream::connect(("127.0.0.1", cdp.server.port())).unwrap();
+        test_socket(cdp.server.port(), endpoint, 40)
+    }
+
+    fn test_socket(port: u16, endpoint: &str, poll_ms: u64) -> tungstenite::WebSocket<TcpStream> {
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // The upgrade must finish before the short message polling interval applies.
         stream
-            .set_read_timeout(Some(Duration::from_millis(40)))
+            .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
-        tungstenite::client(
-            format!("ws://127.0.0.1:{}{endpoint}", cdp.server.port()),
-            stream,
-        )
-        .unwrap()
-        .0
+        let socket = tungstenite::client(format!("ws://127.0.0.1:{port}{endpoint}"), stream)
+            .unwrap()
+            .0;
+        socket
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(poll_ms)))
+            .unwrap();
+        socket
     }
 
     fn read_wire(
@@ -3378,6 +3385,9 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let sender = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
+            // Delay the upgrade only after the client has sent its request.
+            assert_eq!(stream.peek(&mut [0]).unwrap(), 1);
+            std::thread::sleep(Duration::from_millis(120));
             let mut socket = tungstenite::accept(stream).unwrap();
             std::thread::sleep(Duration::from_millis(120));
             for text in ["first", "second"] {
@@ -3386,14 +3396,7 @@ mod tests {
                     .unwrap();
             }
         });
-        let stream = TcpStream::connect(address).unwrap();
-        let mut socket = tungstenite::client(format!("ws://{address}/"), stream)
-            .unwrap()
-            .0;
-        socket
-            .get_ref()
-            .set_read_timeout(Some(Duration::from_millis(40)))
-            .unwrap();
+        let mut socket = test_socket(address.port(), "/", 40);
         assert_eq!(
             read_wire(&mut socket).unwrap().into_text().unwrap(),
             "first"
@@ -5437,15 +5440,7 @@ mod tests {
     fn lifecycle_events_are_gated_and_navigation_failure_has_no_load_success() {
         let mut app = fixture();
         let mut cdp = BrowserCdp::bind(0).unwrap();
-        let stream = TcpStream::connect(("127.0.0.1", cdp.server.port())).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_millis(150)))
-            .unwrap();
-        let (mut socket, _) = tungstenite::client(
-            format!("ws://127.0.0.1:{}/devtools/page/page-1", cdp.server.port()),
-            stream,
-        )
-        .unwrap();
+        let mut socket = test_socket(cdp.server.port(), "/devtools/page/page-1", 150);
         let client = cdp.server.page_client_ids()[0];
         let r = Route {
             client,

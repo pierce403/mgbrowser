@@ -233,3 +233,7 @@
   arena with `project_nodes` as well as comparing rendered pixels. A
   text child can already be at the maximum depth. Cover duplicate end
   tokens inside a hidden element even when the start token is ignored.
+- 2026-12-27: In the loopback CDP tests, set the short socket polling
+  interval after the WebSocket upgrade. Delay acceptance after peeking
+  the first client byte to exercise a slow upgrade independently of
+  delayed message delivery.
