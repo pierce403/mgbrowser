@@ -589,13 +589,12 @@ fn rtl_physical_justify_works_and_vertical_writing_remains_refused() {
         "width:30px;height:20px",
     );
     let frame = render(&vertical, 1.0);
-    assert!(
-        frame
-            .diagnostics
-            .entries
-            .iter()
-            .any(|entry| { entry.kind == "css-parse" && entry.message.contains("writing-mode") })
-    );
+    assert!(frame.diagnostics.entries.iter().any(|entry| {
+        entry.kind == "css-unsupported" && entry.message.contains("writing-mode")
+    }));
+    assert_eq!(frame.diagnostics.omitted, 0);
+    assert_item(&vertical, &frame, "a", (50, 0, 20, 20), RED);
+    assert_item(&vertical, &frame, "b", (70, 0, 30, 20), GREEN);
 }
 
 #[test]

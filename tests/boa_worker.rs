@@ -201,6 +201,53 @@ fn cssom_worker_success(reply: &Reply, proof: &str) {
 }
 
 #[test]
+fn writing_mode_is_available_before_first_layout_in_fresh_workers() {
+    // Each entry point can be the first Stylo user in the page process.
+    for first in [
+        "if (!CSS.supports('writing-mode','horizontal-tb')) throw 'declaration';",
+        "if (!CSS.supports('(writing-mode: horizontal-tb)')) throw 'condition';",
+        "s.writingMode='horizontal-tb'; if (s.writingMode!=='horizontal-tb') throw 'property';",
+        "s.cssText='writing-mode:horizontal-tb'; if (s.cssText!=='writing-mode: horizontal-tb;') throw 'cssText';",
+        "node.setAttribute('style','writing-mode:horizontal-tb'); if (s.cssText!=='writing-mode: horizontal-tb;') throw 'read cssText';",
+    ] {
+        let script = format!(
+            r#"
+            const node=document.getElementById('status'), s=node.style;
+            {first}
+            s.setProperty('writing-mode', 'horizontal-tb', 'important');
+            s.writingMode='diagonal';
+            if (s.getPropertyValue('writing-mode')!=='horizontal-tb' ||
+                s.getPropertyPriority('writing-mode')!=='important' ||
+                CSS.supports('writing-mode', 'diagonal')) throw 'invalid mutation';
+            if (!CSS.supports('display', 'grid')) throw 'grid preference';
+            node.textContent='fresh writing mode passed';
+        "#
+        );
+        cssom_worker_success(&reply(page(&script)), "fresh writing mode passed");
+    }
+}
+
+#[test]
+fn writing_mode_feature_queries_keep_vertical_fallbacks() {
+    let reply = reply(page(
+        r#"
+        if (CSS.supports('writing-mode', 'vertical-lr') ||
+            CSS.supports('writing-mode: vertical-lr') ||
+            CSS.supports('bad name', 'horizontal-tb') ||
+            CSS.supports('WRITING-MODE', 'VERTICAL-RL') ||
+            CSS.supports('(writing-mode:tb-rl)') ||
+            CSS.supports('(display:flex) and (writing-mode: vertical-lr)')) throw 'vertical layout';
+        if (!CSS.supports('writing-mode: horizontal-tb') ||
+            !CSS.supports('not (writing-mode: vertical-rl)') ||
+            !CSS.supports('(writing-mode:vertical-rl) or (writing-mode:horizontal-tb)') ||
+            !CSS.supports('(--label: vertical-rl)')) throw 'fallback';
+        document.getElementById('status').textContent='queries preserve fallback';
+    "#,
+    ));
+    cssom_worker_success(&reply, "queries preserve fallback");
+}
+
+#[test]
 fn cssom_first_declaration_parse_and_invalid_value_run_in_a_fresh_restricted_worker() {
     let reply = reply(page(
         r#"

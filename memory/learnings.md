@@ -1,5 +1,10 @@
 # Candidate learnings
 
+- 2026-12-26: A fresh page worker can call CSS.supports or mutate element.style
+  before its first style computation. Test preference-gated CSS features through
+  each cold entry point in a separate process. Other tests in a shared process
+  may already have initialized Stylo preferences.
+
 - 2026-10-23: The fixed Window host sampled a raw asynchronous Init after a
   Browser poll but before main-thread charge/ledger publication. A fresh
   check-score run retained a Correlation error and unknown initial quiescence;

@@ -1249,6 +1249,14 @@ F-003.
 
 The documented static MVP HTML/CSS subset supports cascade/inheritance, block and inline flow, wrapped UTF-8 text, box styling and PNG images.
 
+The current source accepts explicit `writing-mode: horizontal-tb` in stylesheets,
+inline styles and CSSOM. Computed styles expose the inherited mode. Vertical
+writing still uses horizontal layout with a diagnostic at each visible change
+of mode. Both `CSS.supports` and `@supports` reject vertical keywords so pages
+can use their horizontal fallbacks. The writing-mode tests
+in `visual_parity`, `m2_dom_platform` and `boa_worker` cover direction, logical
+dimensions, live style updates and CSS queries before a worker's first layout.
+
 Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
 
 ### Test Criteria

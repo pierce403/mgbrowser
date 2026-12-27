@@ -67,6 +67,69 @@ fn pixel(frame: &Frame, x: u32, y: u32) -> u32 {
 }
 
 #[test]
+fn writing_mode_horizontal_uses_real_logical_axes_and_stylo_cascade() {
+    let (doc, frame) = render_html(
+        "<style>#row{writing-mode:vertical-rl;display:flex;direction:rtl}\
+         @supports (writing-mode: horizontal-tb) {#row{writing-mode:horizontal-tb;\
+         inline-size:80px;block-size:30px}}</style>\
+         <div id=row><a id=item style='writing-mode:inherit;inline-size:20px;\
+         block-size:10px;margin-inline-start:4px;background:blue'></a></div>",
+        160,
+        80,
+    );
+    let row = box_of(&doc, &frame, "#row");
+    let item = box_of(&doc, &frame, "#item");
+    assert_eq!((row.width, row.height), (80, 30));
+    assert_eq!(
+        (item.x - row.x, item.y - row.y, item.width, item.height),
+        (56, 0, 20, 10)
+    );
+    assert_eq!(pixel(&frame, item.x as u32 + 2, 2) & 0xffffff, 0x0000ff);
+}
+
+#[test]
+fn writing_mode_nested_feature_queries_keep_horizontal_fallback_visible() {
+    let (doc, frame) = render_html(
+        r#"<style>
+           #label{display:block;width:20px;height:12px}
+           @supports (writing-mode: vertical-lr) {#label{display:none}}
+           @media screen {
+             @supports not (WRITING-MODE: /**/ v\65 rtical-rl !important) {
+               #label{width:36px;background:green}
+             }
+           }
+           @supports (writing-mode:tb) or (display:grid) {#label{height:24px}}
+           </style><div id=label></div>"#,
+        160,
+        80,
+    );
+    let label = box_of(&doc, &frame, "#label");
+    assert_eq!((label.width, label.height), (36, 24));
+    assert_eq!(pixel(&frame, 12, 12) & 0xffffff, 0x008000);
+}
+
+#[test]
+fn writing_mode_hidden_subtrees_leave_diagnostics_for_visible_content() {
+    use mg_sparkle::style::{StyleDiagnostics, compute_styles_with_diagnostics};
+    let doc = parse(
+        &format!(
+            "<div style='display:none;writing-mode:vertical-rl'>{}</div>\
+             <p id=visible style='writing-mode:vertical-lr'>text</p>",
+            "<span>hidden</span>".repeat(70)
+        ),
+        "https://visual.example/",
+    );
+    let mut diagnostics = StyleDiagnostics::default();
+    compute_styles_with_diagnostics(&doc, &doc.stylesheets, (160., 80.), &mut diagnostics).unwrap();
+    let visible = doc.query_selector(0, "#visible").unwrap().unwrap();
+    assert_eq!(diagnostics.omitted, 0);
+    assert_eq!(diagnostics.entries.len(), 1);
+    assert_eq!(diagnostics.entries[0].node, Some(visible));
+    assert_eq!(diagnostics.entries[0].kind, "css-unsupported");
+    assert!(diagnostics.entries[0].message.contains("writing-mode"));
+}
+
+#[test]
 fn grid_named_lines_span_and_template_area_implicit_lines_resolve_positions() {
     let (doc, frame) = render_html(
         "<div style='display:grid;width:400px;\

@@ -404,6 +404,29 @@ fn modern_events_capture_once_passive_abort_signal_and_constructors() {
 }
 
 #[test]
+fn writing_mode_computed_style_tracks_inheritance_and_cascade() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>#parent { writing-mode: vertical-lr }</style>
+        <div id="parent"><div id="child"></div></div><p id="out"></p>
+        <script>
+        const child = document.getElementById('child');
+        const style = getComputedStyle(child);
+        const modes = [style.writingMode, style.getPropertyValue('writing-mode')];
+        child.style.writingMode = 'horizontal-tb';
+        modes.push(style.writingMode);
+        child.style.removeProperty('writing-mode');
+        document.getElementById('parent').style.writingMode = 'vertical-rl';
+        modes.push(style.writingMode);
+        document.getElementById('out').textContent = modes.join(' ');
+        </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "vertical-lr vertical-lr horizontal-tb vertical-rl"
+    );
+}
+
+#[test]
 fn web_platform_apis_geometry_computed_style_and_timers() {
     let html = r#"<!doctype html>
     <html><head><style>

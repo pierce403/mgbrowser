@@ -10,7 +10,7 @@ use crate::page_session::platform::ScrollRequest;
 use crate::render::{LayoutBox, Viewport};
 use crate::style::{
     AlignKeyword, BoxSizing, Color, ComputedStyle, Display, FlexBasis, FlexDirection, FlexWrap,
-    Length, Overflow, Position, TextAlign, VerticalAlign, WhiteSpace,
+    Length, Overflow, Position, TextAlign, VerticalAlign, WhiteSpace, WritingMode,
 };
 use mg_butane::runtime::Value;
 use modern::boa_engine::{
@@ -100,6 +100,7 @@ const COMPUTED_PROP_NAMES: &[&str] = &[
     "align-content",
     "justify-items",
     "border-collapse",
+    "writing-mode",
 ];
 
 pub(super) struct CachedLayout {
@@ -1522,6 +1523,12 @@ fn computed_property_value(
             }
             cursor.unwrap_or_else(|| "auto".into())
         }
+        "writing-mode" => match s.writing_mode {
+            WritingMode::HorizontalTb => "horizontal-tb",
+            WritingMode::VerticalRl => "vertical-rl",
+            WritingMode::VerticalLr => "vertical-lr",
+        }
+        .into(),
         "flex-direction" => match s.layout.flex_direction {
             FlexDirection::Row => "row",
             FlexDirection::RowReverse => "row-reverse",

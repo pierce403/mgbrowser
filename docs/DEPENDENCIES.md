@@ -112,9 +112,13 @@ for the separate rendering, regression, real-page and publication gates.
   Other unreviewed missing texts still fail. arrayvec/smallvec retain their
   MIT OR Apache-2.0 declarations; all applicable notices remain in the package.
 - The additional direct `stylo_static_prefs = 0.21.0` dependency was already
-  in the lock graph and remains MPL-2.0. Mg initializes only
-  `layout.grid.enabled` before parsing sheets or attributes. No other
-  preference is enabled. Typed snapshots preserve flex/grid inputs, checked
+  in the lock graph and remains MPL-2.0. Mg sets `layout.grid.enabled` and
+  `layout.writing-mode.enabled` once per process before parsing styles,
+  accessing declarations or evaluating CSS feature queries. The pinned Servo
+  build exposes the inherited writing-mode longhand through the latter flag.
+  Vertical flow still produces a renderer diagnostic. No crate, Cargo feature,
+  or worker permission changes with these preferences.
+  Typed snapshots preserve flex/grid inputs, checked
   numeric placement and at most 128 expanded template tracks per axis. Owned track
   storage is charged to the existing 8 MiB snapshot-heap admission bound;
   text inheritance does not clone these non-inherited grid vectors.
