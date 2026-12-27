@@ -1521,6 +1521,7 @@
     "css/css-flexbox/flexbox_rtl-flow.html",
     "css/css-flexbox/flexbox_rtl-order.html",
     "css/css-flexbox/flexbox_visibility-collapse-line-wrapping.html",
+    "css/css-flexbox/flexbox_visibility-collapse.html",
     "css/css-flexbox/flexbox_wrap-long.html",
     "css/css-flexbox/flexbox_wrap-reverse.html",
     "css/css-flexbox/flexbox_wrap.html",

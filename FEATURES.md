@@ -1315,6 +1315,13 @@ their individual margins. The `adjoining_margins` tests cover signed
 positions, measured height and flex baseline alignment. Parent-child
 collapse, float clearance and general nested empty blocks remain open.
 
+An ordinary float with automatic width measures its content after
+resolving horizontal margins, padding and borders against the containing
+block. Its margin box determines where the next float fits. The
+`auto_float` tests exercise both sides, text wrapping, signed margins,
+percentage edges, min/max constraints and live changes. Tables, replaced
+content and structured buttons keep their existing sizing paths.
+
 HTML and CSS tables can lay out a sequence of direct cells as one row
 without changing the document tree. Tables with only ordinary children
 retain their content. Cell widths contribute preferred column sizes,

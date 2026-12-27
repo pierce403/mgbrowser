@@ -630,3 +630,29 @@ fn item_edge_rounding_leaves_live_dom_layout_fractional() {
     );
     assert_eq!(text_of(&reply, "#out"), "3333:3333|3367:3367|3333:3333");
 }
+
+#[test]
+fn auto_float_live_edge_edits_keep_the_child_width() {
+    let (_, reply) = start(
+        r#"<!doctype html><body style="margin:0">
+        <div id="block" style="width:200px">
+          <div id="label" style="float:left;margin:0 10%;padding:0 5%"><div style="width:60px;height:20px"></div></div>
+          <div id="next" style="float:left;width:20px;height:20px"></div>
+        </div>
+        <p id="out"></p>
+        <script>
+            const block = document.getElementById('block');
+            function measure() {
+                const r = document.getElementById('label').getBoundingClientRect();
+                const next = document.getElementById('next').getBoundingClientRect();
+                return [r.x, r.width, next.x].join(':');
+            }
+            const before = measure();
+            block.style.width = '300px';
+            const after = measure();
+            block.style.width = '200px';
+            document.getElementById('out').textContent = [before, after, measure()].join('|');
+        </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "20:80:120|30:90:150|20:80:120");
+}

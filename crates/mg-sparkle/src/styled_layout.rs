@@ -3648,6 +3648,13 @@ impl Layout<'_, '_> {
             } else {
                 (used_border_h - padding[0] - padding[2]).max(0.0) * ar + horizontal
             }
+        } else if s.layout.float != crate::style::FloatSide::None {
+            // Auto floats shrink to their content after percentage edges
+            // resolve against the actual containing block (CSS 2 §10.3.5).
+            let Some(width) = intrinsic_width(self, IntrinsicSize::FitContent) else {
+                return (0., 0.);
+            };
+            width
         } else {
             (available - margin[1] - margin[3]).max(horizontal)
         };
@@ -3669,9 +3676,7 @@ impl Layout<'_, '_> {
         }
         width = width.max(horizontal).clamp(0.0, MAX_EXTENT);
         let extra = (available - width - margin[1] - margin[3]).max(0.0);
-        // In normal-flow atomic inline layout, auto horizontal margins are
-        // zero, not block free-space distribution. Other callers retain their
-        // existing block context even when the node's display is InlineBlock.
+        // Atomic inlines and floats use zero for auto horizontal margins.
         match (s.margin[3], s.margin[1]) {
             _ if inline_auto_margins => {}
             (Length::Auto, Length::Auto) => {
@@ -4479,26 +4484,13 @@ impl Layout<'_, '_> {
         if self.is_structured_button(child) {
             return self.inline_button::<EMIT>(child, x, y, containing_w, containing_h, depth);
         }
-        let s = &self.styles[child];
-        let has_explicit_w = s.width != Length::Auto
-            || s.layout.width_intrinsic.is_some()
-            || (s.layout.aspect_ratio.is_some() && height_length(s.height, containing_h).is_some())
-            || is_table(s.display);
-        let forced = if has_explicit_w {
-            None
-        } else {
-            let intr = self.intrinsic(child, depth);
-            let (m, _) = self.edges(child, containing_w);
-            let shrink_outer = intr.max.min(intr.min.max(containing_w));
-            Some((shrink_outer - m[1] - m[3]).max(0.0))
-        };
         self.block_layout_context::<EMIT>(
             child,
             x,
             y,
             containing_w,
             containing_h,
-            forced,
+            None,
             depth,
             true,
         )

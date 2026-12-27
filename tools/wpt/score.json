@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 298,
-    "PASS": 651,
+    "FAIL": 297,
+    "PASS": 652,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3187,7 +3187,7 @@
       "test": "css/css-flexbox/flexbox_visibility-collapse-line-wrapping.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_visibility-collapse.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "aff16f0202a35f7a96c0b8e303445c01910f732c1d1d32f5548f521735ec31dc",
+  "source_sha256": "0c870e714b6afa89f1ae760a2668386caa5d70bc9c24f19dca6c1d2217ea960a",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

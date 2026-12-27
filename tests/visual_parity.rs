@@ -2043,3 +2043,125 @@ fn item_edge_rounding_reapplies_clips_after_sticky_and_transform_offsets() {
         assert_eq!((f.hits[0].y, f.hits[0].w), (10, 30));
     }
 }
+
+#[test]
+fn auto_float_text_uses_margins_padding_and_borders_once() {
+    let advance = fonts().width("filler", 16.);
+    for side in ["left", "right"] {
+        let (doc, f) = render_html(
+            &format!(
+                "<style>.label{{float:{side};font-size:16px;line-height:20px;margin:0 12px;\
+                 padding:0 4px;border:1px solid blue;background:green}}</style>\
+                 <div id=first class=label>filler</div><div id=second class=label>filler</div>\
+                 <div id=clear style='clear:both;height:10px'></div>"
+            ),
+            320,
+            80,
+        );
+        let w = advance + 10.;
+        for (i, sel) in ["#first", "#second"].into_iter().enumerate() {
+            let offset = (w + 24.) * i as f32 + 12.;
+            let x = if side == "left" {
+                offset
+            } else {
+                320. - offset - w
+            };
+            let r = box_of(&doc, &f, sel);
+            assert_eq!(
+                (r.x, r.width),
+                (x.round() as i32, w.ceil() as u32),
+                "{side} {sel}"
+            );
+            let end = (x + w).round() as u32;
+            assert_eq!(pixel(&f, end - 1, 8) & 0xffffff, 0x0000ff);
+            assert_eq!(pixel(&f, end, 8) & 0xffffff, 0xffffff);
+        }
+        assert_eq!(box_of(&doc, &f, "#clear").y, 22);
+    }
+}
+
+#[test]
+fn auto_float_resolves_percentage_edges_before_clamping_and_placing_links() {
+    for (sizing, max, expected_width) in [
+        ("content-box", "none", 74),
+        ("border-box", "none", 74),
+        ("content-box", "40px", 64),
+        ("border-box", "40px", 40),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='width:200px'><a id=first href='/first' style='float:left;\
+                 margin:0 10%;padding:0 5%;border:2px solid blue;box-sizing:{sizing};\
+                 max-width:{max};overflow:hidden;background:green'>\
+                 <span style='display:block;width:50px;height:20px'></span></a>\
+                 <a id=next href='/next' style='float:left;width:30px;height:20px;background:red'></a></div>"
+            ),
+            300,
+            80,
+        );
+        let first = box_of(&doc, &f, "#first");
+        let next = box_of(&doc, &f, "#next");
+        assert_eq!(
+            (first.x, first.width),
+            (20, expected_width),
+            "{sizing} {max}"
+        );
+        assert_eq!((next.x, next.y), (40 + expected_width as i32, 0));
+        assert_eq!(pixel(&f, 20 + expected_width - 1, 5) & 0xffffff, 0x0000ff);
+        assert_eq!(pixel(&f, 20 + expected_width, 5) & 0xffffff, 0xffffff);
+        assert_eq!(pixel(&f, next.x as u32, 5) & 0xffffff, 0xff0000);
+        assert!(f.hits.iter().any(|h| (h.x, h.w) == (20, expected_width)));
+    }
+}
+
+#[test]
+fn auto_float_shrink_to_fit_tracks_text_limits_and_signed_margins() {
+    let min = fonts().width("mmmm", 16.);
+    let max = fonts().width("mmmm mmmm", 16.);
+    for available in [50, 110, 220] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='width:{available}px'><div id=label style='float:left;margin-left:-5px;\
+                 margin-right:25px;padding:0 5px;font-size:16px;line-height:20px'>mmmm mmmm</div></div>"
+            ),
+            240,
+            100,
+        );
+        let label = box_of(&doc, &f, "#label");
+        let width = max.min(min.max(available as f32 - 30.)) + 10.;
+        assert_eq!(
+            (label.x, label.width),
+            (-5, width.ceil() as u32),
+            "{available}"
+        );
+        assert_eq!(label.height, if available == 220 { 20 } else { 40 });
+    }
+}
+
+#[test]
+fn auto_float_keeps_explicit_widths_and_transferred_ratio_sizes() {
+    for (style, width) in [
+        ("width:60px", 74),
+        ("width:60px;box-sizing:border-box", 60),
+        ("height:30px;aspect-ratio:2/1", 74),
+        ("width:fit-content", 44),
+        ("width:auto;min-width:60px", 74),
+        ("width:max-content", 44),
+        ("width:min-content", 44),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div id=label style='float:right;margin:0 auto;padding:0 5px;\
+                 border:2px solid blue;{style}'><div style='width:30px;height:10px'></div></div>"
+            ),
+            200,
+            100,
+        );
+        let label = box_of(&doc, &f, "#label");
+        assert_eq!(
+            (label.x, label.width),
+            (200 - width as i32, width),
+            "{style}"
+        );
+    }
+}

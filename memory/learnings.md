@@ -245,3 +245,7 @@
   origins and hitting from floored origins can disagree even when
   widths match. Test tiny scaled links with and without a transformed
   ancestor and check rebuilt clips after sticky or positioned layout.
+- 2026-12-27: Check float shrink-to-fit with both text and a fixed-width
+  child. An outer intrinsic measurement can duplicate fixed text edges
+  and omit percentage padding when measured against a zero basis.
+  Compare the next float's position with the first float's margin box.
