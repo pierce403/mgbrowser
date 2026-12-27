@@ -18,13 +18,14 @@ MGBROWSER_BIN=/absolute/path/to/mgbrowser node --test tools/playwright/launch.te
 
 The separate package/lock pins `playwright-core` **1.58.2**, Apache-2.0. It adds
 no Cargo dependency and downloads no browser. Do not run `playwright install`.
-The checked-in client source is unmodified. The harness starts only the supplied
+The checked-in client source is unmodified. The HTTP and WebSocket
+acceptance harness starts only the supplied
 mgbrowser binary, an owned Xvfb, a temporary HOME/XDG profile and a loopback HTTP
 fixture on an ephemeral port. It does not use port 7878 or an existing desktop
 session. Automatic updates and page scripting are disabled.
-The launch configuration passes `--disable-scripts` explicitly: production
-scripting has defaulted on since v0.9.4. The summary records the actual arguments
-from that same configuration; a remembered default is not evidence of permission.
+This harness passes `--disable-scripts` explicitly and records the actual
+arguments in its summary. The separate pipe launch tests use the normal
+browser defaults.
 
 Each run prints its ignored `tmp/playwright-acceptance-*` directory. It retains
 native startup logs, HTTP and WebSocket client results, `pw:protocol` traffic,
@@ -50,11 +51,21 @@ That requires a separate engine-enabled acceptance path after real remote
 execution contexts exist. A 404 is a delivered HTTP response, not necessarily a
 `requestfailed` event.
 
-The command exits nonzero when any required step fails. There are no `xfail`
-rules, accepted unsupported-method responses or client patches that turn this
-baseline green. It is intentionally not added to the currently passing CI suite.
-The pure configuration regression runs separately in CI; it
-neither launches a browser nor changes the failing compatibility assertions.
+The command exits nonzero when any required step fails. CI runs the
+pure configuration regression separately. Run both client tests above
+against the packaged executable to verify browser behavior.
+
+## Desktop viewport regression
+
+The additional launch test starts with a 1280×720 headless surface and
+uses `page.setViewportSize()` for 1280×800 and 1024×768. It compares
+the PNG dimensions, CSS metrics and JavaScript viewport. A second CDP
+session on the same page tests clearing, restoring one axis, repeating
+the clear and refusing invalid settings. A sibling retains its own size.
+See [desktop viewport overrides](CDP.md#desktop-viewport-overrides) for
+supported parameters and screenshot clipping. The launch test uses the
+ordinary pipe defaults. The separate HTTP and WebSocket fixture above
+keeps page scripts disabled.
 
 ## Verified v0.9.29 compatibility: 2026-10-31
 

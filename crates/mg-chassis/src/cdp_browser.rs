@@ -1738,6 +1738,10 @@ impl BrowserCdp {
                     }],
                 }
             } else {
+                // Coalesce host resize events until the worker is needed.
+                if matches!(method, "Runtime.evaluate" | "Runtime.callFunctionOn") {
+                    app.sync_device_metrics();
+                }
                 self.runtime
                     .command(&target, *app, &route, id, method, &params)
             };
@@ -2247,25 +2251,17 @@ impl BrowserCdp {
                     .ok_or_else(|| invalid("params must be an object"))?;
                 Ok(json!({}))
             }
-            "Emulation.setDeviceMetricsOverride" => {
-                p.as_object()
-                    .ok_or_else(|| invalid("params must be an object"))?;
-                if let Some(w) = p.get("width").and_then(Value::as_u64)
-                    && let Some(h) = p.get("height").and_then(Value::as_u64)
-                    && w > 0
-                    && h > 0
-                    && w <= 8192
-                    && h <= 8192
-                {
-                    let extra_h = app.page_top() as u32
-                        + app.page_footer()
-                        + app.devtools_bottom_height().unwrap_or(0);
-                    app.resize(w as u32, (h as u32).saturating_add(extra_h));
+            "Emulation.setDeviceMetricsOverride" | "Emulation.clearDeviceMetricsOverride" => {
+                if method == "Emulation.clearDeviceMetricsOverride" {
+                    keys(p, &[])?;
+                    app.clear_device_metrics();
+                } else {
+                    app.set_device_metrics(p)?;
                 }
+                app.sync_device_metrics();
                 Ok(json!({}))
             }
-            "Emulation.clearDeviceMetricsOverride"
-            | "Emulation.setFocusEmulationEnabled"
+            "Emulation.setFocusEmulationEnabled"
             | "Emulation.setEmulatedMedia"
             | "Emulation.setTouchEmulationEnabled"
             | "Emulation.setEmitTouchEventsForMouse"
@@ -3134,6 +3130,99 @@ impl App {
             }
         }
     }
+    fn sync_device_metrics(&mut self) {
+        if self.cdp_viewport_dirty && self.runtime_automation_idle() {
+            // Clamp scroll before reporting the new dimensions to the worker.
+            self.refresh_layout();
+            self.sync_viewport_to_session();
+            self.cdp_viewport_dirty =
+                self.last_synced_viewport != Some(self.current_viewport_state());
+        }
+    }
+
+    fn set_device_metrics(&mut self, p: &Value) -> Result<(), (i32, String)> {
+        keys(
+            p,
+            &[
+                "width",
+                "height",
+                "mobile",
+                "deviceScaleFactor",
+                "screenWidth",
+                "screenHeight",
+                "screenOrientation",
+                "dontSetVisibleSize",
+            ],
+        )?;
+        // The desktop client sends matching screen dimensions and a
+        // default orientation. Neither an independent screen nor a new
+        // pixel ratio can be simulated by resizing the software surface.
+        if boolean(p, "mobile", false)?
+            || boolean(p, "dontSetVisibleSize", false)?
+            || p.get("screenOrientation")
+                .is_some_and(|v| v != &json!({"angle":0,"type":"landscapePrimary"}))
+            || p.get("deviceScaleFactor").is_some_and(|v| {
+                !v.as_f64().is_some_and(|n| {
+                    n == 0. || (n - f64::from(self.effective_scale())).abs() < 1e-6
+                })
+            })
+        {
+            return Err(invalid(
+                "Only the current desktop scale and orientation are supported",
+            ));
+        }
+        let dimension = |key: &str, screen: &str, limit: u64| {
+            let n = p
+                .get(key)
+                .and_then(Value::as_u64)
+                .filter(|&v| v <= limit)
+                .ok_or_else(|| invalid(format!("{key} must be an integer in 0..={limit}")))?;
+            if let Some(value) = p.get(screen)
+                && value.as_u64() != Some(n)
+            {
+                return Err(invalid(format!("{screen} must match {key}")));
+            }
+            Ok(n as u32)
+        };
+        let w = dimension("width", "screenWidth", 2400)?;
+        let h = dimension("height", "screenHeight", 1800)?;
+        if w == 0 && h == 0 {
+            self.clear_device_metrics();
+            return Ok(());
+        }
+        if self.chrome && self.devtools.open {
+            return Err(failed("Close the inspector before overriding the viewport"));
+        }
+        // Zero restores one axis. Use the original size even after
+        // another client has updated this target's override.
+        let original = self.cdp_original_size.unwrap_or((self.width, self.height));
+        let width = if w == 0 {
+            original.0
+        } else if w >= 360 {
+            w
+        } else {
+            return Err(invalid("A nonzero width must be at least 360"));
+        };
+        let height = if h == 0 {
+            original.1
+        } else {
+            // A shorter surface may hide the bookmarks bar. Resolve
+            // the toolbar for the requested height before mutating.
+            let base = h + self.page_footer();
+            let with_bar = base + self.page_top_at(1800) as u32;
+            let height = base + self.page_top_at(with_bar) as u32;
+            if !(240..=1800).contains(&height) {
+                return Err(invalid(
+                    "Height including browser chrome must be in 240..=1800",
+                ));
+            }
+            height
+        };
+        self.cdp_original_size = Some(original);
+        self.apply_size(width, height);
+        Ok(())
+    }
+
     fn metrics(&self) -> Value {
         let page_width = self.page_viewport_width();
         let layout = json!({"pageX":0,"pageY":self.scroll,"clientWidth":page_width,"clientHeight":self.viewport_height()});
@@ -4447,6 +4536,76 @@ mod tests {
             "A later projection must not repeat lifecycle events"
         );
     }
+    #[test]
+    fn device_metrics_clear_preserves_scale_and_later_host_resizes() {
+        let mut app = fixture();
+        app.set_chrome(false);
+        let mut cdp = BrowserCdp::bind(0).unwrap();
+        let r = route();
+        let set = "Emulation.setDeviceMetricsOverride";
+        let clear = "Emulation.clearDeviceMetricsOverride";
+        let size = json!({"width":640,"height":480});
+        app.resize_surface(3840, 2160);
+        cdp.dispatch(&mut app, &r, false, set, &size).unwrap();
+        app.resize_surface(3840, 2160); // Unchanged pane after opening a sibling.
+        assert_eq!((app.width, app.height), (640, 480));
+        cdp.dispatch(&mut app, &r, false, clear, &json!({}))
+            .unwrap();
+        assert_eq!((app.width, app.height), (3840, 2160));
+        app.set_system_scale(200);
+        app.resize_surface(1601, 1201);
+        cdp.dispatch(&mut app, &r, false, set, &size).unwrap();
+        app.resize_surface(1602, 1202); // Both round to 801 by 601.
+        assert_eq!((app.width, app.height), (801, 601));
+        app.resize_surface(1600, 1200);
+        cdp.dispatch(&mut app, &r, false, set, &size).unwrap();
+        app.resize_surface(1280, 960); // Even an equal logical size supersedes the override.
+        cdp.dispatch(&mut app, &r, false, clear, &json!({}))
+            .unwrap();
+        assert_eq!((app.width, app.height), (640, 480));
+        assert_eq!(app.metrics()["visualViewport"]["clientWidth"], 1280);
+        cdp.dispatch(&mut app, &r, false, set, &size).unwrap();
+        app.resize(720, 540);
+        cdp.dispatch(&mut app, &r, false, clear, &json!({}))
+            .unwrap();
+        assert_eq!((app.width, app.height), (720, 540));
+    }
+
+    #[test]
+    fn device_metrics_fit_the_actual_toolbar_before_mutating() {
+        let mut app = fixture();
+        app.bookmarks_bar = true;
+        app.resize(600, 260);
+        let mut cdp = BrowserCdp::bind(0).unwrap();
+        let r = route();
+        let set = "Emulation.setDeviceMetricsOverride";
+        for height in [480, 160, 200] {
+            cdp.dispatch(
+                &mut app,
+                &r,
+                false,
+                set,
+                &json!({"width":840,"height":height}),
+            )
+            .unwrap();
+            assert_eq!(app.viewport_height(), height);
+        }
+        let revision = app.geometry_revision;
+        let err = cdp
+            .dispatch(
+                &mut app,
+                &r,
+                false,
+                set,
+                &json!({"width":900,"height":1800}),
+            )
+            .unwrap_err();
+        assert_eq!(err.0, -32602);
+        assert_eq!(revision, app.geometry_revision);
+        app.set_debugging(false);
+        assert_eq!((app.width, app.height), (600, 260));
+    }
+
     #[test]
     fn toolbar_free_cdp_uses_the_full_page_surface_and_coordinates() {
         let mut app = fixture();

@@ -477,7 +477,7 @@ both unchanged score lanes, required exact-source CI/hosting, normal publication
 public install/reinstall, actual v0.9.19 update/no-op, thirteen existing native
 helpers, eight layout proofs and both frozen public-worker suites pass; see the
 [public closeout](memory/logs/2026-10-25.md#v0920-public-release-closeout).
-Promise awaiting, utility worlds and every full-client criterion stay open.
+That initial foundation preceded the later v0.9.29 client support.
 
 ## F-023 : Detachable tabs and left/right page groups
 
@@ -1766,13 +1766,20 @@ F-003 and F-004 initially; broader browser capabilities for eventual full protoc
 
 ### Properties
 
-Opt-in, loopback-only CDP controls the actual native browser. The subset covers discovery, stable per-tab targets, flattened sessions, navigation, actual DOM inspection/selectors, editable controls, mouse/keyboard input, and PNG viewport screenshots. Native tab moves retain target identity; closed targets reject requests. v0.9.21 ships native-host-backed creation/activation/closure under docs/TARGET_LIFECYCLE.md, with exact-source CI, public install/update and the actual public native/CDP proof verified in the 2026-10-26 log. Auto-attachment remains unsupported. Unsupported commands and parameters fail explicitly. docs/CDP.md and docs/cdp-protocol.json describe the implemented contract, limitations and roadmap toward full protocol support. No production, full Chrome, DevTools frontend, Playwright or Puppeteer compatibility claim.
+Opt-in local CDP controls the actual native browser. The subset covers discovery, stable per-tab targets, flattened sessions, navigation, actual DOM inspection/selectors, editable controls, mouse/keyboard input, and PNG viewport screenshots. Native tab moves retain target identity; closed targets reject requests. v0.9.21 ships native-host-backed creation/activation/closure under docs/TARGET_LIFECYCLE.md, with exact-source CI, public install/update and the actual public native/CDP proof verified in the 2026-10-26 log. F-024 covers the later pinned auto-attachment client. docs/CDP.md and docs/cdp-protocol.json describe the implemented contract, limitations and roadmap toward full protocol support. No production, full Chrome, DevTools frontend or Puppeteer compatibility claim.
+
+Desktop viewport overrides belong to a single target and restore
+the original surface on clear. A host resize takes precedence. The
+supplemental launch test compares the actual PNG, CSS dimensions
+and JavaScript viewport and verifies sibling isolation and rejected
+parameters. See [desktop viewport overrides](docs/CDP.md#desktop-viewport-overrides).
 
 v0.9.20 adds synchronous main-world evaluation/calls in the existing restricted
 page worker, bounded remote handles, supported own-property inspection and
 explicit handle/group release. Effective script permission, shared transaction
 admission, parent validation and lifetime cleanup remain enforced. Promise
-awaiting, utility worlds and broader Runtime/Debugger behavior are not supported.
+awaiting and utility worlds for the pinned F-024 client followed in
+v0.9.29. Broader Runtime and Debugger support remains incomplete.
 
 ### Test Criteria
 

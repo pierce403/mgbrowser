@@ -915,7 +915,18 @@ mod tests {
             serde_json::from_str(protocol.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(schema["version"], json!({"major":"1", "minor":"3"}));
         let domains = schema["domains"].as_array().unwrap();
-        assert_eq!(domains.len(), 6);
+        assert_eq!(domains.len(), 7);
+        let emulation = domains.iter().find(|d| d["domain"] == "Emulation").unwrap();
+        let names: Vec<_> = emulation["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["setDeviceMetricsOverride", "clearDeviceMetricsOverride"]
+        );
         let runtime = domains
             .iter()
             .find(|domain| domain["domain"] == "Runtime")

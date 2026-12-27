@@ -375,6 +375,11 @@ pub struct Browser {
     previous_session: Vec<SessionTab>,
     restore_session_requested: bool,
     pub(crate) geometry_revision: u64,
+    // Original outer logical size of this target, independent of the
+    // connection that changes its viewport.
+    cdp_original_size: Option<(u32, u32)>,
+    last_surface: Option<(u32, u32, u16)>,
+    cdp_viewport_dirty: bool,
     scroll_reflow_pending: bool,
     settings_status: String,
     about_lines: Vec<String>,
@@ -1056,6 +1061,9 @@ impl Browser {
             previous_session: Vec::new(),
             restore_session_requested: false,
             geometry_revision: 0,
+            cdp_original_size: None,
+            last_surface: None,
+            cdp_viewport_dirty: false,
             scroll_reflow_pending: false,
             settings_status: String::new(),
             about_lines: vec!["mgbrowser : build details not supplied by host".into()],
@@ -7266,13 +7274,24 @@ impl Browser {
         self.dirty = true;
     }
     pub fn resize(&mut self, width: u32, height: u32) {
-        let width = width.clamp(360, 2400);
-        let height = height.clamp(240, 1800);
+        self.last_surface = None;
+        self.cdp_original_size = None;
+        self.apply_size(width.clamp(360, 2400), height.clamp(240, 1800));
+    }
+    fn clear_device_metrics(&mut self) {
+        if let Some((width, height)) = self.cdp_original_size.take() {
+            // A native surface can be larger than resize's logical limits.
+            self.apply_size(width, height);
+        }
+    }
+    fn apply_size(&mut self, width: u32, height: u32) {
         if self.width != width || self.height != height {
             self.width = width;
             self.height = height;
             self.invalidate_scaled_geometry();
+            self.cdp_viewport_dirty = self.cdp_enabled && self.page_session.is_some();
         }
+        // A different physical extent may round to the same logical size.
         self.dirty = true;
     }
     /// Resize a native host's surface using device pixels, bounded to 4800x3600.
@@ -7280,20 +7299,26 @@ impl Browser {
     /// A host should enforce 360x240 logical minimum-size window hints and clip
     /// the final device-pixel canvas to the actual window when rounding differs.
     pub fn resize_surface(&mut self, physical_width: u32, physical_height: u32) {
+        // Opening a sibling reasserts every tab's current native surface.
+        // Only an actual host resize should cancel the target's override.
+        let surface = (
+            physical_width,
+            physical_height,
+            self.effective_scale_percent(),
+        );
+        if self.last_surface == Some(surface) && self.cdp_original_size.is_some() {
+            self.dirty = true;
+            return;
+        }
+        self.last_surface = Some(surface);
         let percent = u64::from(self.effective_scale_percent());
         let logical = |physical: u32, maximum: u32, minimum: u32| {
             ((u64::from(physical.clamp(1, maximum)) * 100).div_ceil(percent) as u32).max(minimum)
         };
         let width = logical(physical_width, 4800, 360);
         let height = logical(physical_height, 3600, 240);
-        if self.width != width || self.height != height {
-            self.width = width;
-            self.height = height;
-            self.invalidate_scaled_geometry();
-        }
-        // Different physical extents can round to the same logical viewport.
-        // Redraw for the host's new clip even when layout geometry is unchanged.
-        self.dirty = true;
+        self.cdp_original_size = None;
+        self.apply_size(width, height);
     }
     /// Scripts remain opt-in and require a host-provided isolated runtime.
     pub fn set_scripts_enabled(&mut self, enabled: bool) {
@@ -7304,6 +7329,7 @@ impl Browser {
     }
     pub fn set_debugging(&mut self, enabled: bool) {
         if !enabled {
+            self.clear_device_metrics();
             self.revoke_automation_permission("Remote debugging disabled after Runtime use");
             if self.automation_only_session {
                 if let Some(session) = self.page_session.take() {
@@ -7614,9 +7640,12 @@ impl Browser {
         self.dirty = true;
     }
     fn page_top(&self) -> i32 {
+        self.page_top_at(self.height)
+    }
+    fn page_top_at(&self, height: u32) -> i32 {
         if !self.chrome {
             0
-        } else if self.bookmarks_bar && self.height >= 320 {
+        } else if self.bookmarks_bar && height >= 320 {
             TOP + 28
         } else {
             TOP

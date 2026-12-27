@@ -296,3 +296,8 @@
   size and switch between the two sizing boxes. Check a non-square
   image with unequal horizontal and vertical padding so transferring
   a border-box ratio cannot accidentally match the content ratio.
+- 2026-12-27: Creating a tab can cause the X11 host to report every
+  pane's dimensions again. Test sibling creation with a visible tab
+  strip as well as a new headless page. Compare CSS metrics, actual
+  PNG dimensions and the worker's inner dimensions after a native
+  resize, both before and after an explicit protocol clear.

@@ -431,6 +431,28 @@
       "events": [ { "name": "documentUpdated", "description": "Document replaced or script-event projection accepted; discard previous nodeId references and request the new root." } ]
     },
     {
+      "domain": "Emulation",
+      "experimental": true,
+      "description": "Desktop viewport only. Overrides share the page target and end on clear or host resize.",
+      "commands": [
+        {
+          "name": "setDeviceMetricsOverride",
+          "description": "Logical pixels with zero restoring either axis. The outer size including chrome must fit 360..2400 by 240..1800. Only matching screen dimensions, default orientation, current scale and desktop defaults are accepted.",
+          "parameters": [
+            { "name": "width", "type": "integer" },
+            { "name": "height", "type": "integer" },
+            { "name": "mobile", "type": "boolean", "optional": true },
+            { "name": "deviceScaleFactor", "type": "number", "optional": true },
+            { "name": "screenWidth", "type": "integer", "optional": true },
+            { "name": "screenHeight", "type": "integer", "optional": true },
+            { "name": "screenOrientation", "type": "object", "optional": true },
+            { "name": "dontSetVisibleSize", "type": "boolean", "optional": true }
+          ]
+        },
+        { "name": "clearDeviceMetricsOverride", "description": "Restore the original logical surface if an override is active." }
+      ]
+    },
+    {
       "domain": "Input",
       "description": "Input for the existing page controls, using logical CSS viewport coordinates independent of display size. A scale or viewport resize cancels pending presses. With opt-in scripting, activation dispatches bounded retained click/submit handlers. No touch, drag, IME composition, synthetic script dispatch, or general keyboard/input event support.",
       "types": [ { "id": "MouseButton", "type": "string", "enum": [ "none", "left" ] } ],

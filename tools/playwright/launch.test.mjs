@@ -127,3 +127,67 @@ test('chromium.launch drives mgbrowser over --remote-debugging-pipe with locator
     await new Promise(resolveClose => server.close(resolveClose));
   }
 });
+
+test('desktop viewport overrides keep the first surface until an explicit clear', async () => {
+  const browser = await chromium.launch({
+    executablePath: await resolveExecutable(),
+    headless: true,
+    timeout: 15000,
+  });
+  try {
+    const context = await browser.newContext({ viewport: null });
+    const page = await context.newPage();
+    const session = await context.newCDPSession(page);
+    const set = 'Emulation.setDeviceMetricsOverride';
+    const clear = 'Emulation.clearDeviceMetricsOverride';
+    const viewport = async () => {
+      const { cssLayoutViewport: view } = await session.send('Page.getLayoutMetrics');
+      const { data } = await session.send('Page.captureScreenshot', { format: 'png' });
+      const png = Buffer.from(data, 'base64');
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [view.clientWidth, view.clientHeight]);
+      const inner = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+      assert.deepEqual(inner, [view.clientWidth, view.clientHeight]);
+      return [view.clientWidth, view.clientHeight];
+    };
+    const initial = await viewport();
+    assert.deepEqual(initial, [1280, 720]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    assert.deepEqual(await viewport(), [1280, 800]);
+    await page.setViewportSize({ width: 1024, height: 768 });
+    assert.deepEqual(await viewport(), [1024, 768]);
+    const screenshot = await page.screenshot();
+    assert.deepEqual([screenshot.readUInt32BE(16), screenshot.readUInt32BE(20)], [1024, 768]);
+    const sibling = await context.newPage();
+    const other = await context.newCDPSession(sibling);
+    const { cssLayoutViewport: siblingView } = await other.send('Page.getLayoutMetrics');
+    assert.deepEqual([siblingView.clientWidth, siblingView.clientHeight], initial);
+    await other.send(clear);
+    await sibling.close();
+    const valid = { width: 800, height: 600 };
+    for (const fields of [
+      { width: 359 }, { width: 2401 }, { height: 10 }, { height: 1801 },
+      { height: -1 }, { width: 420.5 }, { width: '600' }, { height: null },
+      { mobile: true }, { mobile: 0 }, { deviceScaleFactor: 2 },
+      { screenHeight: 768 }, { screenWidth: 1024 }, { screenOrientation: {} },
+      { dontSetVisibleSize: true }, { extra: true },
+    ]) {
+      await assert.rejects(session.send(set, { ...valid, ...fields }), /Protocol error/);
+    }
+    await assert.rejects(session.send(set, { height: 400 }), /Protocol error/);
+    await assert.rejects(session.send(clear, { extra: true }), /Protocol error/);
+    assert.deepEqual(await viewport(), [1024, 768]);
+    await session.send(set, { width: 0, height: 600 });
+    assert.deepEqual(await viewport(), [1280, 600]);
+    await session.send(set, { width: 800, height: 0 });
+    assert.deepEqual(await viewport(), [800, 720]);
+    await session.send(clear);
+    assert.deepEqual(await viewport(), initial);
+    await session.send(clear);
+    assert.deepEqual(await viewport(), initial);
+    await session.send(set, valid);
+    await session.send(set, { width: 0, height: 0 });
+    assert.deepEqual(await viewport(), initial);
+  } finally {
+    await browser.close();
+  }
+});

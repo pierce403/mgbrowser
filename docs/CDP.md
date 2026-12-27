@@ -98,12 +98,13 @@ the local `/script-loop` fuel error is separately checked before onward navigati
 | Target | `getTargets`, `getTargetInfo`, `attachToTarget`, `detachFromTarget`, `createTarget`, `closeTarget`, `activateTarget` |
 | Page | `enable`, `disable`, `navigate`, `reload`, `getFrameTree`, `getLayoutMetrics`, `captureScreenshot` |
 | DOM | `enable`, `disable`, `getDocument`, `querySelector`, `querySelectorAll`, `getAttributes`, `getBoxModel`, `focus` |
+| Emulation | `setDeviceMetricsOverride`, `clearDeviceMetricsOverride` |
 | Input | `dispatchMouseEvent`, `dispatchKeyEvent`, `insertText` |
 | Runtime | `enable`, `disable`, `evaluate`, `callFunctionOn`, `getProperties`, `releaseObject`, `releaseObjectGroup` |
 
 `Browser.getVersion` identifies mgbrowser and reports `jsVersion: "mgbrowser-js/0.1-experimental"`. This identifies the bundled partial interpreter, not whether script execution is enabled for a document. Protocol fields have their ordinary [Browser-domain meanings](https://chromedevtools.github.io/devtools-protocol/tot/Browser/#method-getVersion).
 
-Each page target uses one top-level frame, real navigation, the actual parser tree, existing editable controls, and the software raster. It does not introduce a second HTML renderer or a JavaScript interpretation shortcut. There are no subframes, worker targets, browser contexts, emulation, full CSS inspection, touch gestures, or downloads. `Page.navigate` requires an absolute HTTP(S) URL, accepts only that target's `frame-N`, and delays its reply until completion. Transport failures and superseded navigations return `errorText`; HTTP error responses still represent delivered documents. `Page.reload` acknowledges initiation, with completion reported through enabled events. Frame metadata separates the fragment-free `url` from optional `urlFragment`, which includes its leading `#`.
+Each page target uses one top-level frame, real navigation, the actual parser tree, existing editable controls, and the software raster. It does not introduce a second HTML renderer or a JavaScript interpretation shortcut. For the later desktop viewport and pinned Playwright extensions see below and [PLAYWRIGHT.md](PLAYWRIGHT.md). `Page.navigate` requires an absolute HTTP(S) URL, accepts only that target's `frame-N`, and delays its reply until completion. Transport failures and superseded navigations return `errorText`; HTTP error responses still represent delivered documents. `Page.reload` acknowledges initiation, with completion reported through enabled events. Frame metadata separates the fragment-free `url` from optional `urlFragment`, which includes its leading `#`.
 
 `DOM.getDocument` reads the bounded parser arena and implicitly enables DOM events. The default depth is one; `0..256` and `-1` are accepted, with `-1` requesting the available subtree. The serialized root is limited to 4 MiB. Node IDs expire on document replacement; node operations accept `nodeId`, without backend-ID or Runtime-object alternatives. Attributes use alternating names and values. The selector subset supports tag/universal selectors, IDs, classes, attribute presence/equality, compounds, and whitespace descendants. Other selector syntax returns an error. A missing `querySelector` match returns zero. The wire objects follow the [DOM domain](https://chromedevtools.github.io/devtools-protocol/tot/DOM/).
 
@@ -118,7 +119,7 @@ pixels since v0.7.1's compact toolbar. Screenshots crop that
 viewport in **physical** pixels and encode PNG, with the unchanged 7 MiB encoded
 output limit. CSS layout/visual viewport fields stay logical; deprecated device-
 pixel fields scale with the output. Visual `scale` and `zoom` remain 1: there is
-no separate pinch or page-only zoom. Other image formats, `clip` and
+no separate pinch gesture. On a direct page connection, other formats, `clip` and
 `captureBeyondViewport: true` return errors. Either `fromSurface` value uses the
 same software raster. [Page reference](https://chromedevtools.github.io/devtools-protocol/tot/Page/).
 
@@ -145,6 +146,40 @@ cannot erase newer typing. An accepted event snapshot invalidates all CDP node I
 and emits only DOM.documentUpdated, not a page load. Requery before further DOM
 operations. That retained-event increment itself added no Runtime commands;
 the separate source integration is described below.
+
+## Desktop viewport overrides
+
+`Emulation.setDeviceMetricsOverride` sizes the page in logical pixels.
+Both dimensions must be integers. Close the inspector before setting
+a new size. Nonzero dimensions must fit the existing 360–2400 by
+240–1800 logical range after adding any toolbar, bookmarks bar and
+footer. Width or height zero on its own restores the
+corresponding host dimension even when the original native surface was
+larger. Setting both to zero and `Emulation.clearDeviceMetricsOverride`
+restore the first saved surface. Clearing again is harmless.
+
+The override belongs to the target. Direct and attached sessions on the
+same page share it across navigation and detachment. Opening another tab in an
+unchanged pane preserves the override. A changed native surface or scale
+supersedes it even if the rounded logical size is unchanged. Explicit host
+resizes and disabling debugging also remove it. Geometry changes cancel
+pending presses. The existing platform path sends the updated viewport
+and clamped scroll to an idle modern worker. Native resizes are combined
+until the next viewport command, Runtime evaluation or function call.
+
+Only desktop settings are supported. Omit `mobile` and `dontSetVisibleSize`
+or use false. Optional screen dimensions must match the requested values.
+The pinned client's `landscapePrimary` orientation with angle zero is the
+only accepted orientation. The requested device scale factor must be zero
+or match the current scale. Zoom and system scale are preserved. Unsupported
+arguments reject before resizing. This subset of the
+[Emulation domain](https://chromedevtools.github.io/devtools-protocol/tot/Emulation/)
+does not simulate mobile hardware, a separate screen or a different DPI.
+
+After changing size through a raw CDP session, use `Page.getLayoutMetrics`
+and `Page.captureScreenshot` without a clip to check the current viewport.
+Playwright's `page.screenshot()` can still request a crop using its last
+`page.setViewportSize()` dimensions. The browser honors that crop.
 
 ## Synchronous worker-backed Runtime
 
