@@ -301,3 +301,6 @@
   strip as well as a new headless page. Compare CSS metrics, actual
   PNG dimensions and the worker's inner dimensions after a native
   resize, both before and after an explicit protocol clear.
+- When a host geometry change can schedule worker work, replay the
+  native Runtime move proof as well as plain viewport checks. Adding
+  the first tab strip can resize a live target during a host-only move.

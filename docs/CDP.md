@@ -163,9 +163,13 @@ same page share it across navigation and detachment. Opening another tab in an
 unchanged pane preserves the override. A changed native surface or scale
 supersedes it even if the rounded logical size is unchanged. Explicit host
 resizes and disabling debugging also remove it. Geometry changes cancel
-pending presses. The existing platform path sends the updated viewport
-and clamped scroll to an idle modern worker. Native resizes are combined
-until the next viewport command, Runtime evaluation or function call.
+pending presses. The existing platform path sends an override or its
+restoration and the clamped scroll to an idle modern worker. A resize
+that replaces an override can coalesce with subsequent resizes until
+the next viewport command, Runtime evaluation or function call.
+Ordinary tab-strip and window changes on a target without an override
+do not schedule worker transactions here. A native resize alone does
+not guarantee immediate JavaScript viewport synchronization.
 
 Only desktop settings are supported. Omit `mobile` and `dontSetVisibleSize`
 or use false. Optional screen dimensions must match the requested values.

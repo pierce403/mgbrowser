@@ -7275,21 +7275,28 @@ impl Browser {
     }
     pub fn resize(&mut self, width: u32, height: u32) {
         self.last_surface = None;
-        self.cdp_original_size = None;
         self.apply_size(width.clamp(360, 2400), height.clamp(240, 1800));
+        self.cdp_original_size = None;
     }
     fn clear_device_metrics(&mut self) {
-        if let Some((width, height)) = self.cdp_original_size.take() {
+        if let Some((width, height)) = self.cdp_original_size {
             // A native surface can be larger than resize's logical limits.
             self.apply_size(width, height);
+            self.cdp_original_size = None;
         }
     }
     fn apply_size(&mut self, width: u32, height: u32) {
+        // Only an override or its removal needs an emulation update.
+        // Opening the native tab strip must not spend a worker sequence
+        // on an unrelated Runtime command. Retain a pending restoration
+        // across any further resizes until the worker is idle.
+        if self.cdp_original_size.is_some() {
+            self.cdp_viewport_dirty = self.cdp_enabled && self.page_session.is_some();
+        }
         if self.width != width || self.height != height {
             self.width = width;
             self.height = height;
             self.invalidate_scaled_geometry();
-            self.cdp_viewport_dirty = self.cdp_enabled && self.page_session.is_some();
         }
         // A different physical extent may round to the same logical size.
         self.dirty = true;
@@ -7317,8 +7324,8 @@ impl Browser {
         };
         let width = logical(physical_width, 4800, 360);
         let height = logical(physical_height, 3600, 240);
-        self.cdp_original_size = None;
         self.apply_size(width, height);
+        self.cdp_original_size = None;
     }
     /// Scripts remain opt-in and require a host-provided isolated runtime.
     pub fn set_scripts_enabled(&mut self, enabled: bool) {
