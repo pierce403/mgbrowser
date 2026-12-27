@@ -1049,3 +1049,39 @@ fn passive_listener_scope_ends_even_when_handle_event_throws() {
     );
     assert_eq!(text_of(&reply, "#out"), "true,true");
 }
+
+#[test]
+fn block_image_live_display_and_margin_updates_move_the_following_box() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>
+        *{margin:0;padding:0;border:0;font:0/0 sans-serif}
+        #row{width:160px}img{width:60px;height:30px;margin:0 auto}
+        </style><body><div id="row"><img id="a"><img id="b"><div id="after"></div></div>
+        <p id="out"></p><script>
+          const a=document.getElementById('a'), b=document.getElementById('b');
+          const row=document.getElementById('row'), after=document.getElementById('after');
+          function geometry() {
+            return [a.getBoundingClientRect().left, b.getBoundingClientRect().left,
+              b.getBoundingClientRect().top, after.getBoundingClientRect().top].join(',');
+          }
+          const log=[geometry()];
+          a.style.display='block';
+          log.push(geometry());
+          b.style.display='block';
+          log.push(geometry());
+          row.style.width='100px';
+          log.push(geometry());
+          a.style.marginRight='10px';
+          log.push(geometry());
+          a.style.display='inline';
+          b.style.display='inline';
+          row.style.width='160px';
+          log.push(geometry());
+          document.getElementById('out').textContent=log.join('|');
+        </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "0,60,0,30|50,0,30,60|50,50,30,60|20,20,30,60|30,20,30,60|0,70,0,30"
+    );
+}

@@ -3090,3 +3090,204 @@ fn fieldset_baseline_keeps_link_ink_and_hits_on_the_same_line() {
         }
     }
 }
+
+#[test]
+fn block_image_ends_the_line_and_preserves_height_and_adjacent_margins() {
+    let (doc, f) = render_html(
+        "<style>img{display:block;width:30px;height:30px;border:2px solid purple;margin-bottom:2px}\
+         #lead,#tail{display:inline-block;width:40px;height:12px;vertical-align:top}\
+         #b{margin-top:7px}#c{margin-top:-5px}#group{width:max-content;font:0/0 sans-serif}</style>\
+         <div id=group><span id=lead></span><img id=a><img id=b><img id=c><span id=tail></span></div>",
+        260,
+        170,
+    );
+    for (sel, y) in [("#a", 12), ("#b", 53), ("#c", 84)] {
+        let r = box_of(&doc, &f, sel);
+        assert_eq!((r.x, r.y, r.width, r.height), (0, y, 34, 34), "{sel}");
+    }
+    let tail = box_of(&doc, &f, "#tail");
+    assert_eq!((tail.x, tail.y), (0, 120));
+    let group = box_of(&doc, &f, "#group");
+    assert_eq!((group.width, group.height), (40, 132));
+}
+
+#[test]
+fn block_image_positions_its_border_box_using_the_containing_direction() {
+    for (style, direction, x, y, w, after) in [
+        ("", "ltr", 0, 0, 60, 30),
+        ("margin-left:auto;margin-right:10px", "ltr", 90, 0, 60, 30),
+        ("margin-right:auto;margin-left:10px", "ltr", 10, 0, 60, 30),
+        ("margin:0 auto", "ltr", 50, 0, 60, 30),
+        (
+            "box-sizing:border-box;width:60px;height:30px;margin:0 auto",
+            "ltr",
+            50,
+            0,
+            60,
+            30,
+        ),
+        (
+            "margin-left:10px;margin-right:12px;direction:ltr",
+            "rtl",
+            88,
+            0,
+            60,
+            30,
+        ),
+        (
+            "margin:3px auto 4px;position:relative;left:2px;top:5px",
+            "ltr",
+            52,
+            8,
+            60,
+            37,
+        ),
+        ("width:200px;margin:auto", "ltr", 0, 0, 208, 30),
+        ("width:200px;margin:auto", "rtl", -48, 0, 208, 30),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='width:160px;direction:{direction};text-align:right'>\
+                <img id=img style='display:block;width:52px;height:22px;padding:3px;border:1px solid green;{style}'>\
+                <div id=after style='height:8px'></div></div>"
+            ),
+            300,
+            80,
+        );
+        let r = box_of(&doc, &f, "#img");
+        assert_eq!(
+            (r.x, r.y, r.width, r.height),
+            (x, y, w, 30),
+            "{style} {direction}"
+        );
+        assert_eq!(box_of(&doc, &f, "#after").y, after, "{style} {direction}");
+    }
+}
+
+#[test]
+fn block_image_avoids_floats_without_changing_the_percentage_basis() {
+    for (side, float_width, extra, x, y) in [
+        ("left", 90, "", 90, 0),
+        ("left", 105, "", 0, 35),
+        ("left", 90, "margin:auto", 95, 0),
+        ("right", 90, "margin:auto", 5, 0),
+        ("left", 90, "clear:both", 0, 35),
+        ("left", 90, "margin:0 auto 0 96px", 96, 0),
+        ("left", 90, "margin:0 4px 0 auto", 96, 0),
+        ("left", 90, "margin:0 auto 0 4px", 90, 0),
+        ("right", 90, "margin:0 auto 0 4px", 4, 0),
+        ("left", 90, "margin:0 auto 0 -15px", 90, 0),
+        ("right", 90, "margin:0 -10px 0 auto", 10, 0),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='width:160px'><div style='float:{side};width:{float_width}px;height:35px'></div>\
+                <img id=img style='display:block;width:37.5%;height:30px;{extra}'>\
+                <div id=after style='height:8px'></div></div>"
+            ),
+            260,
+            100,
+        );
+        let r = box_of(&doc, &f, "#img");
+        assert_eq!(
+            (r.x, r.y, r.width, r.height),
+            (x, y, 60, 30),
+            "{side} {float_width} {extra}"
+        );
+        assert_eq!(box_of(&doc, &f, "#after").y, y + 30);
+    }
+}
+
+#[test]
+fn block_image_keeps_inline_and_floated_images_out_of_normal_block_alignment() {
+    let (doc, f) = render_html(
+        "<style>img{width:24px;height:16px;margin:auto}#float{display:block;float:left}\
+         #first{display:inline}#second{display:inline-block}</style>\
+         <div style='width:160px;font:0/0 sans-serif'><img id=float><img id=first><img id=second></div>",
+        240,
+        80,
+    );
+    for (sel, x) in [("#float", 0), ("#first", 24), ("#second", 48)] {
+        let r = box_of(&doc, &f, sel);
+        assert_eq!((r.x, r.y, r.width, r.height), (x, 0, 24, 16), "{sel}");
+    }
+}
+
+#[test]
+fn block_image_scaled_links_follow_the_painted_natural_size() {
+    let mut doc = parse(
+        "<!doctype html><style>*{margin:0;padding:0;border:0}img{display:block;margin:0 auto}</style>\
+         <div style='width:160px'><a href='/first'><img id=first src='/card.svg'></a>\
+         <a href='/second'><img id=second src='/card.svg'></a></div>",
+        "https://visual.example/",
+    );
+    doc.resources.insert("https://visual.example/card.svg".into(),mg_sparkle::document::ResourceData {
+        content_type:"image/svg+xml".into(),
+        bytes:b"<svg xmlns='http://www.w3.org/2000/svg' width='32' height='16'><rect width='32' height='16' fill='green'/></svg>".to_vec(),
+    });
+    for scale in [1., 1.25, 2.] {
+        let f = render_scaled(
+            &doc,
+            &mut fonts(),
+            Viewport {
+                width: 240,
+                height: 80,
+                scroll: 0,
+            },
+            &Controls::default(),
+            scale,
+        );
+        assert!(f.diagnostics.entries.is_empty(), "{:?}", f.diagnostics);
+        for (sel, y) in [("#first", 0), ("#second", 16)] {
+            let r = box_of(&doc, &f, sel);
+            assert_eq!(
+                (r.x, r.y, r.width, r.height),
+                (64, y, 32, 16),
+                "{scale} {sel}"
+            );
+            assert!(
+                f.hits
+                    .iter()
+                    .any(|h| (h.x, h.y, h.w, h.h) == (64, y, 32, 16))
+            );
+            let line = f.canvas.physical_edge(i64::from(y + 8)) as u32;
+            for (x, color) in [
+                (63, 0xffffff),
+                (64, 0x008000),
+                (95, 0x008000),
+                (96, 0xffffff),
+            ] {
+                let column = f.canvas.physical_edge(x) as u32;
+                assert_eq!(
+                    pixel(&f, column, line) & 0xffffff,
+                    color,
+                    "{sel} {x} {scale}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn block_image_uses_the_flow_parent_across_inline_and_contents_wrappers() {
+    for (wrapper, margin, x) in [
+        ("inline", "0", 100),
+        ("contents", "0", 100),
+        ("inline", "0 auto 0 12px", 12),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='direction:rtl;width:160px'><a style='direction:ltr;display:{wrapper}'>\
+                <img id=img style='display:block;width:37.5%;height:30px;margin:{margin}'></a></div>"
+            ),
+            240,
+            80,
+        );
+        let r = box_of(&doc, &f, "#img");
+        assert_eq!(
+            (r.x, r.y, r.width, r.height),
+            (x, 0, 60, 30),
+            "{wrapper} {margin}"
+        );
+    }
+}

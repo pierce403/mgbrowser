@@ -286,3 +286,8 @@
   cancel its own event. A passive nested listener can also refer
   to a different, active outer event. Check both flags after return
   and after a throwing handleEvent getter.
+- 2026-12-27: Inspect image layout in the reference as well as the
+  test. A vertical stack of flex items can already have the correct
+  dimensions while its block-image reference sits on a single line.
+  Check the containing direction through inline links. For floats,
+  distinguish the percentage basis from the room left for placement.

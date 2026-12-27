@@ -3693,7 +3693,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             return (0.0, 0.0);
         }
         if self.is_replaced(id) {
-            return self.replaced::<EMIT>(id, x, y, available, containing_height);
+            return self.replaced::<EMIT>(id, x, y, available, containing_height, None);
         }
         let styles = Arc::clone(&self.styles);
         let s = &styles[id];
@@ -3872,9 +3872,6 @@ impl<'a, 'c> Layout<'a, 'c> {
                 child_height,
                 depth + 1,
             )
-        } else if self.is_replaced(id) {
-            self.replaced::<EMIT>(id, content_x, content_y, content_w, containing_height)
-                .1
         } else {
             self.flow::<EMIT>(id, content_x, content_y, content_w, child_height, depth + 1)
         };
@@ -4393,10 +4390,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             out.push(Token::Break(id));
         } else if s.layout.float != crate::style::FloatSide::None {
             out.push(Token::Float(id));
-        } else if matches!(node.tag.as_str(), "svg" | "canvas") && is_block(s.display) {
-            // SVG and canvas are newly admitted replaced elements, and an authored
-            // block display must start a block instead of getting an inline baseline.
-            // Keep existing image/native-control inline geometry unchanged.
+        } else if matches!(node.tag.as_str(), "img" | "svg" | "canvas") && is_block(s.display) {
             out.push(Token::Block(id));
         } else if self.is_replaced(id)
             || matches!(
@@ -4505,7 +4499,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         depth: usize,
     ) -> (f32, f32) {
         if self.is_replaced(child) {
-            return self.replaced::<EMIT>(child, x, y, containing_w, containing_h);
+            return self.replaced::<EMIT>(child, x, y, containing_w, containing_h, None);
         }
         if self.is_structured_button(child) {
             return self.inline_button::<EMIT>(child, x, y, containing_w, containing_h, depth);
@@ -4782,7 +4776,8 @@ impl<'a, 'c> Layout<'a, 'c> {
                             self.last_float_top = self.last_float_top.max(top + m[0]);
                         }
                     }
-                    if !self.floats.is_empty() && self.establishes_bfc(child) {
+                    let image = self.document.nodes[child].tag == "img";
+                    if !image && !self.floats.is_empty() && self.establishes_bfc(child) {
                         let (m, p) = self.edges(child, width);
                         let cs = self.styles[child].clone();
                         let is_tbl = is_table(cs.display);
@@ -4884,15 +4879,22 @@ impl<'a, 'c> Layout<'a, 'c> {
                         if parent.is_some() {
                             self.inline_baseline = Some((child, None));
                         }
-                        let (_, outer) = self.block_layout::<EMIT>(
-                            child,
-                            x,
-                            top,
-                            width,
-                            containing_height,
-                            None,
-                            depth + 1,
-                        );
+                        let (_, outer) = if image {
+                            if !self.spend(depth + 1) {
+                                break;
+                            }
+                            self.replaced::<EMIT>(child, x, top, width, containing_height, Some(id))
+                        } else {
+                            self.block_layout::<EMIT>(
+                                child,
+                                x,
+                                top,
+                                width,
+                                containing_height,
+                                None,
+                                depth + 1,
+                            )
+                        };
                         if let Some((_, earlier)) = parent {
                             let last = self.inline_baseline.and_then(|(_, offset)| offset);
                             self.inline_baseline = Some((id, last.map(|b| top + b).or(earlier)));
@@ -5124,7 +5126,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             && !self.is_structured_button(id);
         let saved = std::mem::replace(&mut self.inline_baseline, collect.then_some((id, None)));
         let (w, h) = if self.is_replaced(id) {
-            self.replaced::<EMIT>(id, x, y, width, containing_height)
+            self.replaced::<EMIT>(id, x, y, width, containing_height, None)
         } else if matches!(
             s.layout.width_intrinsic,
             Some(IntrinsicSize::MinContent | IntrinsicSize::MaxContent)
@@ -5484,6 +5486,59 @@ impl<'a, 'c> Layout<'a, 'c> {
         }
         height
     }
+    // CSS 2 §10.3.4. Size against the full containing block first. Only
+    // the placement of the border box depends on the space beside floats.
+    fn position_block_image(
+        &mut self,
+        id: usize,
+        parent: usize,
+        x: f32,
+        basis: f32,
+        margin: [f32; 4],
+        rect: &mut Rect,
+    ) -> bool {
+        let rtl = self.styles[parent].direction == crate::style::TextDirection::Rtl;
+        let specified = self.styles[id].margin;
+        loop {
+            // Retrying at successive float bottoms can require many scans.
+            let Some(remaining) = self.budget.checked_sub(self.floats.len()) else {
+                self.budget = 0;
+                self.exhausted = true;
+                return false;
+            };
+            self.budget = remaining;
+            let (left, right, next) = self.float_band(x, basis, rect.y, rect.h);
+            let mut start = x + margin[3];
+            let mut end = x + basis - margin[1];
+            if left > x {
+                start = start.max(left);
+            }
+            if right < x + basis {
+                end = end.min(right);
+            }
+            let free = end - start - rect.w;
+            rect.x = start
+                + match (specified[3], specified[1]) {
+                    (Length::Auto, Length::Auto) if free >= 0. => free / 2.,
+                    (Length::Auto, _) if free >= 0. => free,
+                    (_, Length::Auto) if free >= 0. => 0.,
+                    _ if rtl => free,
+                    _ => 0.,
+                };
+            let Some(bottom) = next.filter(|&b| b > rect.y) else {
+                break;
+            };
+            if rect.w <= right - left + 0.01
+                && (left <= x || rect.x >= left - 0.01)
+                && (right >= x + basis || rect.x + rect.w <= right + 0.01)
+            {
+                break;
+            }
+            rect.y = bottom;
+        }
+        true
+    }
+
     fn replaced<const EMIT: bool>(
         &mut self,
         id: usize,
@@ -5491,6 +5546,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         y: f32,
         basis: f32,
         containing_height: Option<f32>,
+        image_block: Option<usize>,
     ) -> (f32, f32) {
         let (w, h) = self.replaced_size(id, basis, containing_height);
         let (m, p) = self.edges(id, basis);
@@ -5508,15 +5564,25 @@ impl<'a, 'c> Layout<'a, 'c> {
         } else {
             (0.0, 0.0)
         };
-        let r = Rect {
-            x: x + m[3] + dx,
-            y: y + m[0] + dy,
+        let mut r = Rect {
+            x: x + m[3],
+            y: y + m[0],
             w: w + p[1] + p[3],
             h: h + p[0] + p[2],
         };
-        if !EMIT {
-            return (r.w + m[1] + m[3], r.h + m[0] + m[2]);
+        let mut advance = (r.w + m[1] + m[3], r.h + m[0] + m[2]);
+        if let Some(parent) = image_block {
+            let before = r.y;
+            if !self.position_block_image(id, parent, x, basis, m, &mut r) {
+                return (0., 0.);
+            }
+            advance.1 += r.y - before;
         }
+        if !EMIT {
+            return advance;
+        }
+        r.x += dx;
+        r.y += dy;
         let self_start_mark = self.scene.mark();
         let content = Rect {
             x: r.x + p[3],
@@ -5526,7 +5592,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         };
         self.paint_replaced_allocated(id, r, content);
         self.finish_box(id, r, self_start_mark);
-        (r.w + m[1] + m[3], r.h + m[0] + m[2])
+        advance
     }
 
     /// Paint an already measured border/content pair. Formatting algorithms own
@@ -7009,6 +7075,37 @@ mod tests {
         );
         assert_eq!(layout.measure_content_height(image, 200.0, None, 0), None);
         assert_no_scene_allocation(&layout);
+    }
+
+    #[test]
+    fn block_image_retries_charge_every_float_scan_before_layout() {
+        let document = crate::document::parse("<div><img></div>", "https://fixture.example/");
+        let id = document.query_selector(0, "img").unwrap().unwrap();
+        let parent = document.nodes[id].parent;
+        let controls = Controls::default();
+        let mut fonts = fonts();
+        let mut style = styles(&document);
+        style[id].width = Length::Px(60.);
+        style[id].height = Length::Px(4.);
+        style[id].margin = [Length::Px(0.); 4];
+        for (budget, exhausted) in [(6, false), (5, true)] {
+            let mut layout = measurement_layout(&document, &mut fonts, &controls, style.clone());
+            for y in [0., 10.] {
+                layout.floats.push(PlacedFloat {
+                    side: crate::style::FloatSide::Left,
+                    x: 0.,
+                    y,
+                    w: 110.,
+                    h: 10.,
+                });
+            }
+            layout.budget = budget;
+            let size = layout.replaced::<false>(id, 0., 0., 160., None, Some(parent));
+            assert_eq!(layout.exhausted, exhausted);
+            assert_eq!(layout.budget, 0);
+            assert_eq!(size, if exhausted { (0., 0.) } else { (60., 24.) });
+            assert_no_scene_allocation(&layout);
+        }
     }
 
     #[test]

@@ -1269,6 +1269,14 @@ F-003.
 
 The documented static MVP HTML/CSS subset supports cascade/inheritance, block and inline flow, wrapped UTF-8 text, box styling and PNG images.
 
+An in-flow block image ends the current line. Its border box takes
+horizontal auto margins and the containing block's direction into
+account, even inside an inline link. A float can move the image
+sideways or down while percentages still use the full containing
+width. The block image tests in `visual_parity` and `m2_dom_platform`
+cover adjacent margins, overflow, scale, link targets and live
+display changes. Other replaced elements retain their existing rules.
+
 HTML pages with a short or legacy-compat HTML doctype get the same default
 styles in paint and live script geometry, even without author CSS. Native
 edits and worker projections retain the page's layout mode. Opening a
