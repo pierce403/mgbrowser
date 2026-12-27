@@ -458,3 +458,363 @@ fn text_overflow_ellipsis_truncates_single_line_hidden_overflow_with_ellipsis_gl
     // Pixels well to the right of the 90px box must remain untouched white.
     assert_eq!(pixel(&frame, 120, 10), 0xffffff);
 }
+
+#[test]
+fn column_wrap_max_content_uses_line_widths_and_gap() {
+    for display in ["flex", "inline-flex"] {
+        for (flow, left, right) in [
+            ("column wrap", 0, 38),
+            ("column-reverse wrap", 0, 38),
+            ("column wrap-reverse", 69, 0),
+        ] {
+            let (doc, frame) = render_html(
+                &format!(
+                    "<div id=wrap style='display:{display};flex-flow:{flow};height:60px;\
+                width:max-content;column-gap:5px;align-content:space-around;background:green'>\
+                <div id=a style='width:33px;flex:0 0 40px'></div>\
+                <div id=b style='width:64px;flex:0 0 40px'></div></div>"
+                ),
+                180,
+                120,
+            );
+            let wrap = box_of(&doc, &frame, "#wrap");
+            assert_eq!((wrap.width, wrap.height), (102, 60), "{display} {flow}");
+            assert_eq!(box_of(&doc, &frame, "#a").x - wrap.x, left);
+            assert_eq!(box_of(&doc, &frame, "#b").x - wrap.x, right);
+            assert_eq!(pixel(&frame, 101, 30) & 0xffffff, 0x008000);
+            assert_eq!(pixel(&frame, 102, 30) & 0xffffff, 0xffffff);
+        }
+    }
+}
+
+#[test]
+fn column_wrap_intrinsic_width_uses_definite_content_height_only() {
+    for (parent, sizing, expected) in [
+        ("", "height:68px", 70),
+        ("", "height:80px;max-height:68px", 70),
+        ("", "height:68px;min-height:72px", 46),
+        (
+            "",
+            "height:80px;box-sizing:border-box;padding:5px 0;border:1px solid",
+            72,
+        ),
+        ("height:136px", "height:50%", 70),
+        ("", "height:50%", 46),
+        ("", "height:auto", 46),
+        ("", "height:68px;flex-wrap:nowrap", 46),
+        ("", "height:68px;width:min-content", 46),
+        ("", "height:68px;width:fit-content", 70),
+        ("", "height:68px;width:95px;max-width:max-content", 70),
+        ("", "height:68px;width:25px;min-width:max-content", 70),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='{parent}'><div id=wrap style='display:flex;flex-flow:column wrap;\
+            width:max-content;{sizing}'>\
+            <div style='width:46px;flex:0 0 36px'></div>\
+            <div style='width:24px;flex:0 0 36px'></div></div></section>"
+            ),
+            180,
+            180,
+        );
+        assert_eq!(
+            box_of(&doc, &frame, "#wrap").width,
+            expected,
+            "{parent} {sizing}"
+        );
+    }
+}
+
+#[test]
+fn column_wrap_uses_visual_order_and_constrained_item_contributions() {
+    let (doc, frame) = render_html(
+        "<div id=wrap style='display:flex;flex-flow:column wrap;width:max-content;\
+        height:60px;gap:4px 7px'>\
+        <div style='height:35px;width:23px'></div>\
+        <div id=last style='order:2;height:60px;max-width:31px'><div style='width:85px'></div></div>\
+        <div id=middle style='order:1;height:21px'><div style='width:47px'></div></div></div>",
+        180,
+        120,
+    );
+    assert_eq!(box_of(&doc, &frame, "#wrap").width, 85);
+    assert_eq!(box_of(&doc, &frame, "#last").x, 54);
+    assert_eq!(box_of(&doc, &frame, "#middle").y, 39);
+}
+
+#[test]
+fn column_item_height_overridden_by_flex_basis_preserves_descendant_percentage_rules() {
+    for (container, basis, expected) in [
+        ("", "content", 0),
+        ("", "0%", 0),
+        ("", "50%", 0),
+        ("", "calc(50% + 4px)", 0),
+        ("", "auto", 40),
+        ("", "60px", 30),
+        ("height:90px", "content", 45),
+        ("height:90px", "50%", 45),
+        ("flex-direction:row", "content", 40),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='display:flex;flex-direction:column;{container}'>\
+             <div id=item style='flex:1 1 {basis};height:80px;min-height:0'>\
+             <div style='width:35px;height:46px'></div>\
+             <div id=percent style='width:35px;height:50%;background:blue'></div>\
+             <div id=tail style='width:35px;height:6px;background:green'></div>\
+             </div></section>"
+            ),
+            140,
+            180,
+        );
+        let tail = box_of(&doc, &frame, "#tail");
+        assert_eq!(tail.y, 46 + expected, "{container} {basis}");
+        assert_eq!(pixel(&frame, 12, tail.y as u32) & 0xffffff, 0x008000);
+    }
+}
+
+#[test]
+fn column_wrap_max_height_limits_lines_without_making_descendants_definite() {
+    for (sizing, width, height, x) in [
+        ("max-height:70px", 80, 45, 50),
+        ("max-height:100px", 50, 90, 0),
+        ("max-height:70px;min-height:100px", 50, 100, 0),
+        ("max-height:70px;width:min-content", 50, 45, 50),
+        (
+            "max-height:80px;box-sizing:border-box;padding:5px 0",
+            80,
+            55,
+            50,
+        ),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div id=wrap style='display:flex;flex-flow:column wrap;width:max-content;{sizing}'>\
+             <div style='flex:none;width:50px;height:45px'></div>\
+             <div id=second style='flex:none;width:30px;height:45px'></div></div>"
+            ),
+            180,
+            160,
+        );
+        let wrap = box_of(&doc, &frame, "#wrap");
+        assert_eq!((wrap.width, wrap.height), (width, height), "{sizing}");
+        assert_eq!(box_of(&doc, &frame, "#second").x, x, "{sizing}");
+    }
+    let (doc, frame) = render_html(
+        "<div id=wrap style='display:flex;flex-flow:column wrap;width:max-content;max-height:75px'>\
+        <div style='width:40px;flex:0 0 content;height:75px;min-height:0'>\
+        <div style='height:25px'></div>\
+        <div style='height:50%'></div><div id=tail style='height:5px'></div></div></div>",
+        140,
+        120,
+    );
+    assert_eq!(box_of(&doc, &frame, "#wrap").height, 30);
+    assert_eq!(box_of(&doc, &frame, "#tail").y, 25);
+}
+
+#[test]
+fn column_wrap_stretched_flex_item_uses_allocated_content_height() {
+    for (outer, align, width, second_x) in [
+        (112, "stretch", 46, 0),
+        (64, "stretch", 74, 46),
+        (64, "flex-start", 46, 0),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='display:flex;align-items:{align};height:{outer}px'>\
+             <div id=wrap style='display:flex;flex-flow:column wrap;width:max-content;padding:4px 0'>\
+             <span style='width:46px;height:48px'></span>\
+             <span id=second style='width:28px;height:48px'></span></div></div>"
+            ),
+            200,
+            180,
+        );
+        assert_eq!(
+            box_of(&doc, &frame, "#wrap").width,
+            width,
+            "{outer} {align}"
+        );
+        assert_eq!(
+            box_of(&doc, &frame, "#second").x,
+            second_x,
+            "{outer} {align}"
+        );
+    }
+}
+
+#[test]
+fn column_wrap_relative_height_cap_uses_the_containing_blocks_content_box() {
+    for (parent, cap, expected_w, expected_x, expected_h) in [
+        ("height:120px", "max-height:50%", 84, 47, 44),
+        (
+            "display:flex;align-items:flex-start;height:120px",
+            "max-height:50%",
+            84,
+            47,
+            44,
+        ),
+        ("height:220px", "max-height:50%", 47, 0, 88),
+        (
+            "height:120px;box-sizing:border-box;padding:10px 0",
+            "max-height:75%",
+            84,
+            47,
+            44,
+        ),
+        ("height:120px", "height:50%", 84, 47, 60),
+        ("", "max-height:50%", 47, 0, 88),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section id=parent style='width:max-content;{parent}'>\
+             <div id=wrap style='display:flex;flex-flow:column wrap;{cap}'>\
+             <div style='min-width:47px;min-height:44px'></div>\
+             <div id=last style='min-width:37px;min-height:44px'></div></div></section>"
+            ),
+            200,
+            240,
+        );
+        let outer = box_of(&doc, &frame, "#parent");
+        let wrap = box_of(&doc, &frame, "#wrap");
+        let last = box_of(&doc, &frame, "#last");
+        assert_eq!(
+            (outer.width, wrap.width, last.x, wrap.height),
+            (expected_w, expected_w, expected_x, expected_h),
+            "{parent} {cap}"
+        );
+    }
+}
+
+#[test]
+fn column_intrinsic_height_ignores_a_preferred_height_overridden_by_flex_basis() {
+    for (basis, preferred, expected) in [
+        ("content", 100, 48),
+        ("content", 20, 48),
+        ("0%", 100, 48),
+        ("0%", 20, 48),
+        ("calc(50% + 4px)", 100, 48),
+        ("60px", 100, 60),
+        ("60px", 20, 60),
+        ("12px", 100, 48),
+        ("12px", 20, 20),
+        ("auto", 100, 100),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section id=outer style='display:flex;flex-direction:column'>\
+                 <div id=item style='flex:0 0 {basis};height:{preferred}px'>\
+                 <div style='height:48px'></div></div></section>"
+            ),
+            160,
+            160,
+        );
+        for id in ["#outer", "#item"] {
+            assert_eq!(
+                box_of(&doc, &frame, id).height,
+                expected,
+                "{basis} {preferred} {id}"
+            );
+        }
+    }
+}
+
+#[test]
+fn column_item_intrinsic_width_uses_the_flex_basis_instead_of_the_overridden_height() {
+    for (sizing, width, x) in [
+        ("height:60px;flex:0 0 120px", 47, 0),
+        ("height:120px;flex:0 0 60px;min-height:0", 84, 47),
+        ("height:120px;flex:0 0 37.5%;min-height:0", 84, 47),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='display:flex;flex-direction:column;align-items:flex-start;height:160px'>\
+                 <div id=wrap style='display:flex;flex-flow:column wrap;min-width:max-content;width:1px;{sizing}'>\
+                 <div style='width:47px;height:44px;flex:none'></div>\
+                 <div id=last style='width:37px;height:44px;flex:none'></div></div></section>"
+            ),
+            180,
+            180,
+        );
+        assert_eq!(box_of(&doc, &frame, "#wrap").width, width, "{sizing}");
+        assert_eq!(box_of(&doc, &frame, "#last").x, x, "{sizing}");
+    }
+}
+
+#[test]
+fn overwritten_height_still_caps_the_column_automatic_minimum() {
+    for (sizing, height, x) in [
+        ("height:160px", 96, 0),
+        ("height:60px", 60, 46),
+        ("height:60px;min-height:100px", 100, 0),
+        ("height:60px;padding:4px 0", 68, 46),
+        ("height:60px;padding:4px 0;box-sizing:border-box", 60, 46),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='display:flex;flex-direction:column;width:92px'>\
+                 <div id=wrap style='display:flex;flex-flow:column wrap;flex:1 0 0px;{sizing}'>\
+                 <div style='width:46px;flex:1 0 0px'><div style='height:48px'></div></div>\
+                 <div id=last style='width:46px;flex:1 0 0px'><div style='height:48px'></div></div></div></section>"
+            ),
+            180,
+            180,
+        );
+        assert_eq!(box_of(&doc, &frame, "#wrap").height, height, "{sizing}");
+        assert_eq!(box_of(&doc, &frame, "#last").x, x, "{sizing}");
+    }
+}
+
+#[test]
+fn stretch_transfers_aspect_ratio_to_intrinsic_width_in_the_correct_box() {
+    for layout in [
+        "display:inline-flex",
+        "display:flex;width:fit-content",
+        "display:flex;width:max-content",
+    ] {
+        for (sizing, width) in [("content-box", 120), ("border-box", 132)] {
+            let (doc, frame) = render_html(
+                &format!(
+                    "<div id=wrap style='{layout};height:72px'>\
+                     <div id=child style='aspect-ratio:2 / 1;box-sizing:{sizing};margin:6px;\
+                     padding:2px;border:4px solid green'></div></div>"
+                ),
+                180,
+                140,
+            );
+            let child = box_of(&doc, &frame, "#child");
+            assert_eq!(
+                box_of(&doc, &frame, "#wrap").width,
+                width,
+                "{layout} {sizing}"
+            );
+            assert_eq!(
+                (child.width, child.height),
+                (width - 12, 60),
+                "{layout} {sizing}"
+            );
+        }
+    }
+}
+
+#[test]
+fn definite_column_basis_respects_an_explicit_minimum_and_scroll_overflow() {
+    for (sizing, expected) in [
+        ("flex:1 1 12px;min-height:0", 12),
+        ("flex:1 0 12px;min-height:22px", 22),
+        ("flex:1 0 12px;overflow:hidden", 12),
+        ("flex:1 0 12px;overflow:clip", 20),
+        ("flex:1 0 0%;min-height:0", 48),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section id=outer style='display:flex;flex-direction:column'>\
+                 <div id=item style='height:20px;{sizing}'>\
+                 <div style='height:48px'></div></div></section>"
+            ),
+            160,
+            160,
+        );
+        for id in ["#outer", "#item"] {
+            assert_eq!(box_of(&doc, &frame, id).height, expected, "{sizing} {id}");
+        }
+    }
+}

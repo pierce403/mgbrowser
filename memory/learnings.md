@@ -199,3 +199,8 @@
 - 2026-11-04: Downloaded CSS may list italic font faces before normal ones. A
   one-base-per-family renderer must choose a normal base explicitly instead of
   letting stylesheet order silently make normal text italic.
+- 2026-12-26: Exercise both sides of the preferred height when testing a
+  column flex basis. A large height can leak into intrinsic sizing while a
+  small height can be lost as the cap on an automatic minimum. Compare
+  `flex-minimum-height-flex-items-029` with `030`. Check a non-square ratio
+  with padding to distinguish content-box and border-box stretch transfers.

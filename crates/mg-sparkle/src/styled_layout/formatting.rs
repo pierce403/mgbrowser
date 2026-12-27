@@ -6,8 +6,9 @@
 use super::formatting_style::{LeafStyle, StyleView};
 use super::{Intrinsic, Layout, MAX_DEPTH, MAX_EXTENT, Rect, Token, is_css_space};
 use crate::style::{
-    AlignKeyword, AlignSafety, BoxSizing, Display, FlexDirection, FlexWrap, GridAutoFlow, GridLine,
-    IntrinsicSize, Length, Position, TextDirection, Visibility, WhiteSpace,
+    AlignKeyword, AlignSafety, Alignment, BoxSizing, ComputedStyle, Display, FlexDirection,
+    FlexWrap, GridAutoFlow, GridLine, IntrinsicSize, Length, Position, TextDirection, Visibility,
+    WhiteSpace,
 };
 use std::{cell::Cell, ops::Range};
 use taffy::{
@@ -163,9 +164,16 @@ fn record_abspos_walk(
     }
 }
 
+fn item_alignment(parent: &ComputedStyle, item: &ComputedStyle) -> Alignment {
+    match item.layout.align_self.keyword {
+        AlignKeyword::Auto => parent.layout.align_items,
+        _ => item.layout.align_self,
+    }
+}
+
 fn compute_abspos_alignment(
-    parent_style: &crate::style::ComputedStyle,
-    child_style: &crate::style::ComputedStyle,
+    parent_style: &ComputedStyle,
+    child_style: &ComputedStyle,
     rect: Rect,
 ) -> AbsposStaticAlignment {
     let parent_rtl = parent_style.direction == TextDirection::Rtl;
@@ -282,11 +290,7 @@ fn compute_abspos_alignment(
         } else {
             StaticAxisAlign::End
         };
-        let ac = if child_style.layout.align_self.keyword == AlignKeyword::Auto {
-            parent_style.layout.align_items
-        } else {
-            child_style.layout.align_self
-        };
+        let ac = item_alignment(parent_style, child_style);
         let cross_align = match ac.keyword {
             AlignKeyword::Auto
             | AlignKeyword::Normal
@@ -380,11 +384,7 @@ fn compute_abspos_alignment(
             AlignKeyword::Left => StaticAxisAlign::Start,
             AlignKeyword::Right => StaticAxisAlign::End,
         };
-        let a = if child_style.layout.align_self.keyword == AlignKeyword::Auto {
-            parent_style.layout.align_items
-        } else {
-            child_style.layout.align_self
-        };
+        let a = item_alignment(parent_style, child_style);
         let v_align = match a.keyword {
             AlignKeyword::End
             | AlignKeyword::FlexEnd
@@ -457,10 +457,10 @@ pub(super) fn run<const EMIT: bool>(
     x: f32,
     y: f32,
     width: AvailableSpace,
-    height: Option<f32>,
+    height: impl Into<super::ContentHeight>,
     depth: usize,
 ) -> Option<Size<f32>> {
-    let result = run_inner::<EMIT>(layout, id, x, y, width, height, depth);
+    let result = run_inner::<EMIT>(layout, id, x, y, width, height.into(), depth);
     if result.is_none() {
         layout.fail(id, "formatting admission or measurement rejected");
     }
@@ -473,9 +473,10 @@ fn run_inner<const EMIT: bool>(
     x: f32,
     y: f32,
     width: AvailableSpace,
-    height: Option<f32>,
+    constraint: super::ContentHeight,
     depth: usize,
 ) -> Option<Size<f32>> {
+    let height = constraint.definite;
     if layout.exhausted
         || !layout.spend(depth)
         || width.into_option().is_some_and(|value| !dimension(value))
@@ -533,7 +534,16 @@ fn run_inner<const EMIT: bool>(
         return None;
     }
     adapter.slots.reserve_exact(count + 1);
-    adapter.slots.push(Slot::new(id, Kind::Root));
+    let mut root = Slot::new(id, Kind::Root);
+    let style = &adapter.layout.styles[id];
+    // A maximum can break lines without making the main size definite for
+    // percentage descendants. Never apply that limit to a min-content query.
+    if height.is_none() && width != AvailableSpace::MinContent && super::wraps_columns(style) {
+        root.intrinsic_max_height = constraint
+            .maximum
+            .or_else(|| adapter.layout.intrinsic_height(id, 0., None).maximum);
+    }
+    adapter.slots.push(root);
     let mut index = 0;
     while index < adapter.sources.len() {
         let node = adapter.sources[index];
@@ -574,166 +584,105 @@ fn run_inner<const EMIT: bool>(
             ) && (style.width == Length::Auto
                 || style.height == Length::Auto);
             if image_ratio_needed {
-                let (width, height) = adapter.layout.measure_natural_replaced(node, depth + 1)?;
-                adapter.slots[index].natural = Some(Size { width, height });
-                if width > 0.0 && height > 0.0 {
-                    adapter.slots[index].ratio = Some(width / height);
+                let size = adapter.natural(index)?;
+                if size.width > 0. && size.height > 0. {
+                    adapter.slots[index].ratio = Some(size.width / size.height);
                 }
             }
-            if let Some(keyword) = adapter.layout.styles[node].layout.min_width_intrinsic {
+            let item = &adapter.layout.styles[node].layout;
+            let min_h = item.min_height_intrinsic.is_some();
+            let max_h = item.max_height_intrinsic.is_some();
+            let max_width = item.max_width_intrinsic.or_else(|| {
+                item.max_width_fit_content
+                    .then_some(IntrinsicSize::FitContent)
+            });
+            for (minimum, keyword) in [(true, item.min_width_intrinsic), (false, max_width)] {
+                let Some(keyword) = keyword else { continue };
                 if keyword == IntrinsicSize::FitContent
                     && matches!(
                         adapter.layout.styles[id].display,
                         Display::Grid | Display::InlineGrid
                     )
                 {
-                    adapter.layout.fail(node, "fit-content min-width on a grid item requires its resolved grid-area width");
+                    let reason = if minimum {
+                        "fit-content min-width on a grid item requires its resolved grid-area width"
+                    } else {
+                        "fit-content max-width on a grid item requires its resolved grid-area width"
+                    };
+                    adapter.layout.fail(node, reason);
                     return None;
                 }
-                let intrinsic = if keyword == IntrinsicSize::FitContent {
-                    adapter.layout.measure_fit_content_intrinsic(
-                        node,
-                        width.into_option().unwrap_or(0.0),
-                        height,
-                        depth + 1,
-                    )?
-                } else {
-                    adapter.layout.measure_content_intrinsic(node, depth + 1)?
-                };
-                let mut value = match keyword {
-                    IntrinsicSize::MinContent => intrinsic.min,
-                    IntrinsicSize::MaxContent => intrinsic.max,
-                    IntrinsicSize::FitContent => {
-                        let (margin, padding) = adapter
-                            .layout
-                            .edges(node, width.into_option().unwrap_or(0.0));
-                        match width {
-                            AvailableSpace::Definite(w) => intrinsic.max.min(intrinsic.min.max(
-                                (w - margin[1] - margin[3] - padding[1] - padding[3]).max(0.0),
-                            )),
-                            AvailableSpace::MinContent => intrinsic.min,
-                            AvailableSpace::MaxContent => intrinsic.max,
-                        }
-                    }
-                };
-                if adapter.layout.styles[node].layout.box_sizing == BoxSizing::BorderBox {
-                    let (_, padding) = adapter
-                        .layout
-                        .edges(node, width.into_option().unwrap_or(0.0));
-                    value += padding[1] + padding[3];
-                }
-                if !dimension(value) {
-                    adapter.layout.fail(
-                        node,
-                        "formatting intrinsic minimum is outside finite extent",
-                    );
-                    return None;
-                }
-                adapter.slots[index].intrinsic_min = Some(value);
-            }
-            let max_w_kw = adapter.layout.styles[node]
-                .layout
-                .max_width_intrinsic
-                .or_else(|| {
-                    adapter.layout.styles[node]
-                        .layout
-                        .max_width_fit_content
-                        .then_some(IntrinsicSize::FitContent)
-                });
-            if let Some(keyword) = max_w_kw {
-                if keyword == IntrinsicSize::FitContent
-                    && matches!(
-                        adapter.layout.styles[id].display,
-                        Display::Grid | Display::InlineGrid
-                    )
-                {
-                    adapter.layout.fail(node, "fit-content max-width on a grid item requires its resolved grid-area width");
-                    return None;
-                }
-                let intrinsic = if keyword == IntrinsicSize::FitContent {
-                    adapter.layout.measure_fit_content_intrinsic(
-                        node,
-                        width.into_option().unwrap_or(0.0),
-                        height,
-                        depth + 1,
-                    )?
-                } else {
-                    adapter.layout.measure_content_intrinsic(node, depth + 1)?
-                };
-                let (margin, padding) = adapter
-                    .layout
-                    .edges(node, width.into_option().unwrap_or(0.0));
+                let basis = width.into_option().unwrap_or(0.);
+                let (margin, padding) = adapter.layout.edges(node, basis);
                 let edges = padding[1] + padding[3];
-                let content = match keyword {
-                    IntrinsicSize::MinContent => intrinsic.min,
-                    IntrinsicSize::MaxContent => intrinsic.max,
-                    IntrinsicSize::FitContent => match width {
-                        AvailableSpace::Definite(w) => intrinsic.max.min(
-                            intrinsic
-                                .min
-                                .max((w - margin[1] - margin[3] - edges).max(0.0)),
-                        ),
-                        AvailableSpace::MinContent => intrinsic.min,
-                        AvailableSpace::MaxContent => intrinsic.max,
-                    },
+                let intrinsic = if keyword == IntrinsicSize::FitContent
+                    && adapter.layout.is_replaced(node)
+                {
+                    adapter
+                        .layout
+                        .measure_fit_content_intrinsic(node, basis, height, depth + 1)?
+                } else {
+                    let view = adapter.view(index);
+                    let wrap_height = super::ContentHeight::resolve(
+                        view.style,
+                        padding,
+                        height,
+                        view.preferred_height(),
+                    );
+                    adapter
+                        .layout
+                        .measure_intrinsic_at(node, depth + 1, wrap_height)?
+                };
+                let content = match (keyword, width) {
+                    (IntrinsicSize::FitContent, AvailableSpace::MinContent) => intrinsic.min,
+                    (IntrinsicSize::FitContent, AvailableSpace::MaxContent) => intrinsic.max,
+                    _ => intrinsic.width(keyword, (basis - margin[1] - margin[3] - edges).max(0.)),
                 };
                 let value = content
                     + if adapter.layout.styles[node].layout.box_sizing == BoxSizing::BorderBox {
                         edges
                     } else {
-                        0.0
+                        0.
                     };
                 if !dimension(value) {
                     adapter.layout.fail(
                         node,
-                        "formatting intrinsic maximum is outside finite extent",
+                        if minimum {
+                            "formatting intrinsic minimum is outside finite extent"
+                        } else {
+                            "formatting intrinsic maximum is outside finite extent"
+                        },
                     );
                     return None;
                 }
-                adapter.slots[index].intrinsic_max = Some(value);
+                if minimum {
+                    adapter.slots[index].intrinsic_min = Some(value);
+                } else {
+                    adapter.slots[index].intrinsic_max = Some(value);
+                }
             }
-            if adapter.layout.styles[node]
-                .layout
-                .min_height_intrinsic
-                .is_some()
-                || adapter.layout.styles[node]
-                    .layout
-                    .max_height_intrinsic
-                    .is_some()
-            {
+            if min_h || max_h {
                 let basis_w = width.into_option().unwrap_or(0.0);
                 let (margin, padding) = adapter.layout.edges(node, basis_w);
                 let v_edges = padding[0] + padding[2];
                 let h_edges = padding[1] + padding[3];
+                let style = &adapter.layout.styles[node];
+                let own_w = style
+                    .width
+                    .resolve(basis_w)
+                    .filter(|_| {
+                        !matches!(style.width, Length::Percent(_) | Length::Calc { .. })
+                            || width.into_option().is_some()
+                    })
+                    .map(|w| {
+                        if style.layout.box_sizing == BoxSizing::BorderBox {
+                            (w - h_edges).max(0.0)
+                        } else {
+                            w.max(0.0)
+                        }
+                    });
                 let content_h = if adapter.layout.is_replaced(node) {
-                    let natural = if let Some(size) = adapter.slots[index].natural {
-                        size
-                    } else {
-                        let (nw, nh) = adapter.layout.measure_natural_replaced(node, depth + 1)?;
-                        let size = Size {
-                            width: nw,
-                            height: nh,
-                        };
-                        adapter.slots[index].natural = Some(size);
-                        size
-                    };
-                    let own_w = adapter.layout.styles[node]
-                        .width
-                        .resolve(basis_w)
-                        .filter(|_| {
-                            !matches!(
-                                adapter.layout.styles[node].width,
-                                Length::Percent(_) | Length::Calc { .. }
-                            ) || width.into_option().is_some()
-                        })
-                        .map(|w| {
-                            if adapter.layout.styles[node].layout.box_sizing == BoxSizing::BorderBox
-                            {
-                                (w - h_edges).max(0.0)
-                            } else {
-                                w.max(0.0)
-                            }
-                        });
+                    let natural = adapter.natural(index)?;
                     if let Some(cw) = own_w
                         && natural.width > 0.0
                         && matches!(
@@ -746,20 +695,8 @@ fn run_inner<const EMIT: bool>(
                         natural.height
                     }
                 } else {
-                    let measure_w = if let Some(w) = adapter.layout.styles[node]
-                        .width
-                        .resolve(basis_w)
-                        .filter(|_| {
-                            !matches!(
-                                adapter.layout.styles[node].width,
-                                Length::Percent(_) | Length::Calc { .. }
-                            ) || width.into_option().is_some()
-                        }) {
-                        if adapter.layout.styles[node].layout.box_sizing == BoxSizing::BorderBox {
-                            (w - h_edges).max(0.0)
-                        } else {
-                            w.max(0.0)
-                        }
+                    let measure_w = if let Some(w) = own_w {
+                        w
                     } else {
                         let intr = adapter.layout.measure_content_intrinsic(node, depth + 1)?;
                         match width {
@@ -787,18 +724,10 @@ fn run_inner<const EMIT: bool>(
                     );
                     return None;
                 }
-                if adapter.layout.styles[node]
-                    .layout
-                    .min_height_intrinsic
-                    .is_some()
-                {
+                if min_h {
                     adapter.slots[index].intrinsic_min_height = Some(box_h);
                 }
-                if adapter.layout.styles[node]
-                    .layout
-                    .max_height_intrinsic
-                    .is_some()
-                {
+                if max_h {
                     adapter.slots[index].intrinsic_max_height = Some(box_h);
                 }
             }
@@ -973,9 +902,12 @@ fn run_inner<const EMIT: bool>(
                             p.bottom + b.bottom,
                             p.left + b.left,
                         ],
-                        adapter.slots[index]
-                            .definite_height
-                            .then_some((rect.h - p.top - b.top - p.bottom - b.bottom).max(0.0)),
+                        adapter.item_height(
+                            index,
+                            adapter.slots[index]
+                                .definite_height
+                                .then_some((rect.h - p.top - b.top - p.bottom - b.bottom).max(0.0)),
+                        ),
                         depth + 1,
                     );
                 }
@@ -1037,24 +969,42 @@ impl Adapter<'_, '_, '_> {
                 root_style.layout.flex_direction,
                 FlexDirection::Row | FlexDirection::RowReverse
             );
-        let view = match slot.kind {
+        let mut view = match slot.kind {
             Kind::Root => StyleView::root_content(style),
             Kind::Anonymous { .. } => StyleView::anonymous(style),
-            Kind::Element => {
-                let view = StyleView::item(style, slot.ratio);
-                let view = slot
-                    .intrinsic_min
-                    .map_or(view, |value| view.with_intrinsic_min_width(value));
-                let view = slot
-                    .intrinsic_max
-                    .map_or(view, |value| view.with_intrinsic_max_width(value));
-                let view = slot
-                    .intrinsic_min_height
-                    .map_or(view, |value| view.with_intrinsic_min_height(value));
-                slot.intrinsic_max_height
-                    .map_or(view, |value| view.with_intrinsic_max_height(value))
-            }
+            Kind::Element => StyleView::item(style, slot.ratio),
         };
+        // Taffy transfers a stretch allocation as a border box. Supply
+        // the definite content height before applying a content-box ratio.
+        if is_flex
+            && is_row
+            && matches!(slot.kind, Kind::Element)
+            && root_style.layout.flex_wrap == FlexWrap::NoWrap
+            && style.layout.aspect_ratio.is_some()
+            && style.layout.box_sizing == BoxSizing::ContentBox
+            && style.height == Length::Auto
+            && style.margin[0] != Length::Auto
+            && style.margin[2] != Length::Auto
+            && let Some(h) = self.parent_size.1
+        {
+            if matches!(
+                item_alignment(root_style, style).keyword,
+                AlignKeyword::Normal | AlignKeyword::Stretch
+            ) {
+                let (m, p) = self
+                    .layout
+                    .edges(slot.node, self.parent_size.0.unwrap_or(0.));
+                view.stretched_height = Some(super::constrain_height(
+                    style,
+                    (h - m[0] - m[2] - p[0] - p[2]).max(0.),
+                    Some(h),
+                ));
+            }
+        }
+        view.intrinsic_min_width = slot.intrinsic_min;
+        view.intrinsic_max_width = slot.intrinsic_max;
+        view.intrinsic_min_height = slot.intrinsic_min_height;
+        view.intrinsic_max_height = slot.intrinsic_max_height;
         view.with_parent_size(self.parent_size.0, self.parent_size.1, is_row, is_flex)
     }
 
@@ -1103,14 +1053,44 @@ impl Adapter<'_, '_, '_> {
         (dimension(min) && dimension(max)).then_some(Intrinsic { min, max })
     }
 
-    fn intrinsic(&mut self, index: usize) -> Option<Intrinsic> {
+    // Carry the resolved maximum into both nested measurement and paint.
+    fn item_height(&self, index: usize, definite: Option<f32>) -> super::ContentHeight {
+        let id = self.slots[index].node;
+        let style = &self.layout.styles[id];
+        if definite.is_some() || !super::wraps_columns(style) {
+            return definite.into();
+        }
+        let padding = self.layout.edges(id, self.parent_size.0.unwrap_or(0.)).1;
+        super::ContentHeight::resolve(style, padding, self.parent_size.1, Length::Auto)
+    }
+
+    fn intrinsic(
+        &mut self,
+        index: usize,
+        content_height: super::ContentHeight,
+    ) -> Option<Intrinsic> {
         match self.slots[index].kind {
             Kind::Anonymous { .. } => self.anonymous_intrinsic(index),
-            Kind::Element => self
-                .layout
-                .measure_content_intrinsic(self.slots[index].node, self.depth + 1),
+            Kind::Element => self.layout.measure_intrinsic_at(
+                self.slots[index].node,
+                self.depth + 1,
+                content_height,
+            ),
             Kind::Root => None,
         }
+    }
+
+    fn natural(&mut self, index: usize) -> Option<Size<f32>> {
+        let slot = &mut self.slots[index];
+        if let Some(size) = slot.natural {
+            return Some(size);
+        }
+        let (width, height) = self
+            .layout
+            .measure_natural_replaced(slot.node, self.depth + 1)?;
+        let size = Size { width, height };
+        slot.natural = Some(size);
+        Some(size)
     }
 
     fn measure(
@@ -1128,21 +1108,10 @@ impl Adapter<'_, '_, '_> {
         }
         let node = self.slots[index].node;
         let anonymous = matches!(self.slots[index].kind, Kind::Anonymous { .. });
-        let root_style = &self.layout.styles[self.slots[0].node];
-        let is_flex = matches!(root_style.display, Display::Flex | Display::InlineFlex);
-        let flex_overrides_main = !anonymous
-            && is_flex
-            && (self.layout.styles[node].layout.flex_basis != crate::style::FlexBasis::Auto
-                || self.layout.styles[node]
-                    .layout
-                    .flex_basis_intrinsic
-                    .is_some());
-        let flex_row = matches!(
-            root_style.layout.flex_direction,
-            FlexDirection::Row | FlexDirection::RowReverse
-        );
-        let ignore_main_width = flex_overrides_main && flex_row;
-        let ignore_main_height = flex_overrides_main && !flex_row;
+        let view = self.view(index);
+        let column = view.container_is_flex && !view.container_is_row;
+        let ignore_main_width = view.flex_overrides_main() && view.container_is_row;
+        let ignore_main_height = view.flex_overrides_main() && !view.container_is_row;
         let own_width = !anonymous
             && !ignore_main_width
             && input.sizing_mode == SizingMode::InherentSize
@@ -1166,14 +1135,7 @@ impl Adapter<'_, '_, '_> {
             .then(|| available.height.into_option())
             .flatten();
         if !anonymous && self.layout.is_replaced(node) {
-            let natural = if let Some(size) = self.slots[index].natural {
-                size
-            } else {
-                let (width, height) = self.layout.measure_natural_replaced(node, self.depth + 1)?;
-                let size = Size { width, height };
-                self.slots[index].natural = Some(size);
-                size
-            };
+            let natural = self.natural(index)?;
             let image = matches!(
                 self.layout.document.nodes[node].tag.as_str(),
                 "img" | "svg" | "canvas"
@@ -1211,21 +1173,14 @@ impl Adapter<'_, '_, '_> {
             let size = Size { width, height };
             return valid_size(size).then_some(size);
         }
+        let constraint = self.item_height(index, definite_height);
         let width = if fixed_width {
             available.width.into_option()?.max(0.0)
         } else {
-            let intrinsic = self.intrinsic(index)?;
+            let intrinsic = self.intrinsic(index, constraint)?;
             let available_width = match available.width {
                 AvailableSpace::MaxContent => {
-                    let root = &self.layout.styles[self.slots[0].node];
-                    if matches!(root.display, Display::Flex | Display::InlineFlex)
-                        && matches!(
-                            root.layout.flex_direction,
-                            crate::style::FlexDirection::Column
-                                | crate::style::FlexDirection::ColumnReverse
-                        )
-                        && let Some(parent_width) = input.parent_size.width
-                    {
+                    if column && let Some(parent_width) = input.parent_size.width {
                         let (margin, padding) =
                             self.layout.edges(self.slots[index].node, parent_width);
                         AvailableSpace::Definite(
@@ -1274,7 +1229,7 @@ impl Adapter<'_, '_, '_> {
             h.max(float_bottom)
         } else {
             self.layout
-                .measure_content_height(node, width, definite_height, self.depth + 1)?
+                .measure_content_height(node, width, constraint, self.depth + 1)?
         };
         let size = Size { width, height };
         (!self.failed() && valid_size(size)).then_some(size)
@@ -1719,18 +1674,19 @@ impl LayoutPartialTree for Adapter<'_, '_, '_> {
         if input.run_mode == RunMode::PerformLayout && usize::from(id) != 0 {
             let index = usize::from(id);
             let node = self.slots[index].node;
-            let has_ratio = matches!(self.slots[index].kind, Kind::Element)
-                && self.view(index).effective_aspect_ratio().is_some();
-            // Taffy flexbox computes this flag from stretch, definite basis and
-            // container sizing; a content-derived final size is not enough.
-            // Grid passes known dimensions only after its sizing/alignment.
+            // Use the same basis override as measurement. A replaced main
+            // size cannot make percentages definite at paint. Taffy still
+            // supplies definite post-flexing, stretch and grid allocations.
+            let view = self.view(index);
             let own = matches!(self.slots[index].kind, Kind::Element)
+                && (!view.flex_overrides_main() || view.container_is_row)
                 && (super::height_length(
                     self.layout.styles[node].height,
                     input.parent_size.height,
                 )
                 .is_some()
-                    || (has_ratio && input.known_dimensions.width.is_some()));
+                    || (view.effective_aspect_ratio().is_some()
+                        && input.known_dimensions.width.is_some()));
             self.slots[index].definite_height = own
                 || (input.known_dimensions.height.is_some()
                     && input.known_dimensions_are_definite.height);
@@ -1772,30 +1728,32 @@ impl LayoutPartialTree for Adapter<'_, '_, '_> {
                         }
                     },
                 );
-                let root_style = &tree.layout.styles[tree.slots[0].node];
-                if matches!(root_style.display, Display::Flex | Display::InlineFlex)
-                    && matches!(
-                        root_style.layout.flex_direction,
-                        FlexDirection::Row | FlexDirection::RowReverse
-                    )
+                // Keep the preferred-height cap on content contributions
+                // for a definite basis without capping the flex base itself.
+                let view = tree.view(index);
+                if input.sizing_mode == SizingMode::ContentSize
+                    && input.known_dimensions.height.is_none()
+                    && let Some(h) = view.column_contribution_cap()
                 {
-                    let baseline_aligned = match tree.slots[index].kind {
-                        Kind::Element => {
-                            let item_style = &tree.layout.styles[tree.slots[index].node];
-                            let align =
-                                if item_style.layout.align_self.keyword == AlignKeyword::Auto {
-                                    root_style.layout.align_items.keyword
-                                } else {
-                                    item_style.layout.align_self.keyword
-                                };
-                            align == AlignKeyword::Baseline
-                        }
-                        Kind::Anonymous { .. } => {
-                            root_style.layout.align_items.keyword == AlignKeyword::Baseline
-                        }
-                        Kind::Root => false,
+                    let padding = tree
+                        .layout
+                        .edges(tree.slots[index].node, view.parent_size.0.unwrap_or(0.))
+                        .1;
+                    let edges = padding[0] + padding[2];
+                    let cap = if view.style.layout.box_sizing == BoxSizing::BorderBox {
+                        h.max(edges)
+                    } else {
+                        h + edges
                     };
-                    if baseline_aligned {
+                    output.size.height = output.size.height.min(cap);
+                }
+                let root_style = &tree.layout.styles[tree.slots[0].node];
+                if view.container_is_flex && view.container_is_row {
+                    let align = match tree.slots[index].kind {
+                        Kind::Element => item_alignment(root_style, view.style),
+                        _ => root_style.layout.align_items,
+                    };
+                    if align.keyword == AlignKeyword::Baseline {
                         output.baselines.first = match tree.slots[index].kind {
                             Kind::Element => tree.layout.first_baseline(
                                 tree.slots[index].node,

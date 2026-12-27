@@ -1257,6 +1257,18 @@ can use their horizontal fallbacks. The writing-mode tests
 in `visual_parity`, `m2_dom_platform` and `boa_worker` cover direction, logical
 dimensions, live style updates and CSS queries before a worker's first layout.
 
+Wrapping column flexboxes use the available content height to determine how
+many columns contribute to max-content width. A maximum height can force a
+line break without giving percentage-height children a definite basis.
+When a flex basis overrides the item's height, an unresolved percentage
+basis uses content. A definite post-flex size can still resolve percentages.
+A definite basis still respects an automatic minimum capped by a specified
+height. In a single-line row, stretching an item with a preferred aspect
+ratio transfers its height using the declared sizing box. The flex tests in
+`visual_parity` check sizes, positions and painted pixels across explicit,
+capped, nested and stretched boxes. This covers horizontal writing and does
+not establish general intrinsic sizing or vertical layout.
+
 Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
 
 ### Test Criteria

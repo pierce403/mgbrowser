@@ -8,7 +8,10 @@ use crate::{
     document::{Document, Item},
     paint::{Canvas, Fonts},
     render::{Action, Controls, Frame, Hit, LayoutBox, Viewport},
-    style::{Color, ComputedStyle, Display, Length, TextAlign, VerticalAlign, WhiteSpace},
+    style::{
+        BoxSizing, Color, ComputedStyle, Display, FlexDirection, FlexWrap, IntrinsicSize, Length,
+        TextAlign, VerticalAlign, WhiteSpace,
+    },
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,13 +39,7 @@ pub(crate) struct LayoutFailure {
 // Unlike percentage margins and padding, vertical sizes use the containing
 // block's definite content height. An auto-height ancestor breaks this chain.
 fn height_length(length: Length, containing_height: Option<f32>) -> Option<f32> {
-    match length {
-        Length::Auto => None,
-        Length::Px(value) => Some(value),
-        Length::Percent(value) => containing_height.map(|height| value * height),
-        Length::Calc { .. } => containing_height.and_then(|height| length.resolve(height)),
-    }
-    .map(|height| height.clamp(0.0, MAX_EXTENT))
+    height_length_signed(length, containing_height).map(|h| h.max(0.))
 }
 
 fn height_length_signed(length: Length, containing_height: Option<f32>) -> Option<f32> {
@@ -68,6 +65,64 @@ struct Rect {
     y: f32,
     w: f32,
     h: f32,
+}
+
+fn wraps_columns(s: &ComputedStyle) -> bool {
+    matches!(s.display, Display::Flex | Display::InlineFlex)
+        && matches!(
+            s.layout.flex_direction,
+            FlexDirection::Column | FlexDirection::ColumnReverse
+        )
+        && s.layout.flex_wrap != FlexWrap::NoWrap
+}
+
+// A maximum can limit wrapping, but cannot resolve percentages inside
+// an auto-height flexbox. Keep it separate from the definite content size.
+#[derive(Clone, Copy, Default)]
+struct ContentHeight {
+    definite: Option<f32>,
+    maximum: Option<f32>,
+}
+
+impl ContentHeight {
+    fn resolve(
+        s: &ComputedStyle,
+        padding: [f32; 4],
+        parent: Option<f32>,
+        preferred: Length,
+    ) -> Self {
+        let content = |length| {
+            let height = constrain_height(s, height_length(length, parent)?, parent);
+            Some(if s.layout.box_sizing == BoxSizing::BorderBox {
+                (height - padding[0] - padding[2]).max(0.)
+            } else {
+                height
+            })
+        };
+        let definite = content(preferred);
+        let maximum = if definite.is_none() && wraps_columns(s) {
+            content(s.max_height)
+        } else {
+            None
+        };
+        Self { definite, maximum }
+    }
+
+    fn key(self) -> [Option<u32>; 2] {
+        [
+            self.definite.map(f32::to_bits),
+            self.maximum.map(f32::to_bits),
+        ]
+    }
+}
+
+impl From<Option<f32>> for ContentHeight {
+    fn from(definite: Option<f32>) -> Self {
+        Self {
+            definite,
+            maximum: None,
+        }
+    }
 }
 
 fn background_box(
@@ -423,6 +478,16 @@ impl Scene {
 struct Intrinsic {
     min: f32,
     max: f32,
+}
+
+impl Intrinsic {
+    fn width(self, keyword: IntrinsicSize, stretch: f32) -> f32 {
+        match keyword {
+            IntrinsicSize::MinContent => self.min,
+            IntrinsicSize::MaxContent => self.max,
+            IntrinsicSize::FitContent => self.max.min(self.min.max(stretch)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1798,12 +1863,12 @@ struct Layout<'a, 'c> {
     viewport: Viewport,
     viewport_overflow: Option<usize>,
     scene: Scene,
-    intrinsic: HashMap<usize, Intrinsic>,
+    intrinsic: HashMap<(usize, Option<u32>), Intrinsic>,
     // Pass-local, at most8192 entries each (under2MiB of conservative table
     // storage including spare capacity). Depth stays in the key so a shallower
     // measurement cannot bypass the recursive admission at a deeper call site.
-    content_intrinsic_cache: HashMap<(usize, usize), Intrinsic>,
-    content_height_cache: HashMap<(usize, u32, Option<u32>, usize), f32>,
+    content_intrinsic_cache: HashMap<(usize, usize, [Option<u32>; 2]), Intrinsic>,
+    content_height_cache: HashMap<(usize, u32, [Option<u32>; 2], usize), f32>,
     natural_images: HashMap<String, (f32, f32)>,
     natural_svg: HashMap<usize, (f32, f32)>,
     inline_svg: HashMap<usize, Option<Vec<u8>>>,
@@ -2126,16 +2191,28 @@ impl Layout<'_, '_> {
     /// budget. None means the entire pass must be discarded, not a zero-sized
     /// leaf to cache. These entry points do not allocate or write a Scene.
     fn measure_content_intrinsic(&mut self, id: usize, depth: usize) -> Option<Intrinsic> {
+        self.measure_intrinsic_at(id, depth, self.intrinsic_height(id, 0., None))
+    }
+
+    // Only the max-content width of a wrapping column uses the resolved
+    // main size. Min-content remains a single-column contribution.
+    fn measure_intrinsic_at(
+        &mut self,
+        id: usize,
+        depth: usize,
+        height: ContentHeight,
+    ) -> Option<Intrinsic> {
         if self.exhausted || !self.spend(depth) {
             return None;
         }
-        if let Some(size) = self.content_intrinsic_cache.get(&(id, depth)) {
+        let key = (id, depth, height.key());
+        if let Some(size) = self.content_intrinsic_cache.get(&key) {
             return Some(*size);
         }
         let size = if self.styles[id].display == Display::None {
             Intrinsic::default()
         } else {
-            self.content_intrinsic(id, depth, true, &self.styles[id].clone())
+            self.content_intrinsic(id, depth, true, &self.styles[id].clone(), height)
         };
         if self.exhausted {
             return None;
@@ -2145,9 +2222,17 @@ impl Layout<'_, '_> {
             max: size.max.clamp(0.0, MAX_EXTENT),
         };
         if self.content_intrinsic_cache.len() < MAX_MEASURE_CACHE {
-            self.content_intrinsic_cache.insert((id, depth), size);
+            self.content_intrinsic_cache.insert(key, size);
         }
         Some(size)
+    }
+
+    fn intrinsic_height(&self, id: usize, basis: f32, parent: Option<f32>) -> ContentHeight {
+        let s = &self.styles[id];
+        if s.height == Length::Auto && !wraps_columns(s) {
+            return ContentHeight::default();
+        }
+        ContentHeight::resolve(s, self.edges(id, basis).1, parent, s.height)
     }
 
     // Fit-content's inline contribution preserves a replaced element's
@@ -2160,7 +2245,11 @@ impl Layout<'_, '_> {
         containing_height: Option<f32>,
         depth: usize,
     ) -> Option<Intrinsic> {
-        let measured = self.measure_content_intrinsic(id, depth)?;
+        let measured = self.measure_intrinsic_at(
+            id,
+            depth,
+            self.intrinsic_height(id, basis, containing_height),
+        )?;
         if !matches!(
             self.document.nodes[id].tag.as_str(),
             "img" | "svg" | "canvas"
@@ -2212,9 +2301,11 @@ impl Layout<'_, '_> {
         &mut self,
         id: usize,
         content_width: f32,
-        definite_content_height: Option<f32>,
+        constraint: impl Into<ContentHeight>,
         depth: usize,
     ) -> Option<f32> {
+        let constraint = constraint.into();
+        let definite_content_height = constraint.definite;
         if self.exhausted
             || !measurement_dimension(content_width)
             || definite_content_height.is_some_and(|height| !measurement_dimension(height))
@@ -2222,12 +2313,7 @@ impl Layout<'_, '_> {
         {
             return None;
         }
-        let key = (
-            id,
-            content_width.to_bits(),
-            definite_content_height.map(f32::to_bits),
-            depth,
-        );
+        let key = (id, content_width.to_bits(), constraint.key(), depth);
         if let Some(height) = self.content_height_cache.get(&key) {
             return Some(*height);
         }
@@ -2240,7 +2326,7 @@ impl Layout<'_, '_> {
                 0.0,
                 0.0,
                 taffy::AvailableSpace::Definite(content_width),
-                definite_content_height,
+                constraint,
                 depth + 1,
             )?
             .height
@@ -3034,15 +3120,21 @@ impl Layout<'_, '_> {
         }
     }
     fn intrinsic(&mut self, id: usize, depth: usize) -> Intrinsic {
-        if let Some(size) = self.intrinsic.get(&id) {
+        self.intrinsic_with_parent(id, depth, None)
+    }
+
+    fn intrinsic_with_parent(&mut self, id: usize, depth: usize, parent: Option<f32>) -> Intrinsic {
+        let key = (id, parent.map(f32::to_bits));
+        if let Some(size) = self.intrinsic.get(&key) {
             return *size;
         }
         if !self.spend(depth) || self.styles[id].display == Display::None {
             return Intrinsic::default();
         }
         let s = self.styles[id].clone();
-        let mut result = self.content_intrinsic(id, depth, false, &s);
-        let (margin, padding) = self.edges(id, 0.0);
+        let (margin, padding) = self.edges(id, 0.);
+        let height = ContentHeight::resolve(&s, padding, parent, s.height);
+        let mut result = self.content_intrinsic(id, depth, false, &s, height);
         let edges = margin[1] + margin[3] + padding[1] + padding[3];
         let sizing_edges = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
             padding[1] + padding[3]
@@ -3079,7 +3171,9 @@ impl Layout<'_, '_> {
         }
         result.min = (result.min + edges).clamp(0.0, MAX_EXTENT);
         result.max = (result.max + edges).max(result.min).min(MAX_EXTENT);
-        self.intrinsic.insert(id, result);
+        if self.intrinsic.len() < MAX_MEASURE_CACHE {
+            self.intrinsic.insert(key, result);
+        }
         result
     }
     // The caller spends the current node. Descendant intrinsic contributions
@@ -3090,6 +3184,7 @@ impl Layout<'_, '_> {
         depth: usize,
         natural_replaced: bool,
         s: &ComputedStyle,
+        height: ContentHeight,
     ) -> Intrinsic {
         if self.document.nodes[id].tag != "#text" && is_format(s.display) {
             let min = formatting::run::<false>(
@@ -3107,7 +3202,11 @@ impl Layout<'_, '_> {
                 0.0,
                 0.0,
                 taffy::AvailableSpace::MaxContent,
-                None,
+                if matches!(s.display, Display::Flex | Display::InlineFlex) {
+                    height
+                } else {
+                    ContentHeight::default()
+                },
                 depth + 1,
             );
             return match (min, max) {
@@ -3199,7 +3298,7 @@ impl Layout<'_, '_> {
                             self.measure_content_intrinsic(child, depth + 1)
                                 .unwrap_or_default()
                         } else {
-                            self.intrinsic(child, depth + 1)
+                            self.intrinsic_with_parent(child, depth + 1, height.definite)
                         };
                         pending_space = v.max;
                     }
@@ -3226,7 +3325,7 @@ impl Layout<'_, '_> {
                     self.measure_content_intrinsic(child, depth + 1)
                         .unwrap_or_default()
                 } else {
-                    self.intrinsic(child, depth + 1)
+                    self.intrinsic_with_parent(child, depth + 1, height.definite)
                 };
                 result.min = result.min.max(v.min);
                 match self.styles[child].layout.float {
@@ -3478,25 +3577,25 @@ impl Layout<'_, '_> {
         } else {
             horizontal
         };
+        let constraints = ContentHeight::resolve(&s, padding, containing_height, s.height);
+        let specified_height = constraints.definite;
+        // Intrinsic width keywords always size the content box. Apply the
+        // outer edges once, independently of numeric box-sizing.
+        let stretch = (available - margin[1] - margin[3] - horizontal).max(0.);
+        let intrinsic_width = |layout: &mut Self, keyword| {
+            layout
+                .measure_intrinsic_at(id, depth + 1, constraints)
+                .map(|size| size.width(keyword, stretch) + horizontal)
+        };
         let mut width = if let Some(f) = forced {
             f
         } else if let Some(w) = s.width.resolve(available) {
             w + sizing_edges
         } else if let Some(kw) = s.layout.width_intrinsic {
-            let Some(i) = self.measure_content_intrinsic(id, depth + 1) else {
-                return (0.0, 0.0);
+            let Some(width) = intrinsic_width(self, kw) else {
+                return (0., 0.);
             };
-            let stretch = (available - margin[1] - margin[3] - horizontal).max(0.0);
-            // Intrinsic width keywords describe the content box,
-            // independently of box-sizing. Numeric min/max below
-            // still use the declared sizing box exactly once.
-            match kw {
-                crate::style::IntrinsicSize::MinContent => i.min + horizontal,
-                crate::style::IntrinsicSize::MaxContent => i.max + horizontal,
-                crate::style::IntrinsicSize::FitContent => {
-                    i.max.min(i.min.max(stretch)) + horizontal
-                }
-            }
+            width
         } else if is_table {
             let i = self.intrinsic(id, depth + 1);
             i.max.min(available).max(i.min)
@@ -3520,34 +3619,17 @@ impl Layout<'_, '_> {
             width = width.min(max + sizing_edges);
         }
         if let Some(kw) = s.layout.max_width_intrinsic {
-            let Some(intrinsic) = self.measure_content_intrinsic(id, depth + 1) else {
-                return (0.0, 0.0);
+            let Some(cap) = intrinsic_width(self, kw) else {
+                return (0., 0.);
             };
-            let stretch = (available - margin[1] - margin[3] - horizontal).max(0.0);
-            let cap = match kw {
-                crate::style::IntrinsicSize::MinContent => intrinsic.min,
-                crate::style::IntrinsicSize::MaxContent => intrinsic.max,
-                crate::style::IntrinsicSize::FitContent => {
-                    intrinsic.max.min(intrinsic.min.max(stretch))
-                }
-            };
-            width = width.min(cap + horizontal);
+            width = width.min(cap);
         }
         width = width.max(s.min_width.resolve(available).unwrap_or(0.0) + sizing_edges);
-        if let Some(intrinsic) = s.layout.min_width_intrinsic {
-            let measured = self
-                .measure_content_intrinsic(id, depth + 1)
-                .unwrap_or_default();
-            let minimum = match intrinsic {
-                crate::style::IntrinsicSize::MinContent => measured.min,
-                crate::style::IntrinsicSize::MaxContent => measured.max,
-                crate::style::IntrinsicSize::FitContent => measured.max.min(
-                    measured
-                        .min
-                        .max((available - margin[1] - margin[3] - horizontal).max(0.0)),
-                ),
+        if let Some(kw) = s.layout.min_width_intrinsic {
+            let Some(floor) = intrinsic_width(self, kw) else {
+                return (0., 0.);
             };
-            width = width.max(minimum + horizontal);
+            width = width.max(floor);
         }
         width = width.max(horizontal).clamp(0.0, MAX_EXTENT);
         let extra = (available - width - margin[1] - margin[3]).max(0.0);
@@ -3637,15 +3719,6 @@ impl Layout<'_, '_> {
         let content_x = bx + padding[3];
         let content_y = by + padding[0];
         let content_w = (width - horizontal).max(0.0);
-        let specified_height = height_length(s.height, containing_height)
-            .map(|height| constrain_height(&s, height, containing_height))
-            .map(|height| {
-                if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-                    (height - padding[0] - padding[2]).max(0.0)
-                } else {
-                    height
-                }
-            });
         let ar_content_height = if specified_height.is_none()
             && s.layout.height_intrinsic.is_none()
             && !is_table
@@ -3689,7 +3762,10 @@ impl Layout<'_, '_> {
                 content_x,
                 content_y,
                 taffy::AvailableSpace::Definite(content_w),
-                child_height,
+                ContentHeight {
+                    definite: child_height,
+                    ..constraints
+                },
                 depth + 1,
             )
             .map_or_else(|| 0.0, |size| size.height)
@@ -5596,9 +5672,11 @@ impl Layout<'_, '_> {
         id: usize,
         r: Rect,
         padding: [f32; 4],
-        definite_content_height: Option<f32>,
+        constraint: impl Into<ContentHeight>,
         depth: usize,
     ) {
+        let constraint = constraint.into();
+        let definite_content_height = constraint.definite;
         if !self.spend(depth) {
             return;
         }
@@ -5640,7 +5718,7 @@ impl Layout<'_, '_> {
                     content.x,
                     content.y,
                     taffy::AvailableSpace::Definite(content.w),
-                    definite_content_height,
+                    constraint,
                     depth + 1,
                 );
             }
