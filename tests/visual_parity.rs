@@ -2165,3 +2165,151 @@ fn auto_float_keeps_explicit_widths_and_transferred_ratio_sizes() {
         );
     }
 }
+
+const INLINE_EDGE_FORMATS: [&str; 4] = [
+    "display:inline-block",
+    "display:inline-flex",
+    "display:inline-flex;flex-direction:column",
+    "display:inline-grid",
+];
+
+#[test]
+fn auto_inline_horizontal_edges_count_plain_text_advance_once() {
+    let (doc, f) = render_html(
+        "<div style='line-height:0'><span id=label style='display:inline-block;\
+         font-size:16px;line-height:20px;margin:0 12px;padding:0 4px;border:1px solid blue'>\
+         filler</span><span id=next style='display:inline-block;width:10px;height:22px'></span></div>",
+        300,
+        90,
+    );
+    let advance = fonts().width("filler", 16.);
+    let label = box_of(&doc, &f, "#label");
+    assert_eq!((label.x, label.width), (12, (advance + 10.).ceil() as u32));
+    assert_eq!(box_of(&doc, &f, "#next").x, (advance + 34.).round() as i32);
+}
+
+#[test]
+fn auto_inline_horizontal_edges_wrap_the_same_advance_that_hits_and_paints() {
+    for format in INLINE_EDGE_FORMATS {
+        for (width, x, y) in [(100, 55, 0), (99, 5, 12)] {
+            let doc = parse(
+                &format!(
+                    "<!doctype html><style>body{{margin:0;line-height:0}}\
+                     a{{{format};margin:0 5px;padding:0 4px;border-left:1px solid blue;\
+                     border-right:1px solid blue;background:green}}\
+                     span{{display:block;width:30px;height:12px;flex:none}}</style>\
+                     <div id=line style='width:{width}px'><a id=a href='/a'><span></span></a>\
+                     <a id=b href='/b'><span></span></a></div>"
+                ),
+                "https://visual.example/",
+            );
+            for scale in [1., 1.25, 2.] {
+                let f = render_scaled(
+                    &doc,
+                    &mut fonts(),
+                    Viewport {
+                        width: 160,
+                        height: 80,
+                        scroll: 0,
+                    },
+                    &Controls::default(),
+                    scale,
+                );
+                assert!(
+                    f.diagnostics.entries.is_empty(),
+                    "{format} {:?}",
+                    f.diagnostics
+                );
+                assert_eq!(
+                    box_of(&doc, &f, "#line").height,
+                    (y + 12) as u32,
+                    "{format} {width}"
+                );
+                for (id, bx, by) in [("#a", 5, 0), ("#b", x, y)] {
+                    let r = box_of(&doc, &f, id);
+                    assert_eq!(
+                        (r.x, r.y, r.width, r.height),
+                        (bx, by, 40, 12),
+                        "{format} {width}"
+                    );
+                    assert!(
+                        f.hits
+                            .iter()
+                            .any(|h| (h.x, h.y, h.w, h.h) == (bx, by, 40, 12))
+                    );
+                    for (dx, color) in [
+                        (-1, 0xffffff),
+                        (0, 0x0000ff),
+                        (38, 0x008000),
+                        (39, 0x0000ff),
+                        (40, 0xffffff),
+                    ] {
+                        let px = f.canvas.physical_edge(i64::from(bx + dx)) as u32;
+                        let py = f.canvas.physical_edge(i64::from(by + 5)) as u32;
+                        assert_eq!(
+                            pixel(&f, px, py) & 0xffffff,
+                            color,
+                            "{format} {width} {scale} {dx}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn auto_inline_horizontal_edges_obey_signed_margins_and_width_constraints() {
+    for format in INLINE_EDGE_FORMATS {
+        for (sizing, constraint, border) in [
+            ("content-box", "", 54),
+            ("content-box", "min-width:45px;max-width:35px", 69),
+            ("border-box", "min-width:45px;max-width:35px", 45),
+            ("border-box", "max-width:40px", 40),
+        ] {
+            let (doc, f) = render_html(
+                &format!(
+                    "<div style='width:200px;line-height:0'><span id=box style='{format};\
+                     box-sizing:{sizing};margin:0 -5% 0 10%;padding:0 5%;border:2px solid;{constraint}'>\
+                     <span id=child style='display:block;width:30px;height:12px;flex:none'></span></span>\
+                     <span id=next style='display:inline-block;width:10px;height:16px'></span></div>"
+                ),
+                280,
+                80,
+            );
+            let r = box_of(&doc, &f, "#box");
+            assert_eq!(
+                (r.x, r.width),
+                (20, border),
+                "{format} {sizing} {constraint}"
+            );
+            assert_eq!(box_of(&doc, &f, "#child").x, 32, "{format}");
+            assert_eq!(box_of(&doc, &f, "#next").x, 10 + border as i32);
+        }
+    }
+}
+
+#[test]
+fn auto_inline_horizontal_edges_keep_negative_advances_and_zero_auto_margins() {
+    for format in INLINE_EDGE_FORMATS {
+        for (margins, x, next) in [
+            ("0 -50px 0 5px", 45, 25),
+            ("0 auto 0 5px", 45, 75),
+            ("0 5px 0 auto", 40, 75),
+        ] {
+            let (doc, f) = render_html(
+                &format!(
+                    "<div style='line-height:0'><span style='display:inline-block;width:40px;height:12px'></span>\
+                     <span id=auto style='{format};margin:{margins}'>\
+                     <span style='display:block;width:30px;height:12px;flex:none'></span></span>\
+                     <span id=next style='display:inline-block;width:10px;height:12px'></span></div>"
+                ),
+                240,
+                80,
+            );
+            let a = box_of(&doc, &f, "#auto");
+            assert_eq!((a.x, a.width), (x, 30), "{format} {margins}");
+            assert_eq!(box_of(&doc, &f, "#next").x, next, "{format} {margins}");
+        }
+    }
+}

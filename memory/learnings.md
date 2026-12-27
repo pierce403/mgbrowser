@@ -249,3 +249,8 @@
   child. An outer intrinsic measurement can duplicate fixed text edges
   and omit percentage padding when measured against a zero basis.
   Compare the next float's position with the first float's margin box.
+- 2026-12-27: Check both automatic inline widths and actual cursor
+  advances. A 50 px outer allocation can fit the admission check and
+  still move the next element by 60 px if reused as a border width.
+  Include signed negative advances, both sides of a wrap boundary and
+  a vertical-only percentage edge as separate controls.

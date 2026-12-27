@@ -656,3 +656,30 @@ fn auto_float_live_edge_edits_keep_the_child_width() {
     );
     assert_eq!(text_of(&reply, "#out"), "20:80:120|30:90:150|20:80:120");
 }
+
+#[test]
+fn auto_inline_horizontal_edges_follow_live_line_width() {
+    let (_, reply) = start(
+        r#"<!doctype html><body style="margin:0">
+        <div id="line" style="width:200px;line-height:0"><span id="atom" style="display:inline-block;margin:0 -5% 0 10%;padding:0 5%;border:2px solid"><span id="child" style="display:block;width:30px;height:12px"></span></span><span id="next" style="display:inline-block;width:10px;height:16px"></span></div>
+        <p id="out"></p>
+        <script>
+            const line = document.getElementById('line');
+            function measure() {
+                const r = document.getElementById('atom').getBoundingClientRect();
+                const child = document.getElementById('child').getBoundingClientRect();
+                const next = document.getElementById('next').getBoundingClientRect();
+                return [r.x, r.width, child.x, next.x].map(Math.round).join(':');
+            }
+            const before = measure();
+            line.style.width = '300px';
+            const after = measure();
+            line.style.width = '200px';
+            document.getElementById('out').textContent = [before, after, measure()].join('|');
+        </script></body>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "20:54:32:64|30:64:47:79|20:54:32:64"
+    );
+}

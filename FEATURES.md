@@ -1322,6 +1322,14 @@ block. Its margin box determines where the next float fits. The
 percentage edges, min/max constraints and live changes. Tables, replaced
 content and structured buttons keep their existing sizing paths.
 
+Automatic inline-block, inline-flex and inline-grid boxes with
+horizontal edges use the same margin-box width for wrapping and
+placement. Their content can shrink between intrinsic limits. The
+[`auto_inline_horizontal_edges` tests](docs/AUTO_INLINE_WIDTH.md)
+exercise both sizing boxes, signed and automatic margins, exact fit,
+wrapping and live percentage changes. Boxes without horizontal edges
+retain the existing height and percentage basis.
+
 HTML and CSS tables can lay out a sequence of direct cells as one row
 without changing the document tree. Tables with only ordinary children
 retain their content. Cell widths contribute preferred column sizes,

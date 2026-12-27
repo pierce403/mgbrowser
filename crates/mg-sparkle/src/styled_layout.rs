@@ -555,6 +555,13 @@ impl Scene {
     }
 }
 
+struct BlockSizing {
+    width: f32,
+    margin: [f32; 4],
+    padding: [f32; 4],
+    constraints: ContentHeight,
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 struct Intrinsic {
     min: f32,
@@ -3586,6 +3593,84 @@ impl Layout<'_, '_> {
         )
     }
 
+    // Admission and layout share the same sizing calculation. This step
+    // only measures intrinsic content and never lays out an extra line.
+    fn block_sizing(
+        &mut self,
+        id: usize,
+        s: &ComputedStyle,
+        available: f32,
+        containing_height: Option<f32>,
+        forced: Option<f32>,
+        intrinsic_depth: usize,
+        shrink_to_fit: bool,
+    ) -> Option<BlockSizing> {
+        let (margin, padding) = self.edges(id, available);
+        let is_table = is_table(s.display);
+        let horizontal = padding[1] + padding[3];
+        let sizing_edges = if is_table || s.layout.box_sizing == crate::style::BoxSizing::BorderBox
+        {
+            0.0
+        } else {
+            horizontal
+        };
+        let constraints = ContentHeight::resolve(s, padding, containing_height, s.height);
+        // Intrinsic width keywords always size the content box. Apply the
+        // outer edges once, independently of numeric box-sizing.
+        let stretch = (available - margin[1] - margin[3] - horizontal).max(0.);
+        let intrinsic_width = |layout: &mut Self, keyword| {
+            layout
+                .measure_intrinsic_at(id, intrinsic_depth, constraints)
+                .map(|size| size.width(keyword, stretch) + horizontal)
+        };
+        let mut width = if let Some(f) = forced {
+            f
+        } else if let Some(w) = s.width.resolve(available) {
+            w + sizing_edges
+        } else if let Some(kw) = s.layout.width_intrinsic {
+            intrinsic_width(self, kw)?
+        } else if is_table {
+            let i = self.intrinsic(id, intrinsic_depth);
+            i.max.min(available).max(i.min)
+        } else if let Some(ar) = s.layout.aspect_ratio
+            && let Some(def_h) = height_length(s.height, containing_height)
+        {
+            let used_border_h = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
+                constrain_height(s, def_h, containing_height).max(padding[0] + padding[2])
+            } else {
+                constrain_height(s, def_h, containing_height) + padding[0] + padding[2]
+            };
+            if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
+                (used_border_h * ar).max(horizontal)
+            } else {
+                (used_border_h - padding[0] - padding[2]).max(0.0) * ar + horizontal
+            }
+        } else if shrink_to_fit || s.layout.float != crate::style::FloatSide::None {
+            // Automatic floats and atomic inlines use the space between
+            // the resolved edges (CSS 2 §10.3.5 and §10.3.9).
+            intrinsic_width(self, IntrinsicSize::FitContent)?
+        } else {
+            (available - margin[1] - margin[3]).max(horizontal)
+        };
+        if let Some(max) = s.max_width.resolve(available) {
+            width = width.min(max + sizing_edges);
+        }
+        if let Some(kw) = s.layout.max_width_intrinsic {
+            width = width.min(intrinsic_width(self, kw)?);
+        }
+        width = width.max(s.min_width.resolve(available).unwrap_or(0.0) + sizing_edges);
+        if let Some(kw) = s.layout.min_width_intrinsic {
+            width = width.max(intrinsic_width(self, kw)?);
+        }
+        width = width.max(horizontal).clamp(0.0, MAX_EXTENT);
+        Some(BlockSizing {
+            width,
+            margin,
+            padding,
+            constraints,
+        })
+    }
+
     fn block_layout_context<const EMIT: bool>(
         &mut self,
         id: usize,
@@ -3595,7 +3680,7 @@ impl Layout<'_, '_> {
         containing_height: Option<f32>,
         forced: Option<f32>,
         depth: usize,
-        inline_auto_margins: bool,
+        shrink_to_fit: bool,
     ) -> (f32, f32) {
         if !self.spend(depth) || self.styles[id].display == Display::None {
             return (0.0, 0.0);
@@ -3603,82 +3688,32 @@ impl Layout<'_, '_> {
         if self.is_replaced(id) {
             return self.replaced::<EMIT>(id, x, y, available, containing_height);
         }
-        let s = self.styles[id].clone();
-        let (mut margin, padding) = self.edges(id, available);
+        let styles = Arc::clone(&self.styles);
+        let s = &styles[id];
+        let Some(BlockSizing {
+            width,
+            mut margin,
+            padding,
+            constraints,
+        }) = self.block_sizing(
+            id,
+            s,
+            available,
+            containing_height,
+            forced,
+            depth + 1,
+            shrink_to_fit,
+        )
+        else {
+            return (0., 0.);
+        };
         let is_table = is_table(s.display);
         let horizontal = padding[1] + padding[3];
-        let sizing_edges = if is_table || s.layout.box_sizing == crate::style::BoxSizing::BorderBox
-        {
-            0.0
-        } else {
-            horizontal
-        };
-        let constraints = ContentHeight::resolve(&s, padding, containing_height, s.height);
         let specified_height = constraints.definite;
-        // Intrinsic width keywords always size the content box. Apply the
-        // outer edges once, independently of numeric box-sizing.
-        let stretch = (available - margin[1] - margin[3] - horizontal).max(0.);
-        let intrinsic_width = |layout: &mut Self, keyword| {
-            layout
-                .measure_intrinsic_at(id, depth + 1, constraints)
-                .map(|size| size.width(keyword, stretch) + horizontal)
-        };
-        let mut width = if let Some(f) = forced {
-            f
-        } else if let Some(w) = s.width.resolve(available) {
-            w + sizing_edges
-        } else if let Some(kw) = s.layout.width_intrinsic {
-            let Some(width) = intrinsic_width(self, kw) else {
-                return (0., 0.);
-            };
-            width
-        } else if is_table {
-            let i = self.intrinsic(id, depth + 1);
-            i.max.min(available).max(i.min)
-        } else if let Some(ar) = s.layout.aspect_ratio
-            && let Some(def_h) = height_length(s.height, containing_height)
-        {
-            let used_border_h = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-                constrain_height(&s, def_h, containing_height).max(padding[0] + padding[2])
-            } else {
-                constrain_height(&s, def_h, containing_height) + padding[0] + padding[2]
-            };
-            if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-                (used_border_h * ar).max(horizontal)
-            } else {
-                (used_border_h - padding[0] - padding[2]).max(0.0) * ar + horizontal
-            }
-        } else if s.layout.float != crate::style::FloatSide::None {
-            // Auto floats shrink to their content after percentage edges
-            // resolve against the actual containing block (CSS 2 §10.3.5).
-            let Some(width) = intrinsic_width(self, IntrinsicSize::FitContent) else {
-                return (0., 0.);
-            };
-            width
-        } else {
-            (available - margin[1] - margin[3]).max(horizontal)
-        };
-        if let Some(max) = s.max_width.resolve(available) {
-            width = width.min(max + sizing_edges);
-        }
-        if let Some(kw) = s.layout.max_width_intrinsic {
-            let Some(cap) = intrinsic_width(self, kw) else {
-                return (0., 0.);
-            };
-            width = width.min(cap);
-        }
-        width = width.max(s.min_width.resolve(available).unwrap_or(0.0) + sizing_edges);
-        if let Some(kw) = s.layout.min_width_intrinsic {
-            let Some(floor) = intrinsic_width(self, kw) else {
-                return (0., 0.);
-            };
-            width = width.max(floor);
-        }
-        width = width.max(horizontal).clamp(0.0, MAX_EXTENT);
         let extra = (available - width - margin[1] - margin[3]).max(0.0);
         // Atomic inlines and floats use zero for auto horizontal margins.
         match (s.margin[3], s.margin[1]) {
-            _ if inline_auto_margins => {}
+            _ if shrink_to_fit => {}
             (Length::Auto, Length::Auto) => {
                 margin[3] = extra / 2.0;
                 margin[1] = extra / 2.0;
@@ -3772,12 +3807,12 @@ impl Layout<'_, '_> {
                     content_w / ar
                 };
                 if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-                    (constrain_height(&s, raw + padding[0] + padding[2], containing_height)
+                    (constrain_height(s, raw + padding[0] + padding[2], containing_height)
                         - padding[0]
                         - padding[2])
                         .max(0.0)
                 } else {
-                    constrain_height(&s, raw, containing_height)
+                    constrain_height(s, raw, containing_height)
                 }
             })
         } else {
@@ -3875,10 +3910,10 @@ impl Layout<'_, '_> {
             content_h
         };
         let mut h = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-            constrain_height(&s, used_height + padding[0] + padding[2], containing_height)
+            constrain_height(s, used_height + padding[0] + padding[2], containing_height)
                 .max(padding[0] + padding[2])
         } else {
-            constrain_height(&s, used_height, containing_height) + padding[0] + padding[2]
+            constrain_height(s, used_height, containing_height) + padding[0] + padding[2]
         };
         let intrinsic_border_h = content_h + padding[0] + padding[2];
         if s.layout.max_height_intrinsic.is_some() {
@@ -4966,6 +5001,10 @@ impl Layout<'_, '_> {
         } else if self.is_definite_atomic_inline(id, width, containing_height) {
             self.definite_atomic_inline::<false>(id, 0.0, 0.0, width, containing_height, depth)
                 .0
+        } else if self.is_auto_atomic_inline(id) && self.has_horizontal_edges(id, width) {
+            let styles = Arc::clone(&self.styles);
+            self.block_sizing(id, &styles[id], width, containing_height, None, depth, true)
+                .map_or(0.0, |b| b.width + b.margin[1] + b.margin[3])
         } else if matches!(
             self.document.nodes[id].tag.as_str(),
             "img" | "svg" | "canvas"
@@ -5007,10 +5046,11 @@ impl Layout<'_, '_> {
             && !self.is_structured_button(id)
     }
 
-    // Preserve the existing auto-width emission allocation, including its
-    // chosen-width percentage basis. Only the height measurement is new;
-    // inline_box_width still owns wrapping admission. Depth is the line's
-    // depth, so both intrinsic and block layout retain their old L+1 calls.
+    fn has_horizontal_edges(&self, id: usize, width: f32) -> bool {
+        let (m, p) = self.edges(id, width);
+        m[1] != 0.0 || m[3] != 0.0 || p[1] != 0.0 || p[3] != 0.0
+    }
+
     fn auto_atomic_inline<const EMIT: bool>(
         &mut self,
         id: usize,
@@ -5020,6 +5060,20 @@ impl Layout<'_, '_> {
         containing_height: Option<f32>,
         depth: usize,
     ) -> (f32, f32) {
+        if self.has_horizontal_edges(id, width) {
+            return self.block_layout_context::<EMIT>(
+                id,
+                x,
+                y,
+                width,
+                containing_height,
+                None,
+                depth + 1,
+                true,
+            );
+        }
+        // Without horizontal edges, preserve the chosen width as the
+        // percentage basis for vertical edges (AUTO_INLINE_HEIGHT.md).
         let w = self.intrinsic(id, depth + 1).max.min(width);
         self.block_layout::<EMIT>(id, x, y, w, containing_height, Some(w), depth + 1)
     }

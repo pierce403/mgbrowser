@@ -586,3 +586,23 @@ fn auto_inline_small_fixture_also_fits_a_supplemental_lower_work_allowance() {
         assert_auto_clean(&layout, 200_000);
     }
 }
+
+#[test]
+fn auto_inline_horizontal_edges_keep_measurement_and_emission_in_sync() {
+    for format in AUTO_FORMATS {
+        assert_auto_flow(
+            format,
+            200.,
+            "#a{margin:0 -5% 0 10%;padding:0 5%;border-left:2px solid;border-right:2px solid}",
+            AUTO_PAIR,
+            (12., 0.),
+            12.,
+            &[("#a", 64.), ("#b", 30.)],
+            &[
+                ("#a", (40., 40., 54., 12.)),
+                ("#child", (52., 40., 30., 12.)),
+                ("#b", (84., 40., 30., 12.)),
+            ],
+        );
+    }
+}
