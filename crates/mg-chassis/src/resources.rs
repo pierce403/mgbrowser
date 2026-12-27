@@ -434,22 +434,29 @@ pub fn load_with_profile_mode(
             );
             continue;
         }
-        if !matches!(
-            raw_mime.as_str(),
-            "image/png" | "image/gif" | "image/jpeg" | "image/svg+xml"
-        ) {
-            loader.warn(format!(
-                "Unsupported page image type: {} at {}",
-                label(&response.content_type),
-                label(&url)
-            ));
-            continue;
-        }
+        // Keep the standard profile's original byte and raster limits.
+        // Generic CDN responses qualify only with a WebP signature.
+        let content_type = match raw_mime.as_str() {
+            "image/png" | "image/gif" | "image/jpeg" | "image/svg+xml" => response.content_type,
+            "image/webp" | "application/binary" | "application/octet-stream"
+                if mg_sparkle::images::sniff_image_mime(&response.body) == Some("image/webp") =>
+            {
+                "image/webp".into()
+            }
+            _ => {
+                loader.warn(format!(
+                    "Unsupported page image type: {} at {}",
+                    label(&response.content_type),
+                    label(&url)
+                ));
+                continue;
+            }
+        };
         document.resources.insert(
             url,
             ResourceData {
                 bytes: response.body,
-                content_type: response.content_type,
+                content_type,
             },
         );
     }
@@ -1958,7 +1965,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
-    fn server<S: AsRef<str> + Send + 'static>(
+    fn server<S: AsRef<str> + AsRef<[u8]> + Send + 'static>(
         replies: Vec<(S, S, S)>,
     ) -> (String, std::thread::JoinHandle<Vec<String>>) {
         server_with_lengths(
@@ -1969,8 +1976,8 @@ mod tests {
         )
     }
 
-    fn server_with_lengths<S: AsRef<str> + Send + 'static>(
-        replies: Vec<(S, S, S, Option<usize>)>,
+    fn server_with_lengths<S: AsRef<str> + Send + 'static, B: AsRef<[u8]> + Send + 'static>(
+        replies: Vec<(S, S, B, Option<usize>)>,
     ) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -2005,7 +2012,8 @@ mod tests {
                         break;
                     }
                 }
-                write!(socket, "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", declared_length.unwrap_or(body.len())).unwrap();
+                write!(socket, "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", declared_length.unwrap_or(body.len())).unwrap();
+                socket.write_all(body).unwrap();
             }
             paths
         });
@@ -2818,6 +2826,44 @@ mod tests {
     }
 
     #[test]
+    fn responsive_webp_standard_loader_charges_and_checks_image_bodies() {
+        // The same two-pixel-square lossless image as real_site_compat.
+        let webp: &[u8] = &[
+            82, 73, 70, 70, 28, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 16, 0, 0, 0, 47, 1, 64, 0,
+            0, 7, 80, 213, 40, 81, 255, 3, 17, 209, 255, 0,
+        ];
+        let (base, worker) = server_with_lengths(vec![
+            ("200 OK", "image/webp", webp, None),
+            ("200 OK", "application/binary", webp, None),
+            ("200 OK", "application/octet-stream", webp, None),
+            ("200 OK", "application/binary", b"plain", None),
+            ("200 OK", "text/plain", webp, None),
+        ]);
+        let mut doc = parse(
+            r#"<picture><source type="image/webp" srcset="/card.webp 1x"><img src="/fallback.jpg"></picture>
+               <img src="/binary"><img src="/stream"><img src="/invalid"><img src="/text">"#,
+            &base,
+        );
+        let profile = load_with_profile(&Session::new(), &mut doc, &base, || false);
+        assert_eq!(
+            worker.join().unwrap(),
+            ["/card.webp", "/binary", "/stream", "/invalid", "/text"]
+        );
+        assert_eq!(profile.requests, 5);
+        assert_eq!(profile.bytes, webp.len() * 4 + 5);
+        assert_eq!(doc.resources.len(), 3);
+        assert_eq!(doc.resource_warnings.len(), 2);
+        for name in ["card.webp", "binary", "stream"] {
+            let data = &doc.resources[&format!("{base}/{name}")];
+            assert_eq!(data.content_type, "image/webp");
+            assert_eq!(data.bytes, webp);
+            let image =
+                mg_sparkle::images::decode(&data.bytes, &data.content_type, None, None).unwrap();
+            assert_eq!((image.width, image.height), (2, 2));
+        }
+    }
+
+    #[test]
     fn responsive_picture_and_data_images_load_supported_candidates_without_data_network_io() {
         let (base, server) = server(vec![(
             "200 OK",
@@ -2827,7 +2873,7 @@ mod tests {
         let inline_svg = r##"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Crect width='6' height='6' fill='#00aa55'/%3E%3C/svg%3E"##;
         let mut doc = parse(
             &format!(
-                r#"<picture><source type="image/webp" srcset="/skip.webp 800w"><source srcset="/logo.svg 1x"><img src="/fallback.png"></picture><img src="{inline_svg}">"#
+                r#"<picture><source type="image/avif" srcset="/skip.avif 800w"><source srcset="/logo.svg 1x"><img src="/fallback.png"></picture><img src="{inline_svg}">"#
             ),
             &base,
         );

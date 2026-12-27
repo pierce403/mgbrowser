@@ -351,8 +351,8 @@ impl Document {
 
     /// Select the preferred image URL reference for an `<img>` element, honoring
     /// enclosing `<picture><source srcset type media>` and `<img srcset>` while
-    /// skipping unsupported image formats (such as WebP/AVIF) when a supported
-    /// PNG/JPEG/GIF/SVG candidate or `<img src>` fallback is available.
+    /// skipping unsupported image formats (such as AVIF) when a supported
+    /// PNG/JPEG/GIF/SVG/WebP candidate or `<img src>` fallback is available.
     pub fn effective_image_reference(
         &self,
         img_id: usize,
@@ -2556,7 +2556,12 @@ fn is_supported_image_mime(mime: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         essence.as_str(),
-        "" | "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/svg+xml"
+        "" | "image/png"
+            | "image/jpeg"
+            | "image/jpg"
+            | "image/gif"
+            | "image/svg+xml"
+            | "image/webp"
     )
 }
 
@@ -2573,8 +2578,7 @@ fn is_likely_unsupported_image_url(url: &str) -> bool {
         .split_once('?')
         .map_or((no_frag, ""), |(p, q)| (p, q));
     let lower_path = path.to_ascii_lowercase();
-    if lower_path.ends_with(".webp")
-        || lower_path.ends_with(".avif")
+    if lower_path.ends_with(".avif")
         || lower_path.ends_with(".jxl")
         || lower_path.ends_with(".heic")
         || lower_path.ends_with(".heif")
@@ -2586,12 +2590,9 @@ fn is_likely_unsupported_image_url(url: &str) -> bool {
         return true;
     }
     let lower_q = query.to_ascii_lowercase();
-    lower_q.split('&').any(|kv| {
-        matches!(
-            kv,
-            "format=webp" | "format=avif" | "fm=webp" | "fm=avif" | "f=webp" | "f=avif"
-        )
-    })
+    lower_q
+        .split('&')
+        .any(|kv| matches!(kv, "format=avif" | "fm=avif" | "f=avif"))
 }
 
 fn picture_media_matches(media: &str, viewport_w: f32) -> bool {
@@ -3351,16 +3352,51 @@ mod tests {
     }
 
     #[test]
+    fn responsive_webp_selection_respects_media_density_and_url_hints() {
+        let doc = parse(
+            r#"<picture>
+                 <source type="image/avif" srcset="/skip.avif">
+                 <source type="IMAGE/WebP; quality=80" media="(min-width: 600px)" srcset="/card 1x, /card-large 2x">
+                 <source srcset="/small.webp 1x">
+                 <img id="pic" src="/fallback.jpg">
+               </picture>
+               <img id="density" src="/fallback.jpg" srcset="/low.WeBp 1x, /high.webp 2x">"#,
+            "https://example.org/",
+        );
+        let pic = doc.query_selector(0, "#pic").unwrap().unwrap();
+        assert_eq!(
+            doc.effective_image_reference(pic, 800., 2.).as_deref(),
+            Some("/card-large")
+        );
+        assert_eq!(
+            doc.effective_image_reference(pic, 480., 1.).as_deref(),
+            Some("/small.webp")
+        );
+        let density = doc.query_selector(0, "#density").unwrap().unwrap();
+        for (scale, expected) in [(1., "/low.WeBp"), (2., "/high.webp")] {
+            assert_eq!(
+                doc.effective_image_reference(density, 800., scale)
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+        for param in ["format", "fm", "f"] {
+            let url = format!("/thumb?{param}=webp#card");
+            assert_eq!(select_srcset_candidate(&url, 800., 1., true), Some(url));
+        }
+    }
+
+    #[test]
     fn responsive_picture_and_srcset_skip_unsupported_formats_and_preserve_comma_urls() {
         let doc = parse(
             r#"<picture>
                 <source type="image/avif" srcset="/hero.avif 1x, /hero@2x.avif 2x">
-                <source type="image/webp" srcset="/hero.webp 800w">
+                <source type="image/jxl" srcset="/hero.jxl 800w">
                 <source media="(max-width: 600px)" srcset="/mobile.png 480w">
                 <source media="(min-width: 601px)" srcset="/cdn/w_400,c_fill/card.jpg 400w, /cdn/w_960,c_fill/card.jpg 960w, /cdn/w_2400,c_fill/card.jpg 2400w">
                 <img id="pic" src="/fallback.png" alt="Hero">
             </picture>
-            <img id="only-webp-srcset" src="/safe.png" srcset="/a.webp 1x, /b.webp 2x">
+            <img id="only-avif-srcset" src="/safe.png" srcset="/a.avif 1x, /b.avif 2x">
             <img id="density" src="/low.png" srcset="/std.png 1x, /hi.png 2x">"#,
             "https://example.org/",
         );
@@ -3373,7 +3409,7 @@ mod tests {
             doc.effective_image_reference(pic, 480.0, 1.0).as_deref(),
             Some("/mobile.png")
         );
-        let fallback_img = doc.query_selector(0, "#only-webp-srcset").unwrap().unwrap();
+        let fallback_img = doc.query_selector(0, "#only-avif-srcset").unwrap().unwrap();
         assert_eq!(
             doc.effective_image_reference(fallback_img, 1280.0, 1.0)
                 .as_deref(),

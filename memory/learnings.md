@@ -304,3 +304,7 @@
 - When a host geometry change can schedule worker work, replay the
   native Runtime move proof as well as plain viewport checks. Adding
   the first tab strip can resize a live target during a host-only move.
+- 2026-12-27: When enabling an image codec, check the responsive
+  MIME and URL filters, the standard and interactive response
+  loaders, and actual paint. A direct decode test misses cases
+  where the browser never requests the supported resource.

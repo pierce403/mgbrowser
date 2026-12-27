@@ -1269,6 +1269,13 @@ F-003.
 
 The documented static MVP HTML/CSS subset supports cascade/inheritance, block and inline flow, wrapped UTF-8 text, box styling and PNG images.
 
+Responsive image selection recognizes WebP in `picture`, `srcset`
+and URLs that request the format. The standard loader accepts
+WebP bytes served as `image/webp`, `application/binary` or
+`application/octet-stream`. Its existing image and transfer limits
+still apply. The `responsive_webp` tests cover source order, media
+and density selection, byte accounting and rejected responses.
+
 An in-flow block image ends the current line. Its border box takes
 horizontal auto margins and the containing block's direction into
 account, even inside an inline link. A float can move the image
@@ -1419,7 +1426,7 @@ elements still clips their descendants. The `viewport_overflow` tests
 cover paint, target bounds and live style updates. Independent scrolling
 inside arbitrary elements remains open.
 
-Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
+Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF, WebP and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
 
 ### Test Criteria
 
