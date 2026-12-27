@@ -16,16 +16,22 @@ pub(super) enum BoxMode {
     Anonymous,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Measurements {
+    pub(super) min_width: Option<f32>,
+    pub(super) max_width: Option<f32>,
+    pub(super) min_height: Option<f32>,
+    pub(super) max_height: Option<f32>,
+    pub(super) row_basis: Option<f32>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct StyleView<'a> {
     pub(super) style: &'a mg::ComputedStyle,
     pub(super) mode: BoxMode,
     pub(super) natural_ratio: Option<f32>,
     pub(super) stretched_height: Option<f32>,
-    pub(super) intrinsic_min_width: Option<f32>,
-    pub(super) intrinsic_max_width: Option<f32>,
-    pub(super) intrinsic_min_height: Option<f32>,
-    pub(super) intrinsic_max_height: Option<f32>,
+    pub(super) measured: Measurements,
     pub(super) parent_size: (Option<f32>, Option<f32>),
     pub(super) container_is_row: bool,
     pub(super) container_is_flex: bool,
@@ -38,10 +44,7 @@ impl<'a> StyleView<'a> {
             mode: BoxMode::RootContent,
             natural_ratio: None,
             stretched_height: None,
-            intrinsic_min_width: None,
-            intrinsic_max_width: None,
-            intrinsic_min_height: None,
-            intrinsic_max_height: None,
+            measured: Measurements::default(),
             parent_size: (None, None),
             container_is_row: true,
             container_is_flex: false,
@@ -107,7 +110,7 @@ impl<'a> StyleView<'a> {
     /// deliberately strips the constraint: Mg's outer wrapper must enforce it.
     #[cfg(test)]
     fn with_intrinsic_min_width(mut self, width: f32) -> Self {
-        self.intrinsic_min_width = Some(width);
+        self.measured.min_width = Some(width);
         self
     }
     pub(super) fn preferred_height(self) -> mg::Length {
@@ -156,26 +159,29 @@ impl<'a> StyleView<'a> {
         {
             return false;
         }
-        let (main_is_auto, min_main_is_auto) = if self.container_is_row {
+        let s = self.style;
+        let l = &s.layout;
+        let (main, minimum, min_keyword, overflow) = if self.container_is_row {
             (
-                self.style.width == mg::Length::Auto
-                    && self.style.layout.width_intrinsic.is_none()
-                    && !self.style.layout.width_fit_content
-                    && !self.style.layout.width_max_content,
-                self.style.min_width == mg::Length::Auto
-                    && self.style.layout.min_width_intrinsic.is_none()
-                    && self.style.layout.overflow[0] == mg::Overflow::Visible,
+                s.width == mg::Length::Auto
+                    && l.width_intrinsic.is_none()
+                    && !l.width_fit_content
+                    && !l.width_max_content,
+                s.min_width,
+                l.min_width_intrinsic,
+                l.overflow[0],
             )
         } else {
             (
-                self.style.height == mg::Length::Auto
-                    && self.style.layout.height_intrinsic.is_none(),
-                self.style.min_height == mg::Length::Auto
-                    && self.style.layout.min_height_intrinsic.is_none()
-                    && self.style.layout.overflow[1] == mg::Overflow::Visible,
+                s.height == mg::Length::Auto && l.height_intrinsic.is_none(),
+                s.min_height,
+                l.min_height_intrinsic,
+                l.overflow[1],
             )
         };
-        main_is_auto || !min_main_is_auto
+        main || minimum != mg::Length::Auto
+            || min_keyword.is_some()
+            || overflow != mg::Overflow::Visible
     }
     pub(super) fn root_auto_repeat_content_bound(
         self,
@@ -202,12 +208,24 @@ impl<'a> StyleView<'a> {
         Some((px - inset).max(0.0))
     }
 
-    fn root_limits(
-        self,
-        width: mg::Length,
-        height: mg::Length,
-        wrap_cap: Option<f32>,
-    ) -> Size<LengthPercentageAuto> {
+    fn limits(self, minimum: bool) -> Size<LengthPercentageAuto> {
+        let s = self.style;
+        let m = self.measured;
+        let (width, height, w, h) = if minimum {
+            (s.min_width, s.min_height, m.min_width, m.min_height)
+        } else {
+            (s.max_width, s.max_height, m.max_width, m.max_height)
+        };
+        if self.item_box() {
+            let limit = |value: Option<f32>, length, basis| {
+                value.map_or_else(|| lpa(length, basis, minimum), LengthPercentageAuto::length)
+            };
+            return Size {
+                width: limit(w, &width, self.parent_size.0),
+                height: limit(h, &height, self.parent_size.1),
+            };
+        }
+        let wrap_cap = if minimum { None } else { h };
         let grid = self.grid();
         let bound = |v: Option<f32>| {
             v.map_or_else(LengthPercentageAuto::auto, LengthPercentageAuto::length)
@@ -236,27 +254,20 @@ impl<'a> StyleView<'a> {
         if self.item_box() && l.position == mg::Position::Fixed {
             return Err("fixed items require a viewport containing block");
         }
-        let measured = |extent: Option<f32>| extent.is_some_and(|v| v.is_finite() && v >= 0.);
-        if self.item_box()
-            && (l.max_width_fit_content || l.max_width_intrinsic.is_some())
-            && !measured(self.intrinsic_max_width)
-        {
+        let missing = |value: Option<f32>| {
+            self.item_box() && !value.is_some_and(|v| v.is_finite() && v >= 0.)
+        };
+        let m = self.measured;
+        if (l.max_width_fit_content || l.max_width_intrinsic.is_some()) && missing(m.max_width) {
             return Err("intrinsic max-width requires a finite content measurement");
         }
-        if self.item_box() && l.min_width_intrinsic.is_some() && !measured(self.intrinsic_min_width)
-        {
+        if l.min_width_intrinsic.is_some() && missing(m.min_width) {
             return Err("intrinsic min-width requires a finite content measurement");
         }
-        if self.item_box()
-            && l.min_height_intrinsic.is_some()
-            && !measured(self.intrinsic_min_height)
-        {
+        if l.min_height_intrinsic.is_some() && missing(m.min_height) {
             return Err("intrinsic min-height requires a finite content measurement");
         }
-        if self.item_box()
-            && l.max_height_intrinsic.is_some()
-            && !measured(self.intrinsic_max_height)
-        {
+        if l.max_height_intrinsic.is_some() && missing(m.max_height) {
             return Err("intrinsic max-height requires a finite content measurement");
         }
         if let mg::FlexBasis::Length(length) = l.flex_basis
@@ -703,7 +714,8 @@ impl CoreStyle for StyleView<'_> {
             let clear_main =
                 self.flex_content_aspect_ratio_as_auto() || self.overrides_auto_height();
             Size {
-                width: if clear_main && self.container_is_row {
+                width: if self.measured.row_basis.is_some() || (clear_main && self.container_is_row)
+                {
                     Dimension::auto()
                 } else if let Some(k) = self.style.layout.width_intrinsic {
                     intrinsic_dimension(k)
@@ -733,40 +745,10 @@ impl CoreStyle for StyleView<'_> {
         }
     }
     fn min_size(&self) -> Size<LengthPercentageAuto> {
-        if self.item_box() {
-            Size {
-                width: self.intrinsic_min_width.map_or_else(
-                    || lpa(&self.style.min_width, self.parent_size.0, true),
-                    LengthPercentageAuto::length,
-                ),
-                height: self.intrinsic_min_height.map_or_else(
-                    || lpa(&self.style.min_height, self.parent_size.1, true),
-                    LengthPercentageAuto::length,
-                ),
-            }
-        } else {
-            self.root_limits(self.style.min_width, self.style.min_height, None)
-        }
+        self.limits(true)
     }
     fn max_size(&self) -> Size<LengthPercentageAuto> {
-        if self.item_box() {
-            Size {
-                width: self.intrinsic_max_width.map_or_else(
-                    || lpa(&self.style.max_width, self.parent_size.0, false),
-                    LengthPercentageAuto::length,
-                ),
-                height: self.intrinsic_max_height.map_or_else(
-                    || lpa(&self.style.max_height, self.parent_size.1, false),
-                    LengthPercentageAuto::length,
-                ),
-            }
-        } else {
-            self.root_limits(
-                self.style.max_width,
-                self.style.max_height,
-                self.intrinsic_max_height,
-            )
-        }
+        self.limits(false)
     }
     fn aspect_ratio(&self) -> Option<f32> {
         let intrinsic_w = self.style.layout.width_max_content
@@ -813,94 +795,43 @@ impl CoreStyle for StyleView<'_> {
     }
 }
 
-/// Scalar leaf geometry, copied onto the stack to release the style borrow
-/// before a measurement callback mutably borrows Mg's layout/paint state.
-#[derive(Clone, Copy)]
-pub(super) struct LeafStyle {
-    generation: BoxGenerationMode,
-    block: bool,
-    replaced: bool,
-    sizing: BoxSizing,
+// Copy only the scalar geometry onto the stack so that the measurement
+// callback can mutably borrow layout. Each entry defines the snapshot field,
+// its source getter and the corresponding CoreStyle getter.
+macro_rules! leaf_style {
+    ($($name:ident: $ty:ty),+ $(,)?) => {
+        #[derive(Clone, Copy)]
+        pub(super) struct LeafStyle {
+            $($name: $ty,)+
+        }
+        impl From<StyleView<'_>> for LeafStyle {
+            fn from(view: StyleView<'_>) -> Self {
+                Self { $($name: view.$name(),)+ }
+            }
+        }
+        impl CoreStyle for LeafStyle {
+            type CustomIdent = String;
+            $(fn $name(&self) -> $ty { self.$name })+
+        }
+    };
+}
+
+leaf_style! {
+    box_generation_mode: BoxGenerationMode,
+    is_block: bool,
+    is_compressible_replaced: bool,
+    box_sizing: BoxSizing,
     direction: Direction,
     overflow: Point<Overflow>,
     position: Position,
     inset: Rect<LengthPercentageAuto>,
     size: Size<Dimension>,
-    min: Size<LengthPercentageAuto>,
-    max: Size<LengthPercentageAuto>,
-    ratio: Option<f32>,
+    min_size: Size<LengthPercentageAuto>,
+    max_size: Size<LengthPercentageAuto>,
+    aspect_ratio: Option<f32>,
     margin: Rect<LengthPercentageAuto>,
     padding: Rect<LengthPercentage>,
     border: Rect<LengthPercentage>,
-}
-impl From<StyleView<'_>> for LeafStyle {
-    fn from(view: StyleView<'_>) -> Self {
-        Self {
-            generation: view.box_generation_mode(),
-            block: view.is_block(),
-            replaced: view.is_compressible_replaced(),
-            sizing: view.box_sizing(),
-            direction: view.direction(),
-            overflow: view.overflow(),
-            position: view.position(),
-            inset: view.inset(),
-            size: view.size(),
-            min: view.min_size(),
-            max: view.max_size(),
-            ratio: view.aspect_ratio(),
-            margin: view.margin(),
-            padding: view.padding(),
-            border: view.border(),
-        }
-    }
-}
-impl CoreStyle for LeafStyle {
-    type CustomIdent = String;
-    fn box_generation_mode(&self) -> BoxGenerationMode {
-        self.generation
-    }
-    fn is_block(&self) -> bool {
-        self.block
-    }
-    fn is_compressible_replaced(&self) -> bool {
-        self.replaced
-    }
-    fn box_sizing(&self) -> BoxSizing {
-        self.sizing
-    }
-    fn direction(&self) -> Direction {
-        self.direction
-    }
-    fn overflow(&self) -> Point<Overflow> {
-        self.overflow
-    }
-    fn position(&self) -> Position {
-        self.position
-    }
-    fn inset(&self) -> Rect<LengthPercentageAuto> {
-        self.inset
-    }
-    fn size(&self) -> Size<Dimension> {
-        self.size
-    }
-    fn min_size(&self) -> Size<LengthPercentageAuto> {
-        self.min
-    }
-    fn max_size(&self) -> Size<LengthPercentageAuto> {
-        self.max
-    }
-    fn aspect_ratio(&self) -> Option<f32> {
-        self.ratio
-    }
-    fn margin(&self) -> Rect<LengthPercentageAuto> {
-        self.margin
-    }
-    fn padding(&self) -> Rect<LengthPercentage> {
-        self.padding
-    }
-    fn border(&self) -> Rect<LengthPercentage> {
-        self.border
-    }
 }
 
 impl FlexboxContainerStyle for StyleView<'_> {
@@ -956,6 +887,9 @@ impl FlexboxItemStyle for StyleView<'_> {
     fn flex_basis(&self) -> Dimension {
         if !self.item_box() {
             return Dimension::auto();
+        }
+        if let Some(width) = self.measured.row_basis {
+            return Dimension::length(width);
         }
         if let Some(k) = self.style.layout.flex_basis_intrinsic {
             return intrinsic_dimension(k);

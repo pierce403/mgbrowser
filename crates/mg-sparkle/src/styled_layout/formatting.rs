@@ -3,12 +3,12 @@
 //! Layout is measured completely before any scene emission. A failed callback
 //! poisons the whole pass, including its caches. Limits bound admitted work and
 //! scratch space; they are not process-level CPU or allocator containment.
-use super::formatting_style::{LeafStyle, StyleView};
+use super::formatting_style::{LeafStyle, Measurements, StyleView};
 use super::{Intrinsic, Layout, MAX_DEPTH, MAX_EXTENT, Rect, Token, is_css_space};
 use crate::style::{
-    AlignKeyword, AlignSafety, Alignment, BoxSizing, ComputedStyle, Display, FlexDirection,
-    FlexWrap, GridAutoFlow, GridLine, IntrinsicSize, Length, Position, TextDirection, Visibility,
-    WhiteSpace,
+    AlignKeyword, AlignSafety, Alignment, BoxSizing, ComputedStyle, Display, FlexBasis,
+    FlexDirection, FlexWrap, GridAutoFlow, GridLine, IntrinsicSize, Length, Overflow, Position,
+    TextDirection, Visibility, WhiteSpace,
 };
 use std::{cell::Cell, ops::Range};
 use taffy::{
@@ -46,10 +46,7 @@ struct Slot {
     kind: Kind,
     natural: Option<Size<f32>>,
     ratio: Option<f32>,
-    intrinsic_min: Option<f32>,
-    intrinsic_max: Option<f32>,
-    intrinsic_min_height: Option<f32>,
-    intrinsic_max_height: Option<f32>,
+    measured: Measurements,
     definite_height: bool,
     cache: Cache,
     geometry: Geometry,
@@ -63,10 +60,7 @@ impl Slot {
             kind,
             natural: None,
             ratio: None,
-            intrinsic_min: None,
-            intrinsic_max: None,
-            intrinsic_min_height: None,
-            intrinsic_max_height: None,
+            measured: Measurements::default(),
             definite_height: false,
             cache: Cache::new(),
             geometry: Geometry::default(),
@@ -105,6 +99,21 @@ fn space(value: AvailableSpace) -> bool {
     }
 }
 
+fn definite_width(width: Length, parent: Option<f32>) -> Option<f32> {
+    match width {
+        Length::Px(v) => Some(v),
+        _ => width.resolve(parent?),
+    }
+}
+
+fn contribution(size: Intrinsic, space: AvailableSpace) -> f32 {
+    match space {
+        AvailableSpace::MinContent => size.min,
+        AvailableSpace::MaxContent => size.max,
+        AvailableSpace::Definite(w) => size.width(IntrinsicSize::FitContent, w.max(0.)),
+    }
+}
+
 fn valid_size(size: Size<f32>) -> bool {
     dimension(size.width) && dimension(size.height)
 }
@@ -126,11 +135,7 @@ pub(super) struct AbsposStaticAlignment {
 }
 
 pub(super) fn record_abspos_children(layout: &mut Layout<'_, '_>, id: usize, content_rect: Rect) {
-    let parent_style = &layout.styles[id];
-    if !matches!(
-        parent_style.display,
-        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-    ) {
+    if !super::is_format(layout.styles[id].display) {
         return;
     }
     record_abspos_walk(layout, id, id, content_rect, 0);
@@ -488,10 +493,7 @@ fn run_inner<const EMIT: bool>(
         || !y.is_finite()
         || x.abs() > MAX_EXTENT
         || y.abs() > MAX_EXTENT
-        || !matches!(
-            layout.styles[id].display,
-            Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-        )
+        || !super::is_format(layout.styles[id].display)
     {
         return None;
     }
@@ -523,10 +525,12 @@ fn run_inner<const EMIT: bool>(
     // ComputeSize omits the final item positions and root baseline. For
     // inline flex only, request those allocations even during measurement.
     // All writes to the scene remain gated independently by EMIT.
-    let export_baseline = matches!(
+    let flex = matches!(
         layout.styles[id].display,
         Display::Flex | Display::InlineFlex
-    ) && width.into_option().is_some()
+    );
+    let export_baseline = flex
+        && width.into_option().is_some()
         && layout.inline_baseline.is_some_and(|(owner, _)| owner == id);
     let mut adapter = Adapter {
         export_baseline,
@@ -562,7 +566,7 @@ fn run_inner<const EMIT: bool>(
     // A maximum can break lines without making the main size definite for
     // percentage descendants. Never apply that limit to a min-content query.
     if height.is_none() && width != AvailableSpace::MinContent && super::wraps_columns(style) {
-        root.intrinsic_max_height = constraint
+        root.measured.max_height = constraint
             .maximum
             .or_else(|| adapter.layout.intrinsic_height(id, 0., None).maximum);
     }
@@ -598,15 +602,14 @@ fn run_inner<const EMIT: bool>(
         Kind::Element => adapter.layout.styles[slot.node].layout.order,
         _ => 0,
     });
+    let row = adapter.view(0).container_is_row;
+    let single_line = style.layout.flex_wrap == FlexWrap::NoWrap;
     for index in 1..adapter.slots.len() {
         let node = adapter.slots[index].node;
         if matches!(adapter.slots[index].kind, Kind::Element) {
             let style = &adapter.layout.styles[node];
-            let image_ratio_needed = matches!(
-                adapter.layout.document.nodes[node].tag.as_str(),
-                "img" | "svg" | "canvas"
-            ) && (style.width == Length::Auto
-                || style.height == Length::Auto);
+            let image_ratio_needed = adapter.image(node)
+                && (style.width == Length::Auto || style.height == Length::Auto);
             if image_ratio_needed {
                 let size = adapter.natural(index)?;
                 if size.width > 0. && size.height > 0. {
@@ -619,15 +622,11 @@ fn run_inner<const EMIT: bool>(
             let (min_width, min_height) = (style.min_width, style.min_height);
             // A flexed table cannot shrink past its grid's minimum, even
             // when the author supplies a smaller minimum for the wrapper.
-            let table = matches!(
-                adapter.layout.styles[id].display,
-                Display::Flex | Display::InlineFlex
-            ) && super::is_table(style.display);
+            let table = flex && super::is_table(style.display);
             let min_w = item
                 .min_width_intrinsic
                 .or(table.then_some(IntrinsicSize::MinContent));
-            let min_h = item.min_height_intrinsic.is_some()
-                || (table && !adapter.view(index).container_is_row);
+            let min_h = item.min_height_intrinsic.is_some() || (table && !row);
             let max_h = item.max_height_intrinsic.is_some();
             let max_width = item.max_width_intrinsic.or_else(|| {
                 item.max_width_fit_content
@@ -635,12 +634,7 @@ fn run_inner<const EMIT: bool>(
             });
             for (minimum, keyword) in [(true, min_w), (false, max_width)] {
                 let Some(keyword) = keyword else { continue };
-                if keyword == IntrinsicSize::FitContent
-                    && matches!(
-                        adapter.layout.styles[id].display,
-                        Display::Grid | Display::InlineGrid
-                    )
-                {
+                if keyword == IntrinsicSize::FitContent && !flex {
                     let reason = if minimum {
                         "fit-content min-width on a grid item requires its resolved grid-area width"
                     } else {
@@ -691,9 +685,9 @@ fn run_inner<const EMIT: bool>(
                     return None;
                 }
                 if minimum {
-                    adapter.slots[index].intrinsic_min = Some(value);
+                    adapter.slots[index].measured.min_width = Some(value);
                 } else {
-                    adapter.slots[index].intrinsic_max = Some(value);
+                    adapter.slots[index].measured.max_width = Some(value);
                 }
             }
             if min_h || max_h {
@@ -702,28 +696,13 @@ fn run_inner<const EMIT: bool>(
                 let v_edges = padding[0] + padding[2];
                 let h_edges = padding[1] + padding[3];
                 let style = &adapter.layout.styles[node];
-                let own_w = style
-                    .width
-                    .resolve(basis_w)
-                    .filter(|_| {
-                        !matches!(style.width, Length::Percent(_) | Length::Calc { .. })
-                            || width.into_option().is_some()
-                    })
-                    .map(|w| {
-                        if border_box {
-                            (w - h_edges).max(0.0)
-                        } else {
-                            w.max(0.0)
-                        }
-                    });
+                let own_w = definite_width(style.width, width.into_option())
+                    .map(|w| (w - if border_box { h_edges } else { 0. }).max(0.));
                 let content_h = if adapter.layout.is_replaced(node) {
                     let natural = adapter.natural(index)?;
                     if let Some(cw) = own_w
                         && natural.width > 0.0
-                        && matches!(
-                            adapter.layout.document.nodes[node].tag.as_str(),
-                            "img" | "svg" | "canvas"
-                        )
+                        && adapter.image(node)
                     {
                         cw * natural.height / natural.width
                     } else {
@@ -734,13 +713,10 @@ fn run_inner<const EMIT: bool>(
                         w
                     } else {
                         let intr = adapter.layout.measure_content_intrinsic(node, depth + 1)?;
-                        match width {
-                            AvailableSpace::Definite(w) => intr
-                                .max
-                                .min(intr.min.max((w - margin[1] - margin[3] - h_edges).max(0.0))),
-                            AvailableSpace::MinContent => intr.min,
-                            AvailableSpace::MaxContent => intr.max,
-                        }
+                        contribution(
+                            intr,
+                            width.map_definite_value(|w| w - margin[1] - margin[3] - h_edges),
+                        )
                     };
                     let grid_height = if table {
                         adapter
@@ -769,16 +745,19 @@ fn run_inner<const EMIT: bool>(
                     return None;
                 }
                 if min_h {
-                    adapter.slots[index].intrinsic_min_height = Some(box_h);
+                    adapter.slots[index].measured.min_height = Some(box_h);
                 }
                 if max_h {
-                    adapter.slots[index].intrinsic_max_height = Some(box_h);
+                    adapter.slots[index].measured.max_height = Some(box_h);
                 }
             }
         }
         if let Err(reason) = adapter.view(index).validate() {
             adapter.layout.fail(node, reason);
             return None;
+        }
+        if flex && row && single_line && matches!(adapter.slots[index].kind, Kind::Element) {
+            adapter.measure_row_item(index, width)?;
         }
     }
     let column_baseline = adapter.prepare_column_baseline(height)?;
@@ -809,13 +788,14 @@ fn run_inner<const EMIT: bool>(
         },
         vertical_margins_are_collapsible: Line::FALSE,
     };
-    let has_collapsed_flex = matches!(
-        adapter.layout.styles[id].display,
-        Display::Flex | Display::InlineFlex
-    ) && adapter.slots[1..].iter().any(|slot| {
+    let collapsed = |slot: &Slot, layout: &Layout<'_, '_>| {
         matches!(slot.kind, Kind::Element)
-            && adapter.layout.styles[slot.node].visibility == Visibility::Collapse
-    });
+            && layout.styles[slot.node].visibility == Visibility::Collapse
+    };
+    let has_collapsed_flex = flex
+        && adapter.slots[1..]
+            .iter()
+            .any(|slot| collapsed(slot, adapter.layout));
     let mut output = adapter.compute_child_layout(NodeId::from(0usize), input);
     if adapter.failed() || !valid_size(output.size) {
         adapter
@@ -827,17 +807,10 @@ fn run_inner<const EMIT: bool>(
         // CSS Flexbox 1 §4.4: collapsed flex items leave a cross-size strut and
         // are removed from main-axis layout and rendering.
         let strut_size = output.size;
-        let root_style = &adapter.layout.styles[id];
-        let is_col = matches!(
-            root_style.layout.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        );
-        let single_line = root_style.layout.flex_wrap == FlexWrap::NoWrap;
+        let is_col = !row;
         let mut max_item_cross = 0.0_f32;
         for slot in &adapter.slots[1..] {
-            if matches!(slot.kind, Kind::Element)
-                && adapter.layout.styles[slot.node].visibility == Visibility::Collapse
-            {
+            if collapsed(slot, adapter.layout) {
                 let g = slot.geometry;
                 let item_cross = if is_col {
                     g.size.width + g.margin.left + g.margin.right
@@ -849,10 +822,9 @@ fn run_inner<const EMIT: bool>(
                 }
             }
         }
-        adapter.slots.retain(|slot| {
-            !matches!(slot.kind, Kind::Element)
-                || adapter.layout.styles[slot.node].visibility != Visibility::Collapse
-        });
+        adapter
+            .slots
+            .retain(|slot| !collapsed(slot, adapter.layout));
         for slot in &mut adapter.slots {
             slot.cache.clear();
             slot.written = false;
@@ -1038,28 +1010,14 @@ impl Adapter<'_, '_, '_> {
             && style.layout.aspect_ratio.is_some()
             && style.layout.box_sizing == BoxSizing::ContentBox
             && style.height == Length::Auto
-            && style.margin[0] != Length::Auto
-            && style.margin[2] != Length::Auto
-            && let Some(h) = self.parent_size.1
+            && self.parent_size.1.is_some()
         {
-            if matches!(
-                item_alignment(root_style, style).keyword,
-                AlignKeyword::Normal | AlignKeyword::Stretch
-            ) {
-                let (m, p) = self
-                    .layout
-                    .edges(slot.node, self.parent_size.0.unwrap_or(0.));
-                view.stretched_height = Some(super::constrain_height(
-                    style,
-                    (h - m[0] - m[2] - p[0] - p[2]).max(0.),
-                    Some(h),
-                ));
-            }
+            let edges = self
+                .layout
+                .edges(slot.node, self.parent_size.0.unwrap_or(0.));
+            view.stretched_height = self.row_height(slot.node, edges).definite;
         }
-        view.intrinsic_min_width = slot.intrinsic_min;
-        view.intrinsic_max_width = slot.intrinsic_max;
-        view.intrinsic_min_height = slot.intrinsic_min_height;
-        view.intrinsic_max_height = slot.intrinsic_max_height;
+        view.measured = slot.measured;
         view.with_parent_size(self.parent_size.0, self.parent_size.1, is_row, is_flex)
     }
 
@@ -1178,6 +1136,135 @@ impl Adapter<'_, '_, '_> {
         }
     }
 
+    // In a single-line row the stretched cross size is definite for
+    // percentage children. Resolve limits in the item's own sizing box.
+    fn row_height(&self, node: usize, (m, p): ([f32; 4], [f32; 4])) -> super::ContentHeight {
+        let s = &self.layout.styles[node];
+        let parent = self.parent_size.1;
+        let mut height = s.height;
+        if let Some(h) = parent
+            && height == Length::Auto
+            && s.layout.height_intrinsic.is_none()
+            && s.margin[0] != Length::Auto
+            && s.margin[2] != Length::Auto
+            && matches!(
+                item_alignment(&self.layout.styles[self.slots[0].node], s).keyword,
+                AlignKeyword::Normal | AlignKeyword::Stretch
+            )
+        {
+            let edges = if s.layout.box_sizing == BoxSizing::ContentBox {
+                p[0] + p[2]
+            } else {
+                0.
+            };
+            height = Length::Px((h - m[0] - m[2] - edges).max(0.));
+        }
+        super::ContentHeight::resolve(s, p, parent, height)
+    }
+
+    // Flexbox §9.9.3. Taffy's measured path can lose a basis clamp and
+    // its fixed path can apply it after max-width. Supply a fixed contribution
+    // in the item's sizing box for this intrinsic pass only. Taffy adds margins.
+    fn measure_row_item(&mut self, index: usize, width: AvailableSpace) -> Option<()> {
+        let node = self.slots[index].node;
+        let style = &self.layout.styles[node];
+        let l = &style.layout;
+        let FlexBasis::Length(Length::Px(basis)) = l.flex_basis else {
+            return Some(());
+        };
+        let (grow, shrink) = (l.flex_grow > 0., l.flex_shrink > 0.);
+        if (grow && shrink)
+            || l.width_intrinsic.is_some()
+            || l.aspect_ratio.is_some()
+            || self.layout.is_replaced(node)
+            || super::is_table(style.display)
+            || [style.width, style.min_width, style.max_width]
+                .iter()
+                .any(|v| !matches!(v, Length::Auto | Length::Px(_)))
+        {
+            return Some(());
+        }
+        let edges = self.layout.edges(node, width.into_option().unwrap_or(0.));
+        let horizontal = edges.1[1] + edges.1[3];
+        let inset = if l.box_sizing == BoxSizing::BorderBox {
+            horizontal
+        } else {
+            0.
+        };
+        let m = self.slots[index].measured;
+        let preferred = style.width.resolve(0.);
+        let maximum = m
+            .max_width
+            .or(style.max_width.resolve(0.))
+            .unwrap_or(f32::INFINITY);
+        let scroll = !matches!(l.overflow[0], Overflow::Visible | Overflow::Clip);
+        let minimum = m
+            .min_width
+            .or(style.min_width.resolve(0.))
+            .or(scroll.then_some(0.));
+
+        // Reserve the item's own edges before distributing negative free
+        // space. Otherwise the leaf can grow after siblings have been sized.
+        if width.into_option().is_some() {
+            if horizontal > 0. {
+                self.slots[index].measured.min_width = minimum.map(|v| v.max(inset));
+            }
+            return Some(());
+        }
+
+        // Only a content-based automatic minimum can require a measurement
+        // when neither flex factor can move the item away from its basis.
+        let (mut size, minimum) = if !grow
+            && !shrink
+            && let Some(min) = minimum
+        {
+            (basis, min)
+        } else {
+            let intrinsic = self.intrinsic(index, self.row_height(node, edges))?;
+            let content = contribution(intrinsic, width);
+            let auto_min = (intrinsic.min + inset)
+                .min(preferred.unwrap_or(maximum))
+                .min(maximum);
+            (
+                (content + inset).max(preferred.unwrap_or(0.)),
+                minimum.unwrap_or(auto_min),
+            )
+        };
+        if !grow {
+            size = size.min(basis);
+        }
+        if !shrink {
+            size = size.max(basis);
+        }
+        let size = size.min(maximum).max(minimum).max(inset);
+        if !dimension(size) {
+            self.layout
+                .fail(node, "flex row contribution is outside finite extent");
+            return None;
+        }
+        let m = &mut self.slots[index].measured;
+        m.min_width = Some(size);
+        m.max_width = Some(size);
+        // A zero inner basis would discard a negative margin in Taffy's
+        // shrink calculation. Otherwise avoid a lossy flex-fraction round trip.
+        let (margin, _) = edges;
+        let keep = shrink && size == inset && margin[1] + margin[3] < 0.;
+        m.row_basis = Some(if keep { basis } else { size });
+        Some(())
+    }
+
+    fn image(&self, node: usize) -> bool {
+        matches!(
+            self.layout.document.nodes[node].tag.as_str(),
+            "img" | "svg" | "canvas"
+        )
+    }
+
+    fn available_width(&self, node: usize, width: f32) -> f32 {
+        let (margin, padding) = self.layout.edges(node, width);
+        (width - margin[1] - margin[3] - padding[1] - padding[3]).max(0.)
+    }
+
     fn natural(&mut self, index: usize) -> Option<Size<f32>> {
         let slot = &mut self.slots[index];
         if let Some(size) = slot.natural {
@@ -1213,14 +1300,7 @@ impl Adapter<'_, '_, '_> {
         let own_width = !anonymous
             && !ignore_main_width
             && input.sizing_mode == SizingMode::InherentSize
-            && self.layout.styles[node]
-                .width
-                .resolve(input.parent_size.width.unwrap_or(0.0))
-                .is_some()
-            && (!matches!(
-                self.layout.styles[node].width,
-                Length::Percent(_) | Length::Calc { .. }
-            ) || input.parent_size.width.is_some());
+            && definite_width(view.style.width, input.parent_size.width).is_some();
         let fixed_width = input.known_dimensions.width.is_some() || own_width;
         let own_height = !anonymous
             && !ignore_main_height
@@ -1234,10 +1314,7 @@ impl Adapter<'_, '_, '_> {
             .flatten();
         if !anonymous && self.layout.is_replaced(node) {
             let natural = self.natural(index)?;
-            let image = matches!(
-                self.layout.document.nodes[node].tag.as_str(),
-                "img" | "svg" | "canvas"
-            );
+            let image = self.image(node);
             let width = if fixed_width {
                 available
                     .width
@@ -1251,10 +1328,10 @@ impl Adapter<'_, '_, '_> {
                     .width
                     .into_option()
                     .or_else(|| {
-                        input.parent_size.width.map(|pw| {
-                            let (margin, padding) = self.layout.edges(node, pw);
-                            (pw - margin[1] - margin[3] - padding[1] - padding[3]).max(0.0)
-                        })
+                        input
+                            .parent_size
+                            .width
+                            .map(|pw| self.available_width(node, pw))
                     })
                     .unwrap_or(natural.width)
                     .max(0.0)
@@ -1276,28 +1353,15 @@ impl Adapter<'_, '_, '_> {
             available.width.into_option()?.max(0.0)
         } else {
             let intrinsic = self.intrinsic(index, constraint)?;
-            let available_width = match available.width {
-                AvailableSpace::MaxContent => {
-                    if column && let Some(parent_width) = input.parent_size.width {
-                        let (margin, padding) =
-                            self.layout.edges(self.slots[index].node, parent_width);
-                        AvailableSpace::Definite(
-                            (parent_width - margin[1] - margin[3] - padding[1] - padding[3])
-                                .max(0.0),
-                        )
-                    } else {
-                        AvailableSpace::MaxContent
-                    }
-                }
-                other => other,
+            let available_width = if column
+                && available.width == AvailableSpace::MaxContent
+                && let Some(w) = input.parent_size.width
+            {
+                AvailableSpace::Definite(self.available_width(node, w))
+            } else {
+                available.width
             };
-            match available_width {
-                AvailableSpace::MinContent => intrinsic.min,
-                AvailableSpace::MaxContent => intrinsic.max,
-                AvailableSpace::Definite(width) => {
-                    intrinsic.max.min(width.max(0.0)).max(intrinsic.min)
-                }
-            }
+            contribution(intrinsic, available_width)
         };
         let height = if input.axis == RequestedAxis::Horizontal {
             0.0

@@ -267,3 +267,8 @@
   previous and following lines. A correct outer height can hide a
   shifted group. The outer vertical alignment of an atomic box should
   not reposition its own anonymous text a second time.
+- 2026-12-27: For an intrinsic flex width, compare a floating row in
+  a wide block and a zero-width block. Measure the container as well
+  as its child. A correct final child width can mask a bad contribution
+  to the parent, especially when min-width or max-width wins over a
+  fixed basis. Include the automatic minimum and an explicit zero.

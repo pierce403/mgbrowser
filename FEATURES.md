@@ -1290,6 +1290,17 @@ containing content height to determine their width. The flex tests in
 height changes in horizontal writing. General intrinsic sizing and
 vertical layout remain open.
 
+Single-line horizontal flex rows account for a fixed length basis
+when a non-replaced item cannot grow or cannot shrink. Numeric
+preferred widths and automatic minimums contribute in the item's
+sizing box. Margins and gaps enter once. An item with a zero or
+scrollable automatic minimum reserves its padding and border before
+other items shrink. The `row_basis` checks cover floating rows, both
+sizing boxes, reversed links at three scales, stretched percentage
+children, fixed container widths and live changes to flex factors.
+Wrapping, ratio transfers, table items and percentage bases retain
+their separate sizing paths.
+
 In flex and grid containers, consecutive text forms one anonymous item.
 An absolutely positioned or fixed box starts a new text sequence without
 taking a track or gap of its own. Hidden boxes and empty `display: contents`

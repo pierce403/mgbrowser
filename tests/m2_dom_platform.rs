@@ -772,3 +772,24 @@ fn inline_edge_alignment_live_changes_move_the_same_box() {
     );
     assert_eq!(text_of(&reply, "#out"), "8:0:36:8");
 }
+
+#[test]
+fn row_basis_live_style_edits_remeasure_the_same_flex_row() {
+    let (_, reply) = start(
+        r#"<!doctype html><body>
+        <div id="row" style="display:flex;width:max-content">
+          <div id="item" style="flex:1 0 72px;min-width:0"><div style="width:38px"></div></div>
+        </div><p id="out"></p>
+        <script>
+            const row = document.getElementById('row');
+            const item = document.getElementById('item');
+            function measure(flex) {
+                item.style.setProperty('flex', flex);
+                return row.getBoundingClientRect().width;
+            }
+            document.getElementById('out').textContent =
+                ['1 0 72px', '1 1 72px', '0 1 28px', '1 0 104px', '1 0 72px'].map(measure).join(':');
+        </script></body>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "72:38:28:104:72");
+}

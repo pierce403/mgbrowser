@@ -2714,3 +2714,237 @@ fn inline_edge_alignment_places_link_margin_boxes_at_line_edges() {
         }
     }
 }
+
+#[test]
+fn row_basis_limits_float_contributions_with_wide_and_empty_containing_blocks() {
+    for available in [360, 0] {
+        for (flex, content, expected) in [
+            ("1 0 68px", 12, 68),
+            ("1 0 68px", 114, 114),
+            ("0 1 46px", 114, 46),
+            ("0 1 46px", 18, 18),
+            ("0 0 auto", 52, 52),
+            ("1 1 68px", 12, 12),
+        ] {
+            let (doc, f) = render_html(
+                &format!(
+                    "<div style='width:{available}px'><div id=row style='display:flex;float:left;height:18px;background:green'>\
+                     <div style='flex:{flex};min-width:0'><div style='width:{content}px'></div></div></div></div>"
+                ),
+                400,
+                80,
+            );
+            let label = (available, flex, content);
+            assert_eq!(box_of(&doc, &f, "#row").width, expected, "{label:?}");
+            assert_eq!(pixel(&f, expected - 1, 5) & 0xffffff, 0x008000, "{label:?}");
+            assert_eq!(pixel(&f, expected, 5) & 0xffffff, 0xffffff, "{label:?}");
+        }
+    }
+}
+
+#[test]
+fn row_basis_applies_sizing_box_constraints_before_margins() {
+    for (size, rule, expected) in [
+        ("content-box", "max-width:58px", 70),
+        ("border-box", "max-width:58px", 58),
+        ("border-box", "max-width:58px;min-width:72px", 72),
+        ("border-box", "max-width:4px", 12),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div id=row style='display:flex;width:max-content'>\
+                 <div id=item style='flex:0 0 135px;box-sizing:{size};{rule};margin:0 5px 0 3px;\
+                 border:2px solid green;padding:4px'></div></div>"
+            ),
+            280,
+            80,
+        );
+        let item = box_of(&doc, &f, "#item");
+        assert_eq!((item.x, item.width), (3, expected), "{size} {rule}");
+        assert_eq!(
+            box_of(&doc, &f, "#row").width,
+            expected + 8,
+            "{size} {rule}"
+        );
+    }
+}
+
+#[test]
+fn row_basis_keeps_the_automatic_minimum_distinct_from_zero() {
+    for (rule, expected) in [
+        ("", 86),
+        ("width:43px", 55),
+        ("overflow:hidden", 32),
+        ("min-width:0", 32),
+        ("min-width:44px", 56),
+        ("max-width:50px", 62),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div id=row style='display:flex;width:min-content'>\
+                 <div id=item style='flex:0 1 20px;border:2px solid;padding:4px;{rule}'>\
+                 <div style='width:74px'></div></div></div>"
+            ),
+            280,
+            80,
+        );
+        assert_eq!(box_of(&doc, &f, "#row").width, expected, "{rule}");
+        assert_eq!(box_of(&doc, &f, "#item").width, expected, "{rule}");
+    }
+}
+
+#[test]
+fn row_basis_preserves_gaps_reverse_order_and_definite_flexing() {
+    for (width, row_w, first_w) in [
+        ("min-content", 88, 42),
+        ("max-content", 88, 42),
+        ("144px", 144, 98),
+    ] {
+        for (direction, first_x, second_x) in
+            [("row", 0, first_w as i32 + 8), ("row-reverse", 46, 0)]
+        {
+            let doc = parse(
+                &format!(
+                    "<!doctype html><style>body{{margin:0}}#row{{display:flex;flex-direction:{direction};width:{width};gap:8px}}\
+                     a{{height:20px;min-width:0}}#a{{flex:1 0 42px;background:green}}#b{{flex:0 1 38px;background:blue}}</style>\
+                     <div id=row><a id=a href='/a'></a><a id=b href='/b'><span style='display:block;width:98px'></span></a></div>"
+                ),
+                "https://visual.example/",
+            );
+            for scale in [1., 1.25, 2.] {
+                let f = render_scaled(
+                    &doc,
+                    &mut fonts(),
+                    Viewport {
+                        width: 200,
+                        height: 64,
+                        scroll: 0,
+                    },
+                    &Controls::default(),
+                    scale,
+                );
+                assert!(f.diagnostics.entries.is_empty(), "{:?}", f.diagnostics);
+                assert_eq!(box_of(&doc, &f, "#row").width, row_w, "{width}");
+                for (sel, x, w, color) in [
+                    ("#a", first_x, first_w, 0x008000),
+                    ("#b", second_x, 38, 0x0000ff),
+                ] {
+                    let r = box_of(&doc, &f, sel);
+                    assert_eq!((r.x, r.width), (x, w), "{direction} {width} {scale} {sel}");
+                    assert!(f.hits.iter().any(|h| (h.x, h.w, h.h) == (x, w, 20)));
+                    for edge in [x, x + w as i32 - 1] {
+                        let px = f.canvas.physical_edge(i64::from(edge));
+                        assert_eq!(pixel(&f, px as u32, 4) & 0xffffff, color);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn row_basis_prefers_the_larger_size_before_flex_and_css_limits() {
+    for (flex, width, expected) in [
+        ("1 0 46px", 84, 84),
+        ("1 0 46px", 30, 62),
+        ("0 1 78px", 84, 78),
+        ("0 1 78px", 30, 62),
+        ("0 0 40px", 84, 40),
+    ] {
+        for keyword in ["min-content", "max-content"] {
+            let (doc, f) = render_html(
+                &format!(
+                    "<div id=row style='display:flex;width:{keyword}'>\
+                     <div style='flex:{flex};width:{width}px;min-width:0;margin:0 7px 0 -3px'>\
+                     <div style='width:62px'></div></div></div>"
+                ),
+                200,
+                80,
+            );
+            assert_eq!(
+                box_of(&doc, &f, "#row").width,
+                expected + 4,
+                "{keyword} {flex} {width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn row_basis_transfers_the_actual_content_height_to_percentage_children() {
+    for (attr, expected, picture) in [
+        ("", 120, 120),
+        ("padding:3px;border:2px solid", 110, 100),
+        ("margin:5px 0;padding:3px;border:2px solid", 90, 80),
+        ("align-self:flex-start", 20, 20),
+        ("max-height:35px", 70, 70),
+        (
+            "max-height:35px;box-sizing:border-box;padding:3px;border:2px solid",
+            60,
+            50,
+        ),
+        ("height:35px", 70, 70),
+        ("margin-top:auto", 20, 20),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div id=row style='display:inline-flex;height:60px'>\
+                 <div id=box style='flex:0 1 200px;{attr}'><canvas id=picture width=20 height=10 style='width:auto;height:100%'></canvas></div></div>"
+            ),
+            260,
+            140,
+        );
+        assert_eq!(box_of(&doc, &f, "#row").width, expected, "{attr}");
+        assert_eq!(box_of(&doc, &f, "#box").width, expected, "{attr}");
+        assert_eq!(box_of(&doc, &f, "#picture").width, picture, "{attr}");
+    }
+}
+
+#[test]
+fn row_basis_retains_negative_margins_when_the_content_width_reaches_zero() {
+    for sizing in ["border-box", "content-box"] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div id=row style='display:inline-flex;height:16px'>\
+                 <div id=empty style='flex:0 1 60px;box-sizing:{sizing};padding:0 20px;margin-right:-10px'></div></div>\
+                 <span id=next style='display:inline-block;width:10px;height:16px'></span>"
+            ),
+            160,
+            80,
+        );
+        assert_eq!(box_of(&doc, &f, "#row").width, 30, "{sizing}");
+        assert_eq!(box_of(&doc, &f, "#empty").width, 40);
+        assert_eq!(box_of(&doc, &f, "#next").x, 30);
+    }
+}
+
+#[test]
+fn row_basis_reserves_padding_before_sharing_negative_free_space() {
+    for (width, sizing, constraints) in [
+        ("max-content", "border-box", ""),
+        ("60px", "border-box", ""),
+        ("60px", "border-box", "min-width:0"),
+        ("60px", "border-box", "padding:0 25%;border:5px solid"),
+        ("60px", "content-box", "flex-basis:60px"),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div id=row style='display:flex;width:{width};height:22px'>\
+                 <div id=a style='flex:0 3 100px;box-sizing:{sizing};padding:0 20px;overflow:hidden;{constraints}'></div>\
+                 <div id=b style='flex:0 1 60px;width:20px;min-width:0;background:blue'></div></div>"
+            ),
+            180,
+            80,
+        );
+        let row = box_of(&doc, &f, "#row");
+        let a = box_of(&doc, &f, "#a");
+        let b = box_of(&doc, &f, "#b");
+        assert_eq!(
+            (row.width, a.width, b.x, b.width),
+            (60, 40, 40, 20),
+            "{width} {sizing} {constraints}"
+        );
+        assert_eq!(pixel(&f, 59, 5) & 0xffffff, 0x0000ff);
+        assert_eq!(pixel(&f, 60, 5) & 0xffffff, 0xffffff);
+    }
+}
