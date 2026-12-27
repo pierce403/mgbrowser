@@ -1,23 +1,13 @@
 //! Authored AST storage/accounting regressions. These exercise public parser
 //! containers and runtime reports, not a second engine or website source.
 
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
+
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use mg_butane::{Expr, ForInBinding, Stmt, SwitchCase, syntax};
+use support::NoIo;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("Unexpected host read: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("Unexpected host write: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("Unexpected host call: {name}");
-    }
-}
-
 fn report(runtime: &Runtime) -> AllocationReport {
     let report = runtime.allocation_report();
     assert!(report.is_valid(), "{report:?}");

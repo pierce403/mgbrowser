@@ -1,25 +1,16 @@
 //! Independent Object.create-only descriptor resource controls.
 //! Authored inputs; unchanged caps; no public descriptor-definition/reflection API.
+mod support;
+
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 use std::{
     io::Read,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+use support::NoIo;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, _: &str, _: &str) -> Result<Value, String> {
-        panic!("unexpected Host.get")
-    }
-    fn set(&mut self, _: &str, _: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected Host.set")
-    }
-    fn call(&mut self, _: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected Host.call")
-    }
-}
 fn report(runtime: &Runtime) -> AllocationReport {
     let result = runtime.allocation_report();
     assert!(result.is_valid(), "{result:?}");

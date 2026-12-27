@@ -3,20 +3,10 @@
 //! Symbol coercion/tagging follows this project's explicitly adopted extensions;
 //! ordinary runtime exception strings remain a separate documented limitation.
 
-use mg_butane::runtime::{Host, Runtime, Value};
+mod support;
 
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
+use mg_butane::runtime::{Host, Runtime, Value};
+use support::NoIo;
 
 const FAMILIES: [&str; 6] = [
     "Error",

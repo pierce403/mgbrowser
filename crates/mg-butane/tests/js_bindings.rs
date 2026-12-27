@@ -1,22 +1,12 @@
 //! Independent tests for the narrow copied-parameter binding boundary. Inputs
 //! are authored here; no page source, alternate engine or enlarged stack is used.
 
+mod support;
+
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+use support::NoIo;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
-
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("Unexpected host read: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("Unexpected host write: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("Unexpected host call: {name}");
-    }
-}
 
 fn report(runtime: &Runtime) -> AllocationReport {
     let report = runtime.allocation_report();

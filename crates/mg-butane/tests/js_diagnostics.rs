@@ -3,24 +3,14 @@
 //! and evaluates no extra code. Only escaping host diagnostics gain the suffix.
 //! Inputs are authored fixtures, not website source or a substitute JS engine.
 
+mod support;
+
 use mg_butane::runtime::{Host, Runtime, Value};
+use support::NoIo;
 
 const CAUGHT: &str = "TypeError: property access on null or undefined";
 const UNCAUGHT: &str =
     "Uncaught JavaScript exception: TypeError: property access on null or undefined";
-
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
 
 // Additive host-only context: keep the complete original member block and
 // explicitly author each immediate producer expectation, never infer it from

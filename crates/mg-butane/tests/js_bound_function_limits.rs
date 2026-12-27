@@ -1,25 +1,15 @@
 //! Independent bound-function admission tests. Authored sources, public Runtime
 //! APIs and ordinary paid ingress only; no page input or increased realm/stack cap.
 
+mod support;
+
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+use support::NoIo;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 const RECORD: u64 = 160;
 const SLOT: u64 = 64;
 const BIND_NAME: u64 = "Function.bind".len() as u64;
-
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
 
 #[derive(Default)]
 struct ProbeHost {

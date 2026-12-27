@@ -5,20 +5,10 @@
 //! https://tc39.es/ecma262/multipage/ecmascript-language-expressions.html#sec-relational-operators-runtime-semantics-evaluation
 //! No existing engine, page source, iterator protocol or unsupported syntax.
 
-use mg_butane::runtime::{Host, Runtime, Value};
+mod support;
 
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("Unexpected host read: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("Unexpected host write: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("Unexpected host call: {name}");
-    }
-}
+use mg_butane::runtime::{Runtime, Value};
+use support::NoIo;
 
 fn yes(source: &str) {
     let mut runtime = Runtime::new();

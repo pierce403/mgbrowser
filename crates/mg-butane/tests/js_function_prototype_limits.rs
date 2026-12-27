@@ -2,26 +2,16 @@
 //! Runtime APIs and ordinary paid ingress only; no site input, alternate engine,
 //! increased stack, changed cap or private allocation bypass.
 
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
+
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
+use support::NoIo;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 const CALL: u64 = 265;
 const RETAINED: u64 = 128 + 128 + "prototype".len() as u64;
 const MATERIALIZE: u64 = 128 + 128 + "constructor".len() as u64;
 const READ: u64 = CALL + 2 * "prototype".len() as u64;
-
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
 
 fn report(runtime: &Runtime) -> AllocationReport {
     let report = runtime.allocation_report();

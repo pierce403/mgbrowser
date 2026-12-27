@@ -5,23 +5,10 @@
 //! Preserve existing native arity/constructor exclusions and the noncallable
 //! Function.prototype; do not require modern bound names or full descriptors.
 
+mod support;
+
 use mg_butane::runtime::{Host, Runtime, Value};
-
-struct NoIo;
-
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
+use support::NoIo;
 
 fn yes(source: &str) {
     let mut runtime = Runtime::new();

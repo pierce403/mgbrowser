@@ -2,20 +2,10 @@
 //! ES5.1 15.4.4.16--22: captured length, live HasProperty/Get, ordered calls.
 //! No website input, replacement engine, public accessor syntax, or new Host API.
 
-use mg_butane::runtime::{Host, Runtime, Value};
+mod support;
 
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected Host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected Host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected Host call: {name}");
-    }
-}
+use mg_butane::runtime::{Runtime, Value};
+use support::NoIo;
 
 const METHODS: [&str; 7] = [
     "forEach",

@@ -4,7 +4,10 @@
 //! Historical exact checkpoints below subtract only independently measured
 //! removed operator buffers under docs/STATIC_OPERATORS.md; other phases stay.
 
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
+
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
+use support::NoIo;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 const ORIGINAL: &str = "TypeError: property access on null or undefined";
@@ -12,19 +15,6 @@ const CAUGHT: &str =
     "var rounds=0;for(var i=0;i<128;i++){try{null.length;}catch(e){rounds++;}}rounds;";
 const FINALLY: &str = "var prior=0;try{null.length;}finally{prior=7;}";
 const FUEL: &str = "var rounds=0,ticks=0;for(var i=0;i<128;i++){try{null.length;}catch(e){rounds++;}}while(true){ticks++;}";
-
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, _: &str, _: &str) -> Result<Value, String> {
-        panic!("diagnostic unexpectedly called Host.get")
-    }
-    fn set(&mut self, _: &str, _: &str, _: Value) -> Result<(), String> {
-        panic!("diagnostic unexpectedly called Host.set")
-    }
-    fn call(&mut self, _: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("diagnostic unexpectedly called Host.call")
-    }
-}
 
 fn report(runtime: &Runtime) -> AllocationReport {
     let report = runtime.allocation_report();

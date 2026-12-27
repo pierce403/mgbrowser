@@ -1,24 +1,15 @@
 //! Array geometry/admission expectations frozen before implementation. Six groups
 //! failed and two fatal controls passed on the old library. Distinct from the
 //! semantic corpus and preserved historical geometric-capacity pins.
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
+
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use mg_butane::{Expr, Program, Stmt, syntax};
 use std::mem::size_of;
+use support::NoIo;
 
 const LENGTHS: [usize; 9] = [0, 1, 3, 4, 5, 4096, 4097, 10_000, 10_001];
 const LIMIT: u64 = 4 * 1024 * 1024;
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, _: &str, _: &str) -> Result<Value, String> {
-        panic!("unexpected Host Get")
-    }
-    fn set(&mut self, _: &str, _: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected Host Set")
-    }
-    fn call(&mut self, _: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected Host call")
-    }
-}
 fn report(runtime: &Runtime) -> AllocationReport {
     let report = runtime.allocation_report();
     assert!(report.is_valid(), "{report:?}");

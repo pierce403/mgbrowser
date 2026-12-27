@@ -2,23 +2,13 @@
 //! Authored before candidate execution; no website input or changed resource cap.
 //! Exact operator savings belong to the separate old/new allocator measurement.
 
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
+
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use mg_butane::{Expr, Stmt, syntax};
+use support::NoIo;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, _: &str, _: &str) -> Result<Value, String> {
-        panic!("unexpected Host.get")
-    }
-    fn set(&mut self, _: &str, _: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected Host.set")
-    }
-    fn call(&mut self, _: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected Host.call")
-    }
-}
-
 fn report(runtime: &Runtime) -> AllocationReport {
     let value = runtime.allocation_report();
     assert!(value.is_valid(), "{value:?}");
