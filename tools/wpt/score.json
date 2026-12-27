@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 279,
-    "PASS": 670,
+    "FAIL": 276,
+    "PASS": 673,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -843,7 +843,7 @@
       "test": "css/css-flexbox/flex-aspect-ratio-img-column-005.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-aspect-ratio-img-column-006.html"
     },
     {
@@ -2099,7 +2099,7 @@
       "test": "css/css-flexbox/flexbox-min-height-auto-002a.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-height-auto-002b.html"
     },
     {
@@ -2115,7 +2115,7 @@
       "test": "css/css-flexbox/flexbox-min-width-auto-002a.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-width-auto-002b.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "47b41ca03f3fccafda2c513d5729cc89afbcd452867cb77bd1c885179d7b1f08",
+  "source_sha256": "1089f4a52833735546c1e05f9e90ec0b64889990f2066970f3a5a4e034b9fac1",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

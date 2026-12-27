@@ -1085,3 +1085,34 @@ fn block_image_live_display_and_margin_updates_move_the_following_box() {
         "0,60,0,30|50,0,30,60|50,50,30,60|20,20,30,60|30,20,30,60|0,70,0,30"
     );
 }
+
+#[test]
+fn flex_image_minimum_updates_when_size_and_overflow_change() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>
+        *{margin:0;padding:0;border:0}#row{display:flex;width:1px;align-items:flex-start}
+        canvas{width:100px;min-height:30px}</style><body>
+        <div id="row"><canvas width="32" height="16" id="art"></canvas></div>
+        <p id="out"></p><script>
+          const art=document.getElementById('art');
+          function size(){
+            const r=art.getBoundingClientRect();
+            return r.width + 'x' + r.height;
+          }
+          const sizes = [size()];
+          art.style.minHeight='20px';
+          sizes.push(size());
+          art.style.flexBasis='10px';
+          sizes.push(size());
+          art.style.overflow='hidden';
+          sizes.push(size());
+          art.style.overflow='visible';
+          art.style.width='18px';
+          sizes.push(size());
+          art.style.minWidth='4px';
+          sizes.push(size());
+          document.getElementById('out').textContent=sizes.join(',');
+        </script>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "60x30,40x20,40x20,1x20,18x20,4x20");
+}

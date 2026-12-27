@@ -1277,6 +1277,15 @@ width. The block image tests in `visual_parity` and `m2_dom_platform`
 cover adjacent margins, overflow, scale, link targets and live
 display changes. Other replaced elements retain their existing rules.
 
+In a flex row or column, a naturally proportioned image with an
+automatic cross size can derive its main-axis minimum from pixel
+limits on the opposite dimension. Borders and padding count once.
+The main size and maximum can cap the automatic minimum. A flex
+basis still controls the starting size. The `flex_image_minimum`
+tests cover shrinkage, free space, stretch, scrollable overflow
+and live canvas geometry. Percentage constraints and explicit
+aspect ratios retain their prior sizing paths.
+
 HTML pages with a short or legacy-compat HTML doctype get the same default
 styles in paint and live script geometry, even without author CSS. Native
 edits and worker projections retain the page's layout mode. Opening a

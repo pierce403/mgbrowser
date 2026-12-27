@@ -291,3 +291,8 @@
   dimensions while its block-image reference sits on a single line.
   Check the containing direction through inline links. For floats,
   distinguish the percentage basis from the room left for placement.
+- 2026-12-27: Test image minima with and without room for the
+  preferred size. Set an explicit basis above and below the natural
+  size and switch between the two sizing boxes. Check a non-square
+  image with unequal horizontal and vertical padding so transferring
+  a border-box ratio cannot accidentally match the content ratio.

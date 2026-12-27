@@ -752,6 +752,9 @@ fn run_inner<const EMIT: bool>(
                 }
             }
         }
+        if flex && adapter.slots[index].ratio.is_some() {
+            adapter.measure_image_minimum(index, row);
+        }
         if let Err(reason) = adapter.view(index).validate() {
             adapter.layout.fail(node, reason);
             return None;
@@ -1253,6 +1256,112 @@ impl Adapter<'_, '_, '_> {
         Some(())
     }
 
+    // Flexbox §4.5. Transfer a constrained natural content size. Taffy's
+    // eager ratio would transfer the preferred main size back to the cross
+    // axis before flexing, sometimes including the border and padding.
+    fn measure_image_minimum(&mut self, index: usize, row: bool) {
+        let slot = &self.slots[index];
+        let Some(natural) = slot.natural else { return };
+        let s = &self.layout.styles[slot.node];
+        let l = &s.layout;
+        let (main, min_main, max_main, cross, min_cross, max_cross) = if row {
+            (
+                s.width,
+                s.min_width,
+                s.max_width,
+                s.height,
+                s.min_height,
+                s.max_height,
+            )
+        } else {
+            (
+                s.height,
+                s.min_height,
+                s.max_height,
+                s.width,
+                s.min_width,
+                s.max_width,
+            )
+        };
+        if cross != Length::Auto
+            || (min_cross == Length::Auto && max_cross == Length::Auto)
+            || ![main, min_main, max_main, min_cross, max_cross]
+                .iter()
+                .all(|v| matches!(v, Length::Auto | Length::Px(_)))
+            || l.aspect_ratio.is_some()
+            || l.width_intrinsic.is_some()
+            || l.height_intrinsic.is_some()
+            || l.min_width_intrinsic.is_some()
+            || l.min_height_intrinsic.is_some()
+            || l.max_width_intrinsic.is_some()
+            || l.max_height_intrinsic.is_some()
+            || l.max_width_fit_content
+            || self.layout.is_aspect_ratio_only_svg(slot.node)
+        {
+            return;
+        }
+        let (start, end, parent_cross, mut content) = if row {
+            (0, 2, self.parent_size.1, natural.height)
+        } else {
+            (3, 1, self.parent_size.0, natural.width)
+        };
+        let parent = &self.layout.styles[self.slots[0].node];
+        let (margin, p) = self
+            .layout
+            .edges(slot.node, self.parent_size.0.unwrap_or(0.));
+        let inset = p[start] + p[end];
+        if let Some(stretch) = parent_cross
+            && parent.layout.flex_wrap == FlexWrap::NoWrap
+            && s.margin[start] != Length::Auto
+            && s.margin[end] != Length::Auto
+            && matches!(
+                item_alignment(parent, s).keyword,
+                AlignKeyword::Normal | AlignKeyword::Stretch
+            )
+        {
+            content = stretch - margin[start] - margin[end] - inset;
+        }
+        let border = l.box_sizing == BoxSizing::BorderBox;
+        let cross_edges = if border { inset } else { 0. };
+        let min = min_cross.resolve(0.).unwrap_or(0.) - cross_edges;
+        let max = max_cross.resolve(0.).unwrap_or(MAX_EXTENT) - cross_edges;
+        content = content.min(max).max(min).max(0.);
+        let width = if row {
+            content * natural.width / natural.height
+        } else {
+            content
+        };
+        let m = &mut self.slots[index].measured;
+        m.image_content_width = Some(width);
+        if min_main != Length::Auto {
+            return;
+        }
+        // A specified size and a maximum can cap this minimum. An explicit
+        // flex basis cannot. Scrollable overflow instead gives a zero minimum.
+        let mut size = if row {
+            width
+        } else {
+            content * natural.height / natural.width
+        };
+        if border {
+            size += if row { p[1] + p[3] } else { p[0] + p[2] };
+        }
+        size = size
+            .min(main.resolve(0.).unwrap_or(MAX_EXTENT))
+            .min(max_main.resolve(0.).unwrap_or(MAX_EXTENT));
+        if !matches!(
+            l.overflow[usize::from(!row)],
+            Overflow::Visible | Overflow::Clip
+        ) {
+            size = 0.;
+        }
+        if row {
+            m.min_width = Some(size);
+        } else {
+            m.min_height = Some(size);
+        }
+    }
+
     fn image(&self, node: usize) -> bool {
         matches!(
             self.layout.document.nodes[node].tag.as_str(),
@@ -1323,6 +1432,8 @@ impl Adapter<'_, '_, '_> {
                     .max(0.0)
             } else if image && definite_height.is_some() && natural.height > 0.0 {
                 definite_height.unwrap() * natural.width / natural.height
+            } else if let Some(width) = self.slots[index].measured.image_content_width {
+                width
             } else if self.layout.is_aspect_ratio_only_svg(node) {
                 available
                     .width

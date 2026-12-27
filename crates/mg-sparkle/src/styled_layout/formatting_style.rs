@@ -23,6 +23,7 @@ pub(super) struct Measurements {
     pub(super) min_height: Option<f32>,
     pub(super) max_height: Option<f32>,
     pub(super) row_basis: Option<f32>,
+    pub(super) image_content_width: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -760,7 +761,11 @@ impl CoreStyle for StyleView<'_> {
             self.style.layout.height_intrinsic,
             Some(mg::IntrinsicSize::MinContent | mg::IntrinsicSize::MaxContent)
         );
-        if self.item_box() && !intrinsic_w && !intrinsic_h {
+        if self.item_box()
+            && !intrinsic_w
+            && !intrinsic_h
+            && self.measured.image_content_width.is_none()
+        {
             self.effective_aspect_ratio()
         } else {
             // A min/max-content size must be measured, not synthesized from an

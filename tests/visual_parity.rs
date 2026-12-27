@@ -3291,3 +3291,120 @@ fn block_image_uses_the_flow_parent_across_inline_and_contents_wrappers() {
         );
     }
 }
+
+fn check_flex_image_sizes(parent: &str, base: &str, cases: &[(&str, (u32, u32))]) {
+    let mut fonts = fonts();
+    for (css, expected) in cases {
+        let mut doc = parse(
+            &format!(
+                "<!doctype html><style>*{{margin:0;padding:0;border:0}}</style>\
+                <div style='display:flex;align-items:flex-start;{parent}'>\
+                <img id=picture src='/card.svg' style='border:1px solid green;padding:2px 4px;{base};{css}'></div>"
+            ),
+            "https://visual.example/",
+        );
+        doc.resources.insert("https://visual.example/card.svg".into(),mg_sparkle::document::ResourceData {
+            content_type:"image/svg+xml".into(),
+            bytes:b"<svg xmlns='http://www.w3.org/2000/svg' width='32' height='16'><rect width='32' height='16' fill='green'/></svg>".to_vec(),
+        });
+        let frame = render_scaled(
+            &doc,
+            &mut fonts,
+            Viewport {
+                width: 260,
+                height: 200,
+                scroll: 0,
+            },
+            &Controls::default(),
+            1.,
+        );
+        assert!(
+            frame.diagnostics.entries.is_empty(),
+            "{parent} {css} {:?}",
+            frame.diagnostics
+        );
+        let r = box_of(&doc, &frame, "#picture");
+        assert_eq!((r.width, r.height), *expected, "{parent} {css}");
+    }
+}
+
+#[test]
+fn flex_image_minimum_uses_natural_ratio_and_cross_limits_in_rows() {
+    for align in ["flex-start", "stretch"] {
+        check_flex_image_sizes(
+            &format!("width:0;align-items:{align}"),
+            "min-height:30px",
+            &[
+                ("width:100px", (70, 36)),
+                ("width:100px;box-sizing:border-box", (58, 30)),
+                ("flex-basis:10px", (70, 36)),
+                ("flex-basis:100px", (70, 36)),
+                ("width:20px", (30, 36)),
+                ("max-width:25px", (35, 36)),
+                ("width:100px;flex-basis:10px", (70, 36)),
+                ("width:100px;min-height:12px", (42, 22)),
+                ("min-height:0;max-height:8px;flex-basis:100px", (26, 14)),
+                ("width:100px;min-height:60px;max-height:5px", (110, 66)),
+                ("width:100px;max-width:21px", (31, 36)),
+                ("width:100px;min-width:5px", (15, 36)),
+                ("min-width:0", (10, 36)),
+                ("overflow:hidden", (10, 36)),
+                ("width:100px;overflow:clip", (70, 36)),
+                ("height:35px;width:100px", (80, 41)),
+            ],
+        );
+    }
+}
+
+#[test]
+fn flex_image_minimum_uses_natural_ratio_and_cross_limits_in_columns() {
+    check_flex_image_sizes(
+        "flex-direction:column;width:160px;height:1px",
+        "min-width:60px",
+        &[
+            ("height:100px", (70, 36)),
+            ("height:100px;box-sizing:border-box", (60, 31)),
+            ("flex-basis:10px", (70, 36)),
+            ("flex-basis:100px", (70, 36)),
+            ("height:20px", (70, 26)),
+            ("max-height:25px", (70, 31)),
+            ("height:100px;min-width:12px", (42, 22)),
+            ("min-width:0;max-width:8px;flex-basis:100px", (18, 10)),
+            ("height:100px;max-height:21px", (70, 27)),
+            ("min-height:0", (70, 6)),
+            ("overflow:hidden", (70, 6)),
+            ("height:100px;align-self:stretch", (160, 81)),
+            (
+                "height:100px;box-sizing:border-box;align-self:stretch",
+                (160, 81),
+            ),
+            ("flex-basis:10px;align-self:stretch", (160, 81)),
+            ("height:20px;align-self:stretch", (160, 26)),
+            ("overflow:hidden;align-self:stretch", (160, 6)),
+        ],
+    );
+}
+
+#[test]
+fn flex_image_minimum_does_not_replace_the_basis_when_there_is_room() {
+    check_flex_image_sizes(
+        "width:160px",
+        "min-height:30px",
+        &[
+            ("min-width:0", (70, 36)),
+            ("overflow:hidden", (70, 36)),
+            ("width:100px", (110, 56)),
+            ("flex-basis:100px", (110, 56)),
+        ],
+    );
+    check_flex_image_sizes(
+        "flex-direction:column;width:160px;height:120px",
+        "min-width:60px",
+        &[
+            ("min-height:0", (70, 36)),
+            ("overflow:hidden", (70, 36)),
+            ("height:100px", (210, 106)),
+            ("flex-basis:100px", (210, 106)),
+        ],
+    );
+}
