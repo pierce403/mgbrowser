@@ -40,7 +40,11 @@ browser or substitute invented news.
   Grid items needing an unresolved
   grid-area width remain explicitly rejected, not measured against a guessed
   whole-grid width. The functional `fit-content(...)` form remains unsupported.
-- PNG/GIF/JPEG and bounded external/inline SVG use the reviewed Rust decoders.
+- PNG/GIF/JPEG/WebP and bounded external/inline SVG use the reviewed Rust decoders.
+  WebP selection works through `picture` and `srcset`. The standard
+  loader recognizes WebP signatures on the two generic binary MIME
+  types documented in [DEPENDENCIES.md](DEPENDENCIES.md#pure-rust-webp-image-decoding-v0934).
+  The larger interactive image normalization path remains separate.
   Inline SVG preserves computed currentColor/fill/stroke and the actual CSS
   viewport's viewBox aspect behavior. Structured buttons paint their real DOM
   contents; text-only buttons retain the existing native control path.

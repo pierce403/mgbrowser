@@ -7460,7 +7460,7 @@ mod tests {
         let data_svg = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='12'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%3E%3Cstop%20offset='0%25'%20stop-color='%23ff0000'/%3E%3Cstop%20offset='100%25'%20stop-color='%23ff0000'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='24'%20height='12'%20fill='url(%23g)'/%3E%3C/svg%3E";
         let doc = crate::document::parse(
             &format!(
-                r#"<style>body {{ margin: 0 }} img {{ display: block }}</style><picture><source type="image/webp" srcset="/bad.webp 1x"><source srcset="{data_svg} 1x"><img id="logo" src="/missing.png"></picture>"#
+                r#"<style>body {{ margin: 0 }} img {{ display: block }}</style><picture><source type="image/avif" srcset="/bad.avif 1x"><source srcset="{data_svg} 1x"><img id="logo" src="/missing.png"></picture>"#
             ),
             "https://example.test/",
         );

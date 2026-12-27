@@ -301,3 +301,7 @@
   strip as well as a new headless page. Compare CSS metrics, actual
   PNG dimensions and the worker's inner dimensions after a native
   resize, both before and after an explicit protocol clear.
+- 2026-12-27: When enabling an image codec, check the responsive
+  MIME and URL filters, the standard and interactive response
+  loaders, and actual paint. A direct decode test misses cases
+  where the browser never requests the supported resource.
