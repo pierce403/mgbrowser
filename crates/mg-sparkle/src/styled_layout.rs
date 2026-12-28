@@ -570,6 +570,7 @@ struct LineMetrics {
     baseline: f32,
     leading: f32,
     edge_shift: f32,
+    physical: bool,
     shared: bool,
     has_text: bool,
 }
@@ -1915,12 +1916,12 @@ struct Layout<'a, 'c> {
     viewport: Viewport,
     viewport_overflow: Option<usize>,
     scene: Scene,
-    intrinsic: HashMap<(usize, Option<u32>), Intrinsic>,
+    intrinsic: HashMap<(usize, Option<u32>, bool), Intrinsic>,
     // Pass-local, at most8192 entries each (under2MiB of conservative table
     // storage including spare capacity). Depth stays in the key so a shallower
     // measurement cannot bypass the recursive admission at a deeper call site.
-    content_intrinsic_cache: HashMap<(usize, usize, [Option<u32>; 2]), Intrinsic>,
-    content_height_cache: HashMap<(usize, u32, [Option<u32>; 2], usize), f32>,
+    content_intrinsic_cache: HashMap<(usize, usize, [Option<u32>; 2], bool), Intrinsic>,
+    content_height_cache: HashMap<(usize, u32, [Option<u32>; 2], usize, bool), f32>,
     natural_images: HashMap<String, (f32, f32)>,
     natural_svg: HashMap<usize, (f32, f32)>,
     inline_svg: HashMap<usize, Option<Vec<u8>>>,
@@ -1941,6 +1942,9 @@ struct Layout<'a, 'c> {
     // Only the current inline-block's own lines can supply its baseline.
     // Nested boxes save and restore this slot around their normal layout.
     inline_baseline: Option<(usize, Option<f32>)>,
+    // Baselines exported into middle-aligned lines must use the metrics
+    // of the text supplying the baseline, including through nested blocks.
+    font_baseline: bool,
     budget: usize,
     exhausted: bool,
     failure: Option<(usize, &'static str)>,
@@ -2005,6 +2009,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             floats: Vec::new(),
             last_float_top: 0.0,
             inline_baseline: None,
+            font_baseline: false,
             budget: 2_000_000,
             exhausted: false,
             failure: None,
@@ -2311,7 +2316,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         if self.exhausted || !self.spend(depth) {
             return None;
         }
-        let key = (id, depth, height.key());
+        let key = (id, depth, height.key(), self.font_baseline);
         if let Some(size) = self.content_intrinsic_cache.get(&key) {
             return Some(*size);
         }
@@ -2419,7 +2424,13 @@ impl<'a, 'c> Layout<'a, 'c> {
         {
             return None;
         }
-        let key = (id, content_width.to_bits(), constraint.key(), depth);
+        let key = (
+            id,
+            content_width.to_bits(),
+            constraint.key(),
+            depth,
+            self.font_baseline,
+        );
         if let Some(height) = self.content_height_cache.get(&key) {
             return Some(*height);
         }
@@ -2554,12 +2565,12 @@ impl<'a, 'c> Layout<'a, 'c> {
     }
     // The line advances by the authored height. Positive leading belongs
     // outside the text fragment and splits evenly above and below it.
-    fn text_fragment(&self, node: usize, height: f32) -> (f32, f32, f32) {
+    fn text_fragment(&self, node: usize, height: f32, physical: bool) -> (f32, f32, f32) {
         let s = &self.styles[node];
-        if s.line_height.is_some() && s.font_size > 0. && height > s.font_size {
+        if s.font_size > 0. && (physical || (s.line_height.is_some() && height > s.font_size)) {
             let face = self.fonts.select_family_ref(&s.font_families);
             let (ascent, natural) = face.css_line_metrics(s.font_size, s.font_weight >= 600);
-            if natural > 0. && height > natural {
+            if natural > 0. && (physical || height > natural) {
                 return (
                     ((height - natural) * 0.5).floor(),
                     natural,
@@ -3235,7 +3246,7 @@ impl<'a, 'c> Layout<'a, 'c> {
     }
 
     fn intrinsic_with_parent(&mut self, id: usize, depth: usize, parent: Option<f32>) -> Intrinsic {
-        let key = (id, parent.map(f32::to_bits));
+        let key = (id, parent.map(f32::to_bits), self.font_baseline);
         if let Some(size) = self.intrinsic.get(&key) {
             return *size;
         }
@@ -5185,6 +5196,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         width: f32,
         containing_height: Option<f32>,
         depth: usize,
+        physical: bool,
     ) -> (f32, f32, Option<f32>) {
         let s = &self.styles[id];
         let collect = matches!(s.display, Display::InlineBlock | Display::InlineFlex)
@@ -5193,6 +5205,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             && !self.is_replaced(id)
             && !self.is_structured_button(id);
         let saved = std::mem::replace(&mut self.inline_baseline, collect.then_some((id, None)));
+        let font_baseline = std::mem::replace(&mut self.font_baseline, physical && collect);
         let (w, h) = if self.is_replaced(id) {
             self.replaced::<EMIT>(id, x, y, width, containing_height, None)
         } else if matches!(
@@ -5217,7 +5230,17 @@ impl<'a, 'c> Layout<'a, 'c> {
             (0., h + m[0] + m[2] + p[0] + p[2])
         };
         let baseline = std::mem::replace(&mut self.inline_baseline, saved).and_then(|(_, b)| b);
-        (w, h.max(0.), baseline)
+        self.font_baseline = font_baseline;
+        let h = h.max(0.);
+        let offset = if self.styles[id].vertical_align == VerticalAlign::Middle {
+            // Midpoint of the margin box, half the parent's x-height above its baseline.
+            let parent = &self.styles[self.document.nodes[id].parent];
+            let face = self.fonts.select_family_ref(&parent.font_families);
+            Some((h + face.x_height(parent.font_size, parent.font_weight >= 600)) * 0.5)
+        } else {
+            baseline
+        };
+        (w, h, offset)
     }
 
     #[cfg(test)]
@@ -5241,25 +5264,37 @@ impl<'a, 'c> Layout<'a, 'c> {
         tokens: &[Token],
         depth: usize,
     ) -> LineMetrics {
-        let mut text_height = self.styles[id].line_height.unwrap_or(0.);
+        let middle = tokens.iter().any(|token| {
+            matches!(token, Token::Box(n) if self.styles[*n].vertical_align == VerticalAlign::Middle)
+        });
+        let physical = self.font_baseline || middle;
+        let mut text_height = if physical && self.styles[id].font_size > 0. {
+            self.line_height(id)
+        } else {
+            self.styles[id].line_height.unwrap_or(0.)
+        };
         let mut ascent = if text_height > 0. {
             self.styles[id].font_size
         } else {
             0.
         };
-        let mut text_above = 0f32;
-        let mut ink_above = 0f32;
-        let mut text_below = 0f32;
+        let mut text_above = if physical { f32::NEG_INFINITY } else { 0. };
+        let mut ink_above = text_above;
+        let mut text_below = text_above;
         let mut padded = false;
         let mut add_text = |font_size: f32, h: f32, (leading, ink, shift): (f32, f32, f32)| {
-            let top = font_size + leading;
+            let top = font_size + leading - if physical { shift } else { 0. };
             padded |= ink < h;
             text_above = text_above.max(top);
             ink_above = ink_above.max(top - shift);
             text_below = text_below.max(h - top);
         };
         if text_height > 0. {
-            add_text(ascent, text_height, self.text_fragment(id, text_height));
+            add_text(
+                ascent,
+                text_height,
+                self.text_fragment(id, text_height, physical),
+            );
         }
         let mut height = 0f32;
         let mut edge_height = 0f32;
@@ -5280,7 +5315,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     if s.display == Display::Inline && on_line_edge(s) {
                         edge_height = edge_height.max(h);
                     } else {
-                        add_text(s.font_size, h, self.text_fragment(*node, h));
+                        add_text(s.font_size, h, self.text_fragment(*node, h, physical));
                         text_height = text_height.max(h);
                         ascent = ascent.max(s.font_size);
                     }
@@ -5293,13 +5328,17 @@ impl<'a, 'c> Layout<'a, 'c> {
                         width,
                         containing_height,
                         depth,
+                        physical,
                     );
                     if on_line_edge(&self.styles[*child]) {
                         edge_height = edge_height.max(h);
                         continue;
                     }
                     height = height.max(h);
-                    if self.styles[*child].vertical_align == VerticalAlign::Baseline {
+                    if matches!(
+                        self.styles[*child].vertical_align,
+                        VerticalAlign::Baseline | VerticalAlign::Middle
+                    ) {
                         if let Some(b) = offset {
                             shared = true;
                             above = above.max(b);
@@ -5313,11 +5352,12 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
         }
         let mut edge_shift = 0.;
-        if padded && has_text {
+        let padded = (physical && text_above.is_finite()) || (padded && has_text);
+        if padded {
             text_height = text_above + text_below;
-            // The exported baseline is relative to the em. Align a box
-            // without a text baseline to the measured ascent instead.
-            edge_shift = text_above - ink_above;
+            if !physical {
+                edge_shift = text_above - ink_above;
+            }
             shared |= bottom.is_finite();
         }
         if bottom.is_finite() {
@@ -5325,12 +5365,12 @@ impl<'a, 'c> Layout<'a, 'c> {
             below = below.max(-edge_shift);
         }
         height = height.max(text_height);
-        let text_leading = if padded && has_text {
+        let text_leading = if padded {
             text_above - ascent
         } else {
             line_leading(ascent, text_height)
         };
-        let leading = if padded && has_text || height == text_height {
+        let leading = if padded || height == text_height {
             text_leading
         } else {
             line_leading(ascent, height)
@@ -5352,6 +5392,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             baseline,
             leading,
             edge_shift,
+            physical,
             shared,
             has_text,
         }
@@ -5493,6 +5534,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             baseline,
             leading,
             edge_shift,
+            physical,
             shared,
             has_text,
         } = self.measure_line(id, width, containing_height, tokens, depth);
@@ -5538,7 +5580,8 @@ impl<'a, 'c> Layout<'a, 'c> {
                     if EMIT {
                         let s = &self.styles[*node];
                         let h = self.line_height(*node);
-                        let (own_leading, fragment_height, _) = self.text_fragment(*node, h);
+                        let (own_leading, fragment_height, shift) =
+                            self.text_fragment(*node, h, physical);
                         let ty = if s.display == Display::Inline && on_line_edge(s) {
                             let dy = if s.vertical_align == VerticalAlign::Top {
                                 0.
@@ -5546,6 +5589,8 @@ impl<'a, 'c> Layout<'a, 'c> {
                                 height - h
                             };
                             y + dy + own_leading
+                        } else if physical {
+                            y + baseline - s.font_size + shift
                         } else if shared {
                             y + baseline - s.font_size
                         } else {
@@ -5553,7 +5598,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                         };
                         let r = Rect {
                             x: left,
-                            y: ty,
+                            y: if physical { ty.round() } else { ty },
                             w: *tw,
                             h: fragment_height,
                         };
@@ -5579,17 +5624,24 @@ impl<'a, 'c> Layout<'a, 'c> {
                         width,
                         containing_height,
                         depth,
+                        physical,
                     );
                     if EMIT {
                         let shift = match self.styles[*child].vertical_align {
                             VerticalAlign::Top => 0.,
-                            VerticalAlign::Baseline if shared => {
+                            VerticalAlign::Baseline | VerticalAlign::Middle if shared => {
                                 baseline - offset.unwrap_or(h + edge_shift)
                             }
                             _ => height - h,
                         };
                         if shift > 0. {
-                            self.scene.shift(start, 0., shift);
+                            // Middle alignment often produces a half pixel.
+                            // Move boxes, hits, clips and paint by the same amount.
+                            self.scene.shift(
+                                start,
+                                0.,
+                                if physical { shift.round() } else { shift },
+                            );
                         }
                     }
                     left += w;
@@ -6653,7 +6705,10 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
             let lh = self.line_height(id);
             let fs = self.styles[id].font_size;
-            return (!export || lh > 0.).then(|| fs + self.text_fragment(id, lh).0);
+            return (!export || lh > 0.).then(|| {
+                let (leading, _, shift) = self.text_fragment(id, lh, self.font_baseline);
+                fs + leading - if self.font_baseline { shift } else { 0. }
+            });
         }
         let (_, p) = self.edges(id, width);
         let inner_w = (width - p[1] - p[3]).max(0.0);
@@ -7135,7 +7190,7 @@ mod tests {
         assert!(!layout.exhausted);
         assert!(
             layout.content_height_cache.capacity()
-                * (std::mem::size_of::<(usize, u32, Option<u32>, usize)>()
+                * (std::mem::size_of::<(usize, u32, [Option<u32>; 2], usize, bool)>()
                     + std::mem::size_of::<f32>()
                     + 16)
                 < 2 * 1024 * 1024

@@ -1956,14 +1956,32 @@ impl Fonts {
         self.css_line_metrics(size, false).1
     }
 
-    pub(crate) fn css_line_metrics(&self, size: f32, bold: bool) -> (f32, f32) {
-        let size = font_size(size);
-        let face = if bold {
+    fn weighted(&self, bold: bool) -> &Self {
+        if bold {
             self.bold.as_deref().unwrap_or(self)
         } else {
             self
-        };
-        face.font
+        }
+    }
+
+    pub(crate) fn x_height(&self, size: f32, bold: bool) -> f32 {
+        if size <= 0. {
+            return 0.;
+        }
+        let size = font_size(size);
+        self.weighted(bold)
+            .font
+            .as_ref()
+            .filter(|f| f.has_glyph('x'))
+            .map(|f| f.metrics('x', size).bounds.height.round())
+            .filter(|h| h.is_finite() && *h > 0.)
+            .unwrap_or(size * 0.5)
+    }
+
+    pub(crate) fn css_line_metrics(&self, size: f32, bold: bool) -> (f32, f32) {
+        let size = font_size(size);
+        self.weighted(bold)
+            .font
             .as_ref()
             .and_then(|f| f.horizontal_line_metrics(size))
             .map_or((size, size * 1.2), |m| {

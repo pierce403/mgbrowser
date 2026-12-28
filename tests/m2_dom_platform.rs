@@ -1203,3 +1203,19 @@ fn positive_leading_tracks_live_line_height_and_keeps_the_following_box_in_flow(
         "12,24,48|24,24,72|0,20,20|12,24,48"
     );
 }
+
+#[test]
+fn middle_atomic_live_parent_changes_use_worker_fallback_font_metrics() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+      #line{font:16px/40px sans-serif}#icon{vertical-align:middle;display:inline-block;width:18px;height:10px}</style>
+      <body><div id=line><span id=icon></span></div><div id=tail style='height:2px'></div><p id=out></p>
+      <script>const line=document.getElementById("line"),icon=document.getElementById("icon");
+      function sample(){return icon.getBoundingClientRect().y+","+document.getElementById("tail").getBoundingClientRect().y;}
+      const a=[sample()];
+      line.style.fontSize="20px";a.push(sample());
+      for(const align of ["top","bottom","middle"]){icon.style.verticalAlign=align;a.push(sample());}
+      document.getElementById("out").textContent=a.join("|");</script>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "17,40|18,40|0,40|30,40|18,40");
+}

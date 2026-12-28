@@ -342,3 +342,6 @@
 - Check link ink and inactive whitespace separately on tall lines.
   Also measure the next block and the baseline exported to another
   inline box. Correct text placement alone can hide a changed advance.
+- For half-pixel baseline offsets, sample both endpoint pixels and
+  both adjacent misses. Include a label whose supplying font and
+  line height differ from its parent and from the aligned box.

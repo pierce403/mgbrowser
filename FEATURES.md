@@ -1425,6 +1425,14 @@ either side of the baseline can come from different runs. The
 changes and exported baselines alongside clipped and empty boxes.
 Short lines and full typography remain separate work.
 
+In horizontal lines, `vertical-align: middle` on an atomic box
+uses the parent's baseline and x-height. Nested labels can supply
+the baseline through inline blocks and flex boxes. The
+`middle_atomic` checks cover margins, short lines, live parent
+font edits and the first and last clickable rows at three scales.
+The fallback x-height is half the font size. Middle alignment of
+arbitrary inline text subtrees remains open.
+
 Top and bottom aligned text in an inline element and atomic inline
 margin boxes contribute height without moving their peers' shared
 baseline. The `inline_edge_alignment` checks cover multiple lines,

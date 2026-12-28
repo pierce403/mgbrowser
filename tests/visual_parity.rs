@@ -3854,3 +3854,117 @@ fn positive_leading_reserves_descent_below_baseline_aligned_boxes() {
         }
     }
 }
+
+#[test]
+fn middle_atomic_aligns_the_margin_box_on_the_parent_x_height() {
+    for (font, label, h, margins, y, line) in [
+        ("0/0", "", 24, "", 52, 76),
+        (
+            "13px/27px",
+            "font:14px/18px sans-serif;height:40px;padding:10px;margin:12px 0;box-sizing:border-box",
+            48,
+            "",
+            9,
+            64,
+        ),
+        (
+            "16px/16px",
+            "display:inline-flex;font:16px/16px sans-serif",
+            10,
+            "margin:2px 0 6px",
+            2,
+            65,
+        ),
+    ] {
+        let text = if label.is_empty() { "" } else { "A" };
+        let doc = parse(
+            &format!(
+                "<!doctype html><style>*{{margin:0;padding:0;border:0}}#line{{font:{font} sans-serif}}\
+           #a,#b{{display:inline-block;width:32px;height:64px}}#a{{{label}}}\
+           #b{{vertical-align:middle;background:#304786;height:{h}px;{margins}}}</style>\
+           <div id=line><span id=a>{text}</span><a id=b href='/next'></a></div><div id=tail style='height:2px'></div>"
+            ),
+            "https://visual.example/",
+        );
+        let mut font = fonts();
+        for scale in [1., 1.25, 2.] {
+            let f = render_scaled(
+                &doc,
+                &mut font,
+                Viewport {
+                    width: 180,
+                    height: 104,
+                    scroll: 0,
+                },
+                &Controls::default(),
+                scale,
+            );
+            assert!(f.diagnostics.entries.is_empty(), "{:?}", f.diagnostics);
+            let b = box_of(&doc, &f, "#b");
+            assert_eq!(
+                (b.y, b.height, box_of(&doc, &f, "#tail").y),
+                (y, h, line),
+                "{label} {scale}"
+            );
+            assert!(
+                f.hits
+                    .iter()
+                    .any(|r| (r.x, r.y, r.w, r.h) == (b.x, y, 32, h))
+            );
+            let edge = |n: i32| f.canvas.physical_edge(i64::from(n)) as u32;
+            let x = edge(b.x + 10);
+            let (top, bottom) = (edge(y), edge(y + h as i32));
+            for row in [top, bottom - 1] {
+                assert_eq!(pixel(&f, x, row) & 0xffffff, 0x304786);
+            }
+            for row in [top - 1, bottom] {
+                assert_eq!(pixel(&f, x, row) & 0xffffff, 0xffffff);
+            }
+        }
+    }
+}
+
+#[test]
+fn middle_atomic_uses_the_line_that_supplies_a_nested_baseline() {
+    for display in ["inline-block", "inline-flex"] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='font:16px/24px sans-serif'>\
+          <span style='display:{display};font:64px/8px sans-serif'><span style='display:block;font:16px/24px sans-serif'>Test</span></span>\
+          <span id=icon style='display:inline-block;width:12px;height:12px;vertical-align:middle'></span></div>\
+          <div id=tail style='height:2px'></div>"
+            ),
+            200,
+            100,
+        );
+        let run = f.text_runs.iter().find(|r| r.text == "Test").unwrap();
+        assert_eq!(
+            (
+                run.y,
+                run.height,
+                box_of(&doc, &f, "#icon").y,
+                box_of(&doc, &f, "#tail").y
+            ),
+            (2, 19, 7, 24),
+            "{display}"
+        );
+    }
+}
+
+#[test]
+fn middle_atomic_accounts_for_negative_leading_and_a_different_inline_parent() {
+    let (doc, f) = render_html(
+        "<div style='font:48px/8px sans-serif'><a id=word href='/word'>Test</a><span id=bar style='vertical-align:middle;display:inline-block;width:12px;height:64px'></span></div>\
+        <div id=next style='font:16px/40px sans-serif'><span style='display:inline-block;vertical-align:middle;width:14px;height:64px'></span>\
+        <span style='font-size:20px'><span id=icon style='display:inline-block;vertical-align:middle;width:14px;height:24px'></span></span></div>",
+        230,
+        150,
+    );
+    let run = f.text_runs.iter().find(|r| r.text == "Test").unwrap();
+    assert_eq!((run.y, run.height, box_of(&doc, &f, "#bar").y), (0, 56, 0));
+    assert!(f.hits.iter().any(|r| r.y == 0 && r.h == 56));
+    assert_eq!(
+        (box_of(&doc, &f, "#next").y, box_of(&doc, &f, "#icon").y),
+        (64, 83)
+    );
+}
