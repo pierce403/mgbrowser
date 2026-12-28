@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 267,
-    "PASS": 682,
+    "FAIL": 262,
+    "PASS": 687,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -723,7 +723,7 @@
       "test": "css/css-flexbox/dynamic-orthogonal-flex-item.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/dynamic-stretch-change.html"
     },
     {
@@ -1823,7 +1823,7 @@
       "test": "css/css-flexbox/flexbox-definite-cross-size-constrained-percentage.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-definite-sizes-001.html"
     },
     {
@@ -2235,7 +2235,7 @@
       "test": "css/css-flexbox/flexbox-safe-overflow-position-006.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-single-line-clamp-1.html"
     },
     {
@@ -2243,7 +2243,7 @@
       "test": "css/css-flexbox/flexbox-single-line-clamp-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-single-line-clamp-3.html"
     },
     {
@@ -3883,7 +3883,7 @@
       "test": "css/css-flexbox/stretched-child-in-nested-flexbox-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/stretched-child-in-nested-flexbox-003.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "aa05d2b98ea57d78517633001c778947879843aa1f324f1c5d71ed2b2dcd07c1",
+  "source_sha256": "ad5c4bc902bb2876070456952bc169bdb818b76196e93963e16e92d0618a45d0",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

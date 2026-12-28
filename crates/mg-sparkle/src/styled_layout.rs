@@ -102,7 +102,54 @@ struct ContentHeight {
     maximum: Option<f32>,
 }
 
+// A single flex line uses the container's limits for final placement
+// (Flexbox §9.4), never to measure a flex base or an intrinsic minimum.
+#[derive(Default)]
+struct FormatHeight {
+    content: ContentHeight,
+    minimum: Option<f32>,
+    maximum: Option<f32>,
+}
+
+impl<T: Into<ContentHeight>> From<T> for FormatHeight {
+    fn from(value: T) -> Self {
+        Self {
+            content: value.into(),
+            ..Self::default()
+        }
+    }
+}
+
 impl ContentHeight {
+    fn row_bounds(
+        self,
+        s: &ComputedStyle,
+        resolve: impl Fn(Length) -> Option<f32>,
+    ) -> FormatHeight {
+        if self.definite.is_none()
+            && matches!(s.display, Display::Flex | Display::InlineFlex)
+            && matches!(
+                s.layout.flex_direction,
+                FlexDirection::Row | FlexDirection::RowReverse
+            )
+            && s.layout.flex_wrap == FlexWrap::NoWrap
+        {
+            FormatHeight {
+                content: self,
+                minimum: resolve(s.min_height),
+                maximum: resolve(s.max_height),
+            }
+        } else {
+            self.into()
+        }
+    }
+
+    // A parent already resolved an item's limits, including percentages of
+    // its grid area. That allocation need not be a definite percentage basis.
+    fn allocated(self, s: &ComputedStyle, height: f32) -> FormatHeight {
+        self.row_bounds(s, |v| (v != Length::Auto).then_some(height))
+    }
+
     fn resolve(
         s: &ComputedStyle,
         padding: [f32; 4],
@@ -3965,7 +4012,14 @@ impl<'a, 'c> Layout<'a, 'c> {
                 ContentHeight {
                     definite: child_height,
                     ..constraints
-                },
+                }
+                .row_bounds(s, |v| {
+                    // The intrinsic minimum is taken from the unclamped content.
+                    if s.layout.min_height_intrinsic.is_some() {
+                        return None;
+                    }
+                    ContentHeight::resolve(s, padding, containing_height, v).definite
+                }),
                 depth + 1,
             )
             .map_or_else(|| 0.0, |size| size.height)
@@ -6092,7 +6146,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     content.x,
                     content.y,
                     taffy::AvailableSpace::Definite(content.w),
-                    constraint,
+                    constraint.allocated(&self.styles[id], content.h),
                     depth + 1,
                 );
             }

@@ -500,7 +500,7 @@ pub(super) fn run<const EMIT: bool>(
     x: f32,
     y: f32,
     width: AvailableSpace,
-    height: impl Into<super::ContentHeight>,
+    height: impl Into<super::FormatHeight>,
     depth: usize,
 ) -> Option<Size<f32>> {
     let result = run_inner::<EMIT>(layout, id, x, y, width, height.into(), depth);
@@ -516,9 +516,10 @@ fn run_inner<const EMIT: bool>(
     x: f32,
     y: f32,
     width: AvailableSpace,
-    constraint: super::ContentHeight,
+    bounds: super::FormatHeight,
     depth: usize,
 ) -> Option<Size<f32>> {
+    let constraint = bounds.content;
     let height = constraint.definite;
     if layout.exhausted
         || !layout.spend(depth)
@@ -605,6 +606,10 @@ fn run_inner<const EMIT: bool>(
         root.measured.max_height = constraint
             .maximum
             .or_else(|| adapter.layout.intrinsic_height(id, 0., None).maximum);
+    }
+    if bounds.minimum.is_some() || bounds.maximum.is_some() {
+        root.measured.min_height = bounds.minimum;
+        root.measured.max_height = bounds.maximum;
     }
     adapter.slots.push(root);
     let mut index = 0;
@@ -1118,7 +1123,10 @@ impl Adapter<'_, '_, '_> {
                 let h = slot
                     .definite_height
                     .then_some((size.height - p[0] - p[2]).max(0.));
-                let height = self.item_height(index, h);
+                let height = self.item_height(index, h).allocated(
+                    &self.layout.styles[node],
+                    (size.height - p[0] - p[2]).max(0.),
+                );
                 let saved = self.layout.inline_baseline.replace((node, None));
                 let result = run::<false>(
                     self.layout,
@@ -2102,10 +2110,19 @@ impl LayoutPartialTree for Adapter<'_, '_, '_> {
         slot.geometry = *geometry;
         slot.written = true;
     }
-    fn compute_child_layout(&mut self, id: NodeId, input: LayoutInput) -> LayoutOutput {
+    fn compute_child_layout(&mut self, id: NodeId, mut input: LayoutInput) -> LayoutOutput {
         // This runs even when compute_cached_layout returns a hit.
         if self.failed() || !self.spend_callback(id) {
             return LayoutOutput::HIDDEN;
+        }
+        if usize::from(id) != 0
+            && self.parent_size.1.is_none()
+            && input.parent_size.height.is_some()
+        {
+            let root = self.view(0);
+            if root.container_is_row && root.container_is_flex {
+                input.parent_size.height = None;
+            }
         }
         if input.run_mode == RunMode::PerformLayout && usize::from(id) != 0 {
             let index = usize::from(id);

@@ -1353,6 +1353,14 @@ containing content height to determine their width. The flex tests in
 height changes in horizontal writing. General intrinsic sizing and
 vertical layout remain open.
 
+In an auto-height flex row with wrapping disabled, the line respects
+numeric height limits before the browser stretches or aligns items.
+This includes percentage limits with a definite parent. The line size
+does not make the container a percentage basis. A stretched item can
+still resolve a percentage on its own child. The `flex_line_limits`
+tests cover nested flex and grid items, live changes, intrinsic minimums,
+overflow, automatic margins and link geometry at three display scales.
+
 Single-line horizontal flex rows account for a fixed length basis
 when a non-replaced item cannot grow or cannot shrink. Numeric
 preferred widths and automatic minimums contribute in the item's

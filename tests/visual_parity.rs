@@ -4202,3 +4202,236 @@ fn flex_inline_svg_keeps_distinct_image_and_explicit_size_rules() {
     assert_eq!(size("#fixed"), (25, 60, 30));
     assert_eq!(size("#inline"), (25, 75, 38));
 }
+
+#[test]
+fn flex_line_limits_apply_before_alignment_and_stretch() {
+    for (container, item, child, expected) in [
+        ("min-height:72px", "", "height:10px", (0, 72, 10)),
+        ("max-height:72px", "", "height:100px", (0, 72, 100)),
+        (
+            "min-height:45%;align-items:center",
+            "",
+            "height:10px",
+            (31, 10, 10),
+        ),
+        (
+            "max-height:45%;align-items:flex-end;flex-direction:row-reverse",
+            "",
+            "height:100px",
+            (-28, 100, 100),
+        ),
+        (
+            "min-height:72px",
+            "margin-top:auto",
+            "height:10px",
+            (62, 10, 10),
+        ),
+        (
+            "min-height:72px;max-height:36px;box-sizing:border-box;padding:4px 0;border:2px solid",
+            "",
+            "height:100px",
+            (6, 60, 100),
+        ),
+        (
+            "min-height:72px",
+            "border:1px solid;margin:4px 0",
+            "height:10px",
+            (4, 64, 10),
+        ),
+        (
+            "min-height:72px;display:inline-flex;vertical-align:top",
+            "",
+            "height:10px",
+            (0, 72, 10),
+        ),
+        (
+            "min-height:72px;flex-wrap:wrap",
+            "",
+            "height:10px",
+            (0, 10, 10),
+        ),
+        (
+            "min-height:72px;flex-direction:column",
+            "",
+            "height:10px",
+            (0, 10, 10),
+        ),
+        ("min-height:72px", "", "height:50%", (0, 72, 36)),
+        (
+            "min-height:72px;align-items:flex-start",
+            "",
+            "height:50%",
+            (0, 0, 0),
+        ),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<section style='height:160px;width:224px'>\
+            <div id=line style='display:flex;width:180px;align-content:flex-start;{container}'>\
+            <div id=item style='width:100px;background:green;{item}'>\
+            <div id=child style='width:15px;{child}'></div></div></div><div id=tail style='height:2px'></div></section>"
+            ),
+            240,
+            190,
+        );
+        let r = box_of(&d, &f, "#item");
+        assert_eq!(box_of(&d, &f, "#line").height, 72, "{container}");
+        assert_eq!(box_of(&d, &f, "#tail").y, 72, "{container}");
+        assert_eq!(
+            (r.y, r.height, box_of(&d, &f, "#child").height),
+            expected,
+            "{container} {item} {child}"
+        );
+    }
+}
+
+#[test]
+fn flex_line_limits_bound_the_background_and_link_but_preserve_child_overflow() {
+    for (rule, child) in [("min-height:72px", 10), ("max-height:72px", 100)] {
+        let d = parse(
+            &format!(
+                "<!doctype html><style>*{{margin:0;padding:0;border:0}}\
+            div{{display:flex;align-content:start;width:160px;{rule}}}\
+            a{{width:100px;box-sizing:border-box;border:2px solid #304786;background:#13824c}}\
+            i{{display:block;width:10px;height:{child}px;background:#774422}}</style>\
+            <div><a href='/article'><i></i></a></div>"
+            ),
+            "https://visual.example/",
+        );
+        let mut font = fonts();
+        for scale in [1., 1.25, 2.] {
+            let f = render_scaled(
+                &d,
+                &mut font,
+                Viewport {
+                    width: 180,
+                    height: 130,
+                    scroll: 0,
+                },
+                &Controls::default(),
+                scale,
+            );
+            assert!(f.diagnostics.entries.is_empty(), "{:?}", f.diagnostics);
+            let edge = |x| f.canvas.physical_edge(x) as u32;
+            assert_eq!(
+                pixel(&f, edge(60), edge(70) - 1),
+                0x13824c,
+                "{scale} {rule}"
+            );
+            assert_eq!(
+                pixel(&f, edge(60), edge(72) - 1),
+                0x304786,
+                "{scale} {rule}"
+            );
+            assert_eq!(pixel(&f, edge(60), edge(72)), 0xffffff, "{scale} {rule}");
+            if child > 72 {
+                assert_eq!(pixel(&f, edge(6), edge(86)), 0x774422);
+            }
+            assert!(
+                f.hits
+                    .iter()
+                    .any(|h| (h.x, h.y, h.w, h.h) == (0, 0, 100, 72)),
+                "{scale} {rule}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flex_line_limits_keep_intrinsic_floors_and_unclamped_column_bases() {
+    // The intrinsic minimum beats the 40px cap. A column distributes
+    // free space from two 20px bases before applying its item's minimum.
+    for (parent, rule, h, expected) in [
+        (
+            "",
+            "min-height:min-content;max-height:40px",
+            80,
+            (80, 80, 20),
+        ),
+        (
+            "display:flex;flex-direction:column",
+            "min-height:25%",
+            20,
+            (100, 100, 100),
+        ),
+        (
+            "display:flex;flex-direction:column-reverse",
+            "min-height:80px",
+            20,
+            (100, 100, 100),
+        ),
+        (
+            "display:grid;align-items:start;grid-template-rows:80px 120px",
+            "min-height:25%",
+            8,
+            (20, 20, 20),
+        ),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<section style='width:200px;height:200px;{parent}'>\
+            <div id=line style='display:flex;flex:auto;align-content:start;{rule}'>\
+            <div id=item><div style='height:{h}px'></div></div></div>\
+            <div id=tail style='flex:auto;height:20px'></div></section>"
+            ),
+            240,
+            220,
+        );
+        let height = |id| box_of(&d, &f, id).height;
+        assert_eq!(
+            (height("#line"), height("#item"), height("#tail")),
+            expected,
+            "{rule} {parent}"
+        );
+    }
+}
+
+#[test]
+fn flex_line_limits_equal_bounds_leave_percentage_items_indefinite() {
+    for max in [40, 60] {
+        for h in [12, 80] {
+            let (d, f) = render_html(
+                &format!(
+                    "<div id=line style='display:flex;min-height:60px;max-height:{max}px;align-content:start'>\
+                <div id=item style='height:50%'><div style='height:{h}px'></div></div>\
+                <div id=stretch style='width:40px;max-height:30%'></div></div>"
+                ),
+                240,
+                100,
+            );
+            assert_eq!(box_of(&d, &f, "#line").height, 60);
+            assert_eq!(box_of(&d, &f, "#item").height, h);
+            assert_eq!(box_of(&d, &f, "#stretch").height, 60);
+        }
+    }
+}
+
+#[test]
+fn flex_line_limits_collapse_struts_do_not_resolve_percentage_heights() {
+    for h in [0, 12, 130] {
+        let (d, f) = render_html(
+            &format!(
+                "<div id=line style='display:flex;align-items:flex-start;min-height:100px'>\
+            <div style='visibility:collapse;height:0'></div>\
+            <div id=item style='width:10px;height:50%'><div style='height:{h}px'></div></div></div>"
+            ),
+            160,
+            160,
+        );
+        assert_eq!(box_of(&d, &f, "#line").height, 100.max(h));
+        assert_eq!(box_of(&d, &f, "#item").height, h);
+    }
+}
+
+#[test]
+fn flex_line_limits_equal_bounds_keep_large_rows_within_the_work_budget() {
+    let items = "<div style='width:1px;height:1px'></div>".repeat(512);
+    let rows = format!("<div style='display:flex;min-height:20px;max-height:20px'>{items}</div>")
+        .repeat(4);
+    let (d, f) = render_html(
+        &format!("{rows}<div id=tail style='height:2px'></div>"),
+        240,
+        120,
+    );
+    assert_eq!(box_of(&d, &f, "#tail").y, 80);
+}

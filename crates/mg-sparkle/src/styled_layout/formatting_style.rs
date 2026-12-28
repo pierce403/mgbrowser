@@ -138,7 +138,19 @@ impl<'a> StyleView<'a> {
             other => other,
         }
     }
+    // Matching limits and collapse struts give Taffy a numerical cross size,
+    // even when the container is indefinite. The item still uses its content
+    // height and an unresolved percentage does not qualify for stretch.
+    fn indefinite_row_percent(self, value: &mg::Length) -> bool {
+        self.container_is_flex
+            && self.container_is_row
+            && self.parent_size.1.is_none()
+            && matches!(value, mg::Length::Percent(_))
+    }
     fn captioned_height(self, value: &mg::Length) -> Dimension {
+        if self.indefinite_row_percent(value) {
+            return Dimension::max_content();
+        }
         if self.measured.caption_height != 0.
             && let Some(h) = super::height_length(*value, self.parent_size.1)
         {
@@ -232,10 +244,13 @@ impl<'a> StyleView<'a> {
             };
             return Size {
                 width: limit(w, &width, self.parent_size.0),
-                height: limit(h, &height, self.parent_size.1),
+                height: if h.is_none() && self.indefinite_row_percent(&height) {
+                    LengthPercentageAuto::auto()
+                } else {
+                    limit(h, &height, self.parent_size.1)
+                },
             };
         }
-        let wrap_cap = if minimum { None } else { h };
         let grid = self.grid();
         let bound = |v: Option<f32>| {
             v.map_or_else(LengthPercentageAuto::auto, LengthPercentageAuto::length)
@@ -245,7 +260,7 @@ impl<'a> StyleView<'a> {
                 grid.filter(|g| g.col_auto_repeat.is_some())
                     .and_then(|_| self.root_auto_repeat_content_bound(width, true)),
             ),
-            height: bound(wrap_cap.or_else(|| {
+            height: bound(h.or_else(|| {
                 grid.filter(|g| g.row_auto_repeat.is_some())
                     .and_then(|_| self.root_auto_repeat_content_bound(height, false))
             })),

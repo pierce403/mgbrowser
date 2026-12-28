@@ -354,3 +354,7 @@
 - When consolidating recursive tests, keep each child branch and its
   assertions intact. Check individual stream caps and stdin inheritance.
   Exercise unsuccessful exit, timeout, overflow and cleanup separately.
+- For auto-height flexboxes, distinguish the final line height, a
+  definite percentage basis and the unclamped flex base. Include
+  matching min/max bounds with a percentage-height item, a child
+  of a stretched item and a nested grid area in regression tests.

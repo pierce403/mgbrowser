@@ -1259,3 +1259,25 @@ fn flex_inline_svg_remeasures_after_row_width_and_margin_edits() {
     );
     assert_eq!(text_of(&reply, "#out"), "100x50,58x29,48x24,44x22,80x40");
 }
+
+#[test]
+fn flex_line_limits_realign_on_live_parent_and_item_edits() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+        section{height:160px}#line{display:flex;width:150px;align-content:flex-start;min-height:45%}
+        #item{width:100px}#child{height:10px}</style>
+        <section><div id=line><div id=item><div id=child></div></div></div></section>
+        <p id=out></p><script>
+        const line=document.getElementById('line'),item=document.getElementById('item');
+        function box(){const r=item.getBoundingClientRect();return r.y+','+r.height;}
+        const seen=[box()];
+        line.style.alignItems='center';seen.push(box());
+        line.style.alignItems='stretch';line.style.flexWrap='wrap';seen.push(box());
+        line.style.flexWrap='nowrap';line.style.minHeight='0px';
+        line.style.maxHeight='36px';document.getElementById('child').style.height='100px';seen.push(box());
+        line.style.minHeight='50px';seen.push(box());
+        document.getElementById('out').textContent=seen.join('|');
+        </script>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "0,72|31,10|0,10|0,36|0,50");
+}
