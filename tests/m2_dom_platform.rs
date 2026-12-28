@@ -1145,3 +1145,35 @@ fn flex_contribution_tracks_edits_to_the_row_inside_a_table() {
     );
     assert_eq!(text_of(&reply, "#out"), "0x12,40x12,40x24,48x12,22x24");
 }
+
+#[test]
+fn table_flex_caption_preserves_live_wrapper_geometry() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>
+        *{margin:0;padding:0;border:0;border-spacing:0}
+        #f{display:flex;width:180px}
+        #t{display:table;flex:0 0 80px;height:50px;box-sizing:content-box;border:10px solid}
+        #cap{display:table-caption;height:30px}
+        #c{display:table-cell}
+        </style><body><div id=f><div id=t><div id=cap></div><div id=c></div></div></div>
+        <p id=out></p><script>
+          const t=document.getElementById('t'), cap=document.getElementById('cap');
+          function sizes(){
+            const table=t.getBoundingClientRect(), cell=document.getElementById('c').getBoundingClientRect();
+            return [table.y,table.width,table.height,cap.getBoundingClientRect().y,cell.y,cell.height].join(',');
+          }
+          const cases=[sizes()];
+          t.style.transform='translateY(4px)';
+          cases.push(sizes());
+          cap.setAttribute('style','caption-side:bottom;height:20px');
+          cases.push(sizes());
+          cap.style.display='none';
+          cases.push(sizes());
+          document.getElementById('out').textContent=cases.join('|');
+        </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "0,100,100,0,40,50|4,100,100,4,44,50|4,100,90,74,14,50|4,100,70,0,14,50"
+    );
+}

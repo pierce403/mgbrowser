@@ -1432,6 +1432,14 @@ wrapping changes with sibling sizes. The row keeps its specified
 height. The `flex_row_table` tests cover edge insets, preferred
 minimums, wrapping and links over the cell.
 
+In a definite-width flex container, a caption spans the table's
+border box. The wrapper includes the caption above or below the
+grid. A definite column basis or row height sizes the grid. Table
+backgrounds stay inside the grid border. The `table_flex_caption`
+tests cover both axes, content wrapping, negative margins, link
+targets and live DOM geometry. Complex table fragmentation and
+width changes during the corrective pass remain unsupported.
+
 HTML and CSS tables can lay out a sequence of direct cells as one row
 without changing the document tree. Tables with only ordinary children
 retain their content. Cell widths contribute preferred column sizes,

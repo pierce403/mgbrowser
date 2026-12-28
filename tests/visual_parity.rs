@@ -3592,3 +3592,111 @@ fn flex_row_table_contributes_its_height_to_the_collapse_strut() {
     assert_eq!(box_of(&doc, &f, "#after").y, 100);
     assert_eq!(box_of(&doc, &f, "#half").height, 50);
 }
+
+#[test]
+fn table_flex_caption_wraps_the_grid_border_and_moves_the_next_item() {
+    for (direction, props) in [
+        ("row", "height:50px;flex:0 0 80px"),
+        ("column", "width:80px;flex:0 0 50px"),
+    ] {
+        for (side, grid, cap) in [("top", 30, 0), ("bottom", 0, 70)] {
+            for body in [
+                "",
+                "<div id=cell style='display:table-cell;height:15px'></div>",
+                "<div id=child style='height:15px'></div>",
+            ] {
+                let (doc, f) = render_html(
+                    &format!(
+                        "<div style='display:flex;flex-direction:{direction};width:180px'>\
+                     <div id=t style='display:table;box-sizing:content-box;border-spacing:0;border:10px solid black;background:green;{props}'>\
+                     <a id=cap href='/caption' style='display:table-caption;caption-side:{side};height:20px;border:5px solid red;background:blue'></a>\
+                     {body}</div><div id=next style='width:5px;height:5px;flex:none'></div></div>\
+                     <div id=after style='height:6px'></div>"
+                    ),
+                    220,
+                    140,
+                );
+                let t = box_of(&doc, &f, "#t");
+                let c = box_of(&doc, &f, "#cap");
+                assert_eq!(
+                    (t.x, t.y, t.width, t.height),
+                    (0, 0, 100, 100),
+                    "{direction} {side} {body}"
+                );
+                assert_eq!((c.x, c.y, c.width, c.height), (0, cap, 100, 30));
+                let next = box_of(&doc, &f, "#next");
+                assert_eq!(
+                    (next.x, next.y),
+                    if direction == "row" {
+                        (100, 0)
+                    } else {
+                        (0, 100)
+                    }
+                );
+                assert_eq!(
+                    box_of(&doc, &f, "#after").y,
+                    if direction == "row" { 100 } else { 105 }
+                );
+                assert_eq!(pixel(&f, 0, cap as u32 + 6), 0xff0000);
+                assert_eq!(pixel(&f, 50, cap as u32 + 6), 0x0000ff);
+                assert_eq!(pixel(&f, 5, grid + 12), 0);
+                assert_eq!(pixel(&f, 50, grid + 12), 0x008000);
+                assert!(
+                    f.hits
+                        .iter()
+                        .any(|hit| hit.y == cap && hit.w == 100 && hit.h == 30)
+                );
+                if body.contains("id=child") {
+                    let child = box_of(&doc, &f, "#child");
+                    assert_eq!(
+                        (child.x, child.y, child.width, child.height),
+                        (10, grid as i32 + 10, 80, 15)
+                    );
+                }
+                if body.contains("id=cell") {
+                    let cell = box_of(&doc, &f, "#cell");
+                    assert_eq!(
+                        (cell.x, cell.y, cell.width, cell.height),
+                        (10, grid as i32 + 10, 80, 50)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn table_flex_caption_uses_the_final_width_and_signed_margins() {
+    for (direction, props) in [
+        ("row", "height:50px;flex:none"),
+        ("column", "height:500px;flex:0 0 50px"),
+    ] {
+        for (css, content, cap_h, cell_y, total) in [
+            ("", "<i></i> <i></i>", 40, 40, 90),
+            ("height:10px;margin-bottom:-15px", "", 10, -5, 45),
+        ] {
+            let (doc, f) = render_html(
+                &format!(
+                    "<style>i{{display:inline-block;vertical-align:top;width:40px;height:20px}}</style>\
+                 <div style='display:flex;flex-direction:{direction};line-height:20px;width:180px'>\
+                 <div id=t style='display:table;width:100px;max-width:50px;{props}'>\
+                 <div id=cap style='display:table-caption;{css}'>{content}</div>\
+                 <div id=cell style='display:table-cell;height:15px'></div></div></div>\
+                 <div id=next style='height:1px'></div>"
+                ),
+                200,
+                120,
+            );
+            let table = box_of(&doc, &f, "#t");
+            assert_eq!(
+                (table.width, table.height),
+                (50, total),
+                "{direction} {css}"
+            );
+            assert_eq!(box_of(&doc, &f, "#cap").height, cap_h);
+            let cell = box_of(&doc, &f, "#cell");
+            assert_eq!((cell.y, cell.height), (cell_y, 50));
+            assert_eq!(box_of(&doc, &f, "#next").y, total as i32);
+        }
+    }
+}

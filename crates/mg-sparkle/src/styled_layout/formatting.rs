@@ -644,6 +644,11 @@ fn run_inner<const EMIT: bool>(
     for index in 1..adapter.slots.len() {
         let node = adapter.slots[index].node;
         if matches!(adapter.slots[index].kind, Kind::Element) {
+            let table = flex && adapter.slots[index].grid_table(adapter.layout);
+            let caption_column = table
+                && !row
+                && width.into_option().is_some()
+                && !adapter.layout.table(node).captions.is_empty();
             let style = &adapter.layout.styles[node];
             let image_ratio_needed = adapter.image(node)
                 && (style.width == Length::Auto || style.height == Length::Auto);
@@ -659,12 +664,11 @@ fn run_inner<const EMIT: bool>(
             let (min_width, min_height) = (style.min_width, style.min_height);
             // A flexed table cannot shrink past its grid's minimum, even
             // when the author supplies a smaller minimum for the wrapper.
-            let table = flex && adapter.slots[index].grid_table(adapter.layout);
-            check_tables |= table && row && width.into_option().is_some();
+            check_tables |= caption_column || (table && row && width.into_option().is_some());
             let min_w = item
                 .min_width_intrinsic
                 .or(table.then_some(IntrinsicSize::MinContent));
-            let min_h = item.min_height_intrinsic.is_some() || (table && !row);
+            let min_h = item.min_height_intrinsic.is_some() || (table && !row && !caption_column);
             let max_h = item.max_height_intrinsic.is_some();
             let max_width = item.max_width_intrinsic.or_else(|| {
                 item.max_width_fit_content
@@ -870,6 +874,7 @@ fn run_inner<const EMIT: bool>(
         for slot in &mut adapter.slots[1..] {
             if let Some(table) = slot.table_placement.take() {
                 slot.measured.min_height = table.prior_minimum;
+                slot.measured.caption_height = 0.;
             }
         }
         adapter.clear_placement();
@@ -1537,8 +1542,8 @@ impl Adapter<'_, '_, '_> {
         self.has_item_baseline = false;
     }
 
-    // Stretch can force a table below its grid height. Its cell wrapping
-    // is only known after main-axis flexing, including in paint-free runs.
+    // Table cells and captions can wrap at the final flexed width.
+    // Check the allocation once in both measurement and paint.
     fn place(&mut self, input: LayoutInput, check_tables: bool) -> Option<LayoutOutput> {
         self.preflight()?;
         let root = NodeId::from(0usize);
@@ -1549,15 +1554,16 @@ impl Adapter<'_, '_, '_> {
         let Some(container_width) = self.parent_size.0 else {
             return Some(output);
         };
+        let row = self.view(0).container_is_row;
         let mut rerun = false;
         for slot in &mut self.slots[1..] {
             let id = slot.node;
-            if !slot.grid_table(self.layout) {
+            if !slot.grid_table(self.layout) || (!row && self.layout.table(id).captions.is_empty())
+            {
                 continue;
             }
             if slot.invalid_geometry(0., 0.) {
-                self.layout
-                    .fail(id, "missing table geometry after row flexing");
+                self.layout.fail(id, "missing table geometry after flexing");
                 return None;
             }
             let g = slot.geometry;
@@ -1568,9 +1574,14 @@ impl Adapter<'_, '_, '_> {
                 width: g.size.width,
                 prior_minimum: slot.measured.min_height,
             });
-            let basis = self
-                .layout
-                .intrinsic_height(id, container_width, self.parent_size.1);
+            // A row keeps the specified grid height. In a column the
+            // flex basis sizes the grid separately from its content minimum.
+            let basis = if row {
+                self.layout
+                    .intrinsic_height(id, container_width, self.parent_size.1)
+            } else {
+                super::ContentHeight::default()
+            };
             let Some(h) = self
                 .layout
                 .measure_content_height(id, width, basis, self.depth + 1)
@@ -1579,22 +1590,39 @@ impl Adapter<'_, '_, '_> {
                 return None;
             };
             let edges = p.top + p.bottom + b.top + b.bottom;
-            if h + edges > g.size.height {
-                let floor = if self.layout.styles[id].layout.box_sizing == BoxSizing::BorderBox {
-                    h + edges
-                } else {
-                    h
+            let s = &self.layout.styles[id];
+            let border_box = s.layout.box_sizing == BoxSizing::BorderBox;
+            let author = super::height_length(s.min_height, self.parent_size.1);
+            let mut caption_height = 0.;
+            if !self.layout.table(id).captions.is_empty() {
+                let r = Rect {
+                    w: g.size.width,
+                    ..Rect::default()
                 };
-                let author =
-                    super::height_length(self.layout.styles[id].min_height, self.parent_size.1);
-                let floor = floor
-                    .max(author.unwrap_or_default())
-                    .max(slot.measured.min_height.unwrap_or_default());
-                if !dimension(floor) {
-                    self.layout.fail(id, "table minimum outside finite extent");
+                caption_height = self
+                    .layout
+                    .layout_captions::<false>(id, r, false, self.depth + 2)
+                    + self
+                        .layout
+                        .layout_captions::<false>(id, r, true, self.depth + 2);
+                if !dimension(caption_height.abs()) {
+                    self.layout.fail(id, "table captions outside finite extent");
                     return None;
                 }
+            }
+            // A row minimum sizes the grid. In a column the minimum
+            // constrains the entire item, which already includes captions.
+            let inset = if border_box { edges } else { 0. };
+            let floor = (h + inset)
+                .max(author.unwrap_or_default() + if row { caption_height } else { 0. })
+                .max(slot.measured.min_height.unwrap_or_default());
+            if !dimension(floor) {
+                self.layout.fail(id, "table minimum outside finite extent");
+                return None;
+            }
+            if floor + (edges - inset) > g.size.height || caption_height != 0. {
                 slot.measured.min_height = Some(floor);
+                slot.measured.caption_height = caption_height;
                 rerun = true;
             }
         }

@@ -23,6 +23,7 @@ pub(super) struct Measurements {
     pub(super) min_height: Option<f32>,
     pub(super) max_height: Option<f32>,
     pub(super) row_basis: Option<f32>,
+    pub(super) caption_height: f32,
     pub(super) image_content_width: Option<f32>,
 }
 
@@ -136,6 +137,14 @@ impl<'a> StyleView<'a> {
             Length(mg::Length::Calc { percent, .. }) if percent != 0.0 => Content,
             other => other,
         }
+    }
+    fn captioned_height(self, value: &mg::Length) -> Dimension {
+        if self.measured.caption_height != 0.
+            && let Some(h) = super::height_length(*value, self.parent_size.1)
+        {
+            return Dimension::length((h + self.measured.caption_height).max(0.));
+        }
+        dimension(value, self.parent_size.1)
     }
     fn item_box(self) -> bool {
         self.mode == BoxMode::Item
@@ -733,7 +742,7 @@ impl CoreStyle for StyleView<'_> {
                     intrinsic_dimension(k)
                 } else {
                     self.stretched_height.map_or_else(
-                        || dimension(&self.style.height, self.parent_size.1),
+                        || self.captioned_height(&self.style.height),
                         Dimension::length,
                     )
                 },
@@ -899,13 +908,9 @@ impl FlexboxItemStyle for StyleView<'_> {
         if let Some(k) = self.style.layout.flex_basis_intrinsic {
             return intrinsic_dimension(k);
         }
-        let main_basis = if self.container_is_row {
-            self.parent_size.0
-        } else {
-            self.parent_size.1
-        };
         match &self.used_flex_basis() {
-            mg::FlexBasis::Length(value) => dimension(value, main_basis),
+            mg::FlexBasis::Length(value) if !self.container_is_row => self.captioned_height(value),
+            mg::FlexBasis::Length(value) => dimension(value, self.parent_size.0),
             mg::FlexBasis::Auto => Dimension::auto(),
             mg::FlexBasis::Content => {
                 if self.flex_content_aspect_ratio_as_auto() {

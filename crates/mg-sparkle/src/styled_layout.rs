@@ -2444,7 +2444,6 @@ impl<'a, 'c> Layout<'a, 'c> {
                 0.0,
                 content_width,
                 definite_content_height,
-                false,
                 depth + 1,
             )
         } else if anonymous_table::contains(self, id) {
@@ -3360,10 +3359,14 @@ impl<'a, 'c> Layout<'a, 'c> {
                 min: mins.iter().sum::<f32>() + spacing,
                 max: maxs.iter().sum::<f32>() + spacing,
             };
+            // A caption spans the table border box, so do not add grid
+            // insets to its intrinsic contribution a second time.
+            let p = self.edges(id, 0.).1;
+            let inset = if is_table(s.display) { p[1] + p[3] } else { 0. };
             for caption in self.table(id).captions.clone() {
                 let cap = self.intrinsic(caption, depth + 1);
-                size.min = size.min.max(cap.min);
-                size.max = size.max.max(cap.max);
+                size.min = size.min.max(cap.min - inset);
+                size.max = size.max.max(cap.max - inset);
             }
             size
         } else {
@@ -3880,15 +3883,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             )
             .map_or_else(|| 0.0, |size| size.height)
         } else if is_table {
-            self.layout_table::<EMIT>(
-                id,
-                content_x,
-                content_y,
-                content_w,
-                child_height,
-                false,
-                depth + 1,
-            )
+            self.layout_table::<EMIT>(id, content_x, content_y, content_w, child_height, depth + 1)
         } else if anonymous_table::contains(self, id) {
             anonymous_table::run::<EMIT>(
                 self,
@@ -4091,6 +4086,25 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
         }
     }
+    // The advance includes signed margins. Clamp the combined box, not
+    // a negative margin that overlaps the grid.
+    fn layout_captions<const EMIT: bool>(
+        &mut self,
+        id: usize,
+        mut r: Rect,
+        bottom: bool,
+        depth: usize,
+    ) -> f32 {
+        let y = r.y;
+        for c in self.table(id).captions.clone() {
+            if self.styles[c].caption_bottom == bottom {
+                r.y += self
+                    .block_layout::<EMIT>(c, r.x, r.y, r.w, None, None, depth + 1)
+                    .1;
+            }
+        }
+        r.y - y
+    }
     fn layout_table<const EMIT: bool>(
         &mut self,
         id: usize,
@@ -4098,13 +4112,39 @@ impl<'a, 'c> Layout<'a, 'c> {
         y: f32,
         width: f32,
         containing_height: Option<f32>,
-        allocated: bool,
+        depth: usize,
+    ) -> f32 {
+        if self.table(id).captions.is_empty() {
+            return self.table_grid::<EMIT>(id, x, y, width, containing_height, 0., depth);
+        }
+        let p = self.edges(id, width).1;
+        let mut outer = Rect {
+            x: x - p[3],
+            y,
+            w: width + p[1] + p[3],
+            h: 0.,
+        };
+        let top = self.layout_captions::<EMIT>(id, outer, false, depth);
+        let grid = self
+            .table_grid::<EMIT>(id, x, y + top, width, containing_height, 0., depth)
+            .max(containing_height.unwrap_or_default());
+        outer.y += top + grid;
+        (top + grid + self.layout_captions::<EMIT>(id, outer, true, depth)).max(0.)
+    }
+    fn table_grid<const EMIT: bool>(
+        &mut self,
+        id: usize,
+        x: f32,
+        y: f32,
+        width: f32,
+        grid: Option<f32>,
+        minimum: f32,
         depth: usize,
     ) -> f32 {
         // Without internal table boxes the ordinary children form the
         // contents of one anonymous cell. Preserve their flow and hit targets.
         if self.table(id).rows.is_empty() {
-            return self.flow::<EMIT>(id, x, y, width, containing_height, depth + 1);
+            return self.flow::<EMIT>(id, x, y, width, grid, depth + 1);
         }
         let (mut min, mut max) = self.table_columns(id, depth + 1);
         let collapsed_cols = self.table(id).collapsed_cols.clone();
@@ -4166,26 +4206,13 @@ impl<'a, 'c> Layout<'a, 'c> {
         };
         let is_rtl = self.styles[id].direction == crate::style::TextDirection::Rtl;
         let total_table_w = (widths.iter().sum::<f32>() + space).max(width);
-        let captions = self.table(id).captions.clone();
         let mut top = y;
-        let mut bottom = 0.;
-        for &c in &captions {
-            if self.styles[c].caption_bottom {
-                bottom += self
-                    .block_layout::<false>(c, x, top, width, None, None, depth + 1)
-                    .1;
-            } else {
-                top += self
-                    .block_layout::<EMIT>(c, x, top, width, None, None, depth + 1)
-                    .1;
-            }
-        }
-        // CSS height applies to the grid. A flex allocation includes captions.
-        let captions_h = if allocated { top - y + bottom } else { 0. };
-        let grid = containing_height.map(|h| (h - captions_h).max(0.));
+        // The extra space can stretch an auto row without giving its
+        // percentage children a definite height.
         let grid_h = grid
             .filter(|_| is_table(self.styles[id].display))
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .max(minimum);
         let grid_end = top + grid_h;
         let single = rows.len() == 1;
         top += spacing[1];
@@ -4324,18 +4351,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
             top = (top + height + spacing[1]).min(MAX_EXTENT);
         }
-        top = top.max(grid_end);
-        if !EMIT {
-            return top - y + bottom;
-        }
-        for c in captions {
-            if self.styles[c].caption_bottom {
-                top += self
-                    .block_layout::<EMIT>(c, x, top, width, None, None, depth + 1)
-                    .1;
-            }
-        }
-        top - y
+        top.max(grid_end) - y
     }
     fn tokens(&mut self, id: usize, out: &mut Vec<Token>, depth: usize) {
         if self.absolutely_positioned(id) {
@@ -4639,6 +4655,12 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
         }
         for child in self.document.nodes[id].children.clone() {
+            if is_table(self.styles[id].display)
+                && self.styles[child].display == Display::TableCaption
+                && !self.hidden_or_out_of_flow(child)
+            {
+                continue;
+            }
             self.tokens(child, &mut tokens, depth + 1);
         }
         self.flow_tokens::<EMIT>(id, x, y, width, containing_height, tokens, depth)
@@ -5846,17 +5868,30 @@ impl<'a, 'c> Layout<'a, 'c> {
     fn paint_allocated(
         &mut self,
         id: usize,
-        r: Rect,
+        wrapper: Rect,
         padding: [f32; 4],
         constraint: impl Into<ContentHeight>,
         depth: usize,
     ) {
         let constraint = constraint.into();
-        let definite_content_height = constraint.definite;
+        let mut definite_content_height = constraint.definite;
         if !self.spend(depth) {
             return;
         }
         let self_start_mark = self.scene.mark();
+        // The allocation covers the table wrapper. Only the grid receives
+        // the table border and background. Captions use its outer width.
+        let mut r = wrapper;
+        let captions = is_table(self.styles[id].display)
+            && !self.is_replaced(id)
+            && !self.table(id).captions.is_empty();
+        if captions {
+            let top = self.layout_captions::<true>(id, wrapper, false, depth + 1);
+            let bottom = self.layout_captions::<false>(id, wrapper, true, depth + 1);
+            r.y += top;
+            r.h = (r.h - top - bottom).max(0.);
+            definite_content_height = definite_content_height.map(|h| (h - top - bottom).max(0.));
+        }
         let content = Rect {
             x: r.x + padding[3],
             y: r.y + padding[0],
@@ -5868,7 +5903,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             self.finish_box(id, r, self_start_mark);
             return;
         }
-        self.scene.border_for(id, r);
+        self.scene.border_for(id, wrapper);
         let visual = self.visual_rect(id, r);
         self.decorate(id, visual, padding);
         let children_start = self.scene.mark();
@@ -5889,13 +5924,13 @@ impl<'a, 'c> Layout<'a, 'c> {
                 );
             }
             Display::Table | Display::InlineTable => {
-                self.layout_table::<true>(
+                self.table_grid::<true>(
                     id,
                     content.x,
                     content.y,
                     content.w,
                     definite_content_height,
-                    true,
+                    if captions { content.h } else { 0.0 },
                     depth + 1,
                 );
             }
@@ -5930,9 +5965,21 @@ impl<'a, 'c> Layout<'a, 'c> {
         if let Some(rr) = self.rounded_clip_for(id, visual) {
             self.scene.clip_rounded(children_start, rr);
         }
-        self.scene.box_for(id, visual);
-        self.hit(id, visual);
-        self.finish_box(id, r, self_start_mark);
+        if captions {
+            self.layout_captions::<true>(
+                id,
+                Rect {
+                    y: r.y + r.h,
+                    ..wrapper
+                },
+                true,
+                depth + 1,
+            );
+        }
+        let outer = self.visual_rect(id, wrapper);
+        self.scene.box_for(id, outer);
+        self.hit(id, outer);
+        self.finish_box(id, wrapper, self_start_mark);
     }
 
     // Shifted and transformed descendants must reapply the same visual
@@ -7072,7 +7119,7 @@ mod tests {
         assert_eq!(narrow, layout.flow::<true>(id, 0.0, 0.0, 65.5, None, 1));
         assert_eq!(
             table_height,
-            layout.layout_table::<true>(table, 0.0, 0.0, 70.5, None, false, 1)
+            layout.layout_table::<true>(table, 0.0, 0.0, 70.5, None, 1)
         );
     }
 

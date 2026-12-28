@@ -149,5 +149,5 @@ pub(super) fn run<const EMIT: bool>(
         layout.fail(id, "anonymous table width exceeds finite extent limit");
         return 0.0;
     }
-    layout.layout_table::<EMIT>(id, x, y, width, containing_height, false, depth + 1)
+    layout.layout_table::<EMIT>(id, x, y, width, containing_height, depth + 1)
 }

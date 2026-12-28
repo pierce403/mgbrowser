@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 273,
-    "PASS": 676,
+    "FAIL": 271,
+    "PASS": 678,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3951,7 +3951,7 @@
       "test": "css/css-flexbox/table-as-item-inflexible-in-column-1.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-inflexible-in-column-2.html"
     },
     {
@@ -3959,7 +3959,7 @@
       "test": "css/css-flexbox/table-as-item-inflexible-in-row-1.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-inflexible-in-row-2.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "b5d39d0b0653a1d33d26fdfccdd06ae0c01e404b4fffa1dbdc3d7678f52b32cc",
+  "source_sha256": "e07bcb0dcc1fd714a8803ca770c296a2663bfaf1bb33097a57b122641ed879a1",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

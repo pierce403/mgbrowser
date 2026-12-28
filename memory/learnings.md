@@ -330,3 +330,6 @@
 - When a stretched table should exceed its row height, test both
   the unwrapped and flex-narrowed case. Check the next block and
   a click below the row edge independently of visible overflow.
+- For captioned tables, compare the CSS grid rectangle and the
+  complete DOM wrapper independently. Check both axes with a
+  caption that wraps only after max-width clamps the item.
