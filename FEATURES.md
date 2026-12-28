@@ -1440,6 +1440,14 @@ both horizontal directions, live alignment changes and scaled link
 targets. Arbitrarily nested aligned subtrees and other alignment
 keywords remain open.
 
+In normal or nowrap text, collapsible spaces at line edges no
+longer inflate preferred widths. Keep a single separator between
+runs, including across empty inline wrappers. The
+`collapsible_intrinsic` tests check centered flex content, live
+edits, zero-width atomic boxes, decorated spans and display
+contents. Preserved whitespace modes and word fragments across
+inline boundaries need further work.
+
 A flex container's pixel width, including zero, determines its
 intrinsic contribution to an automatic table, float or inline-block.
 A pixel maximum can also cap an automatic width. The minimum takes

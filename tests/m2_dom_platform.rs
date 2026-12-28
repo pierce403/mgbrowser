@@ -1219,3 +1219,23 @@ fn middle_atomic_live_parent_changes_use_worker_fallback_font_metrics() {
     );
     assert_eq!(text_of(&reply, "#out"), "17,40|18,40|0,40|30,40|18,40");
 }
+
+#[test]
+fn collapsible_intrinsic_changes_recenter_live_flex_content_without_edge_padding() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+        #row{display:flex;justify-content:center;width:240px;font:16px/20px sans-serif}</style>
+        <body><div id=row><span id=label>Ink</span></div><p id=out></p>
+        <script>const label=document.getElementById("label");
+        function rect(){const r=label.getBoundingClientRect();return r.x+","+r.width;}
+        const original=rect();
+        label.textContent="  Ink  ";const padded=rect();
+        label.style.whiteSpace="nowrap";const nowrap=rect();
+        label.textContent="Ink Pen";const two=rect();
+        label.textContent="   Ink   Pen ";const spaced=rect();
+        label.textContent="Ink";
+        document.getElementById("out").textContent=[original===padded,padded===nowrap,
+          two===spaced,two!==original,original===rect()].join(",");</script>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "true,true,true,true,true");
+}

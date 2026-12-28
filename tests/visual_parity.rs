@@ -3968,3 +3968,155 @@ fn middle_atomic_accounts_for_negative_leading_and_a_different_inline_parent() {
         (64, 83)
     );
 }
+
+#[test]
+fn collapsible_intrinsic_edges_do_not_offset_centered_flex_content() {
+    let doc = parse(
+        "<!doctype html><style>*{margin:0;padding:0;border:0}body{font:16px/20px sans-serif}\
+         div{display:flex;width:240px;justify-content:center}span{background:#13824c}</style>\
+         <div><span id=a>Ink</span></div><div><span id=b>  Ink</span></div>\
+         <div><span id=c>Ink\t</span></div><div><span id=d>\n Ink \t</span></div>\
+         <div><span id=e><span>  Ink  </span></span></div>",
+        "https://visual.example/",
+    );
+    let mut f = fonts();
+    for scale in [1., 1.25, 2.] {
+        let frame = render_scaled(
+            &doc,
+            &mut f,
+            Viewport {
+                width: 240,
+                height: 100,
+                scroll: 0,
+            },
+            &Controls::default(),
+            scale,
+        );
+        assert!(
+            frame.diagnostics.entries.is_empty(),
+            "{:?}",
+            frame.diagnostics
+        );
+        let expected = ((240. - f.width("Ink", 16.)) * 0.5).round() as i32;
+        let r = box_of(&doc, &frame, "#a");
+        let stride = frame.canvas.width as usize * frame.canvas.physical_edge(20) as usize;
+        let page = &frame.canvas.pixels;
+        for (i, id) in ["#a", "#b", "#c", "#d", "#e"].iter().enumerate() {
+            let b = box_of(&doc, &frame, id);
+            assert_eq!(
+                (b.x, b.width, b.y, b.height),
+                (expected, r.width, 20 * i as i32, 20),
+                "{id} {scale}"
+            );
+            assert!(
+                page[..stride] == page[stride * i..stride * (i + 1)],
+                "{id} {scale}"
+            );
+        }
+    }
+}
+
+#[test]
+fn collapsible_intrinsic_inline_runs_preserve_just_one_separator() {
+    for white in ["normal", "nowrap"] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<style>div{{font:16px/20px sans-serif;white-space:{white};width:max-content}}</style>\
+            <div id=a>Ink Pen</div><div id=b>  Ink <span>  Pen </span></div>\
+            <div id=c><span> Ink </span> <span> Pen </span></div>\
+            <div id=d>Ink<span>  </span>Pen</div><div id=e> Ink <b style='display:none'>x</b> Pen </div>\
+            <div id=more>&nbsp;Ink Pen&nbsp;</div><div id=nbsp>  &nbsp;Ink Pen&nbsp;  </div>\
+            <div id=two> Ink <br> Pen </div><div id=word>Pen</div>\
+            <div id=narrow style='width:min-content'>  Ink  <span> Pen </span>  </div>"
+            ),
+            260,
+            260,
+        );
+        let width = |sel| box_of(&doc, &frame, sel).width;
+        for k in ["#b", "#c", "#d", "#e"] {
+            assert_eq!(width(k), width("#a"), "{white} {k}");
+        }
+        assert!(width("#more") > width("#a"));
+        assert_eq!(width("#more"), width("#nbsp"));
+        assert_eq!(width("#two"), width("#word"));
+        assert_eq!(
+            width("#narrow"),
+            if white == "nowrap" {
+                width("#a")
+            } else {
+                width("#word")
+            }
+        );
+    }
+}
+
+#[test]
+fn collapsible_intrinsic_keeps_preserved_space_modes_distinct() {
+    for white in ["pre", "pre-wrap", "break-spaces"] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<style>div{{font:16px/20px sans-serif;white-space:{white};width:max-content}}</style>\
+            <div id=a>Ink</div><div id=b> Ink </div>"
+            ),
+            210,
+            90,
+        );
+        let a = box_of(&doc, &frame, "#a");
+        let b = box_of(&doc, &frame, "#b");
+        assert!(b.width > a.width, "{white}");
+    }
+}
+
+#[test]
+fn collapsible_intrinsic_zero_width_atoms_still_separate_spaces() {
+    for display in ["inline-block", "inline-flex", "inline-grid"] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<style>div{{font:16px/20px sans-serif;width:max-content}}span{{display:{display}}}</style>\
+             <div id=a>A <span></span> B</div>\
+             <div id=b>A <span style='width:8px'></span> B</div>\
+             <div id=c><span></span> B</div><div id=d><span style='width:8px'></span> B</div>\
+             <div id=e>A <i><span></span></i> B</div>\
+             <div id=f>A <span></span></div><div id=g>A <span style='width:8px'></span></div>"
+            ),
+            200,
+            200,
+        );
+        let width = |sel| box_of(&doc, &frame, sel).width;
+        for (zero, eight) in [("#a", "#b"), ("#c", "#d"), ("#e", "#b"), ("#f", "#g")] {
+            assert_eq!(width(zero) + 8, width(eight), "{display} {zero}");
+        }
+    }
+}
+
+#[test]
+fn collapsible_intrinsic_empty_decorated_inlines_do_not_split_spaces() {
+    let (doc, frame) = render_html(
+        "<style>div{font:16px/20px sans-serif;width:max-content}span{padding:0 5px}</style>\
+         <div id=a>A B</div><div id=b>A<span> </span>B</div>\
+         <div id=c>A <span></span> B</div><div id=d><span> </span> B</div>\
+         <div id=e>B</div><div id=f> B <span></span></div>",
+        200,
+        200,
+    );
+    let width = |sel| box_of(&doc, &frame, sel).width;
+    for (ink, decorated) in [("#a", "#b"), ("#a", "#c"), ("#e", "#d"), ("#e", "#f")] {
+        assert_eq!(width(ink) + 10, width(decorated), "{decorated}");
+    }
+}
+
+#[test]
+fn collapsible_intrinsic_contents_passes_edge_spaces_through() {
+    let (doc, frame) = render_html(
+        "<style>div{font:16px/20px sans-serif;width:max-content}span{display:contents}</style>\
+         <div id=a>A B C</div><div id=b>A<span> B </span>C</div>\
+         <div id=c>A<span> </span>B<span> </span>C</div>\
+         <div id=d>A <span> B </span> C</div>",
+        190,
+        120,
+    );
+    let width = |sel| box_of(&doc, &frame, sel).width;
+    for id in ["#b", "#c", "#d"] {
+        assert_eq!(width("#a"), width(id), "{id}");
+    }
+}

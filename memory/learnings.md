@@ -345,3 +345,6 @@
 - For half-pixel baseline offsets, sample both endpoint pixels and
   both adjacent misses. Include a label whose supplying font and
   line height differ from its parent and from the aligned box.
+- In preferred-width tests, pair an empty padded span with a
+  zero-width inline block. Their advances alone cannot tell whether
+  two spaces belong to one collapsed run.

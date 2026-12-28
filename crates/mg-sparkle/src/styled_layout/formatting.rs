@@ -1092,7 +1092,11 @@ impl Adapter<'_, '_, '_> {
         ) {
             min = max;
         }
-        (dimension(min) && dimension(max)).then_some(Intrinsic { min, max })
+        (dimension(min) && dimension(max)).then_some(Intrinsic {
+            min,
+            max,
+            ..Intrinsic::default()
+        })
     }
 
     fn item_baseline(&mut self, index: usize, size: Size<f32>, export: bool) -> Option<f32> {

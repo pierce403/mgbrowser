@@ -600,9 +600,34 @@ struct BlockSizing {
 struct Intrinsic {
     min: f32,
     max: f32,
+    // A space at either edge of a text run may become an interior
+    // separator, even across inline descendants. Do not size it yet.
+    start_space: f32,
+    end_space: f32,
+    // Empty padded inlines pass spaces through, even with nonzero advance.
+    // Atomic boxes separate runs of spaces, even with zero advance.
+    has_content: bool,
 }
 
 impl Intrinsic {
+    fn add_inline(&mut self, current: &mut f32, pending: &mut f32, child: Self) {
+        self.min = self.min.max(child.min);
+        if *pending == 0. {
+            *pending = child.start_space;
+        }
+        if !self.has_content && self.max == 0. && self.start_space == 0. {
+            self.start_space = *pending;
+        }
+        if child.has_content {
+            if self.has_content {
+                *current += *pending;
+            }
+            self.has_content = true;
+            *pending = child.end_space;
+        }
+        *current += child.max;
+    }
+
     fn width(self, keyword: IntrinsicSize, stretch: f32) -> f32 {
         match keyword {
             IntrinsicSize::MinContent => self.min,
@@ -2331,6 +2356,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         let size = Intrinsic {
             min: size.min.clamp(0.0, MAX_EXTENT),
             max: size.max.clamp(0.0, MAX_EXTENT),
+            ..size
         };
         if self.content_intrinsic_cache.len() < MAX_MEASURE_CACHE {
             self.content_intrinsic_cache.insert(key, size);
@@ -2372,6 +2398,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         Some(Intrinsic {
             min: width,
             max: width,
+            ..Intrinsic::default()
         })
     }
 
@@ -3293,6 +3320,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                 result = Intrinsic {
                     min: width,
                     max: width,
+                    ..Intrinsic::default()
                 };
             } else {
                 // A cell's width contributes to its preferred column size.
@@ -3315,6 +3343,9 @@ impl<'a, 'c> Layout<'a, 'c> {
         }
         result.min = (result.min + edges).clamp(0.0, MAX_EXTENT);
         result.max = (result.max + edges).max(result.min).min(MAX_EXTENT);
+        if !matches!(s.display, Display::Inline | Display::Contents) || self.is_replaced(id) {
+            result.has_content = true;
+        }
         if self.intrinsic.len() < MAX_MEASURE_CACHE {
             self.intrinsic.insert(key, result);
         }
@@ -3354,6 +3385,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                 (Some(min), Some(max)) => Intrinsic {
                     min: min.width,
                     max: max.width,
+                    ..Intrinsic::default()
                 },
                 _ => {
                     self.exhausted = true;
@@ -3364,7 +3396,16 @@ impl<'a, 'c> Layout<'a, 'c> {
         let node = &self.document.nodes[id];
         if node.tag == "#text" {
             let text = collapse(material_icon_ligature(&node.text, &s.font_families));
-            let max = text_advance(self.fonts, s, &text);
+            let trim = matches!(s.white_space, WhiteSpace::Normal | WhiteSpace::NoWrap);
+            let start = trim && text.starts_with(' ');
+            let end = trim && text.ends_with(' ');
+            let space = if start || end {
+                text_advance(self.fonts, s, " ")
+            } else {
+                0.
+            };
+            let text = if trim { text.trim_matches(' ') } else { &text };
+            let max = text_advance(self.fonts, s, text);
             let min = if matches!(s.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
                 max
             } else {
@@ -3372,14 +3413,24 @@ impl<'a, 'c> Layout<'a, 'c> {
                     .map(|word| text_advance(self.fonts, s, word))
                     .fold(0.0, f32::max)
             };
-            Intrinsic { min, max }
+            Intrinsic {
+                min,
+                max,
+                start_space: if start { space } else { 0. },
+                end_space: if end { space } else { 0. },
+                has_content: !text.is_empty(),
+            }
         } else if self.is_replaced(id) {
             let (w, _) = if natural_replaced {
                 self.natural_replaced_size(id, true)
             } else {
                 self.replaced_size(id, 0.0, parent_height)
             };
-            Intrinsic { min: w, max: w }
+            Intrinsic {
+                min: w,
+                max: w,
+                ..Intrinsic::default()
+            }
         } else if (is_table(s.display) && !self.table(id).rows.is_empty())
             || anonymous_table::contains(self, id)
         {
@@ -3388,6 +3439,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             let mut size = Intrinsic {
                 min: mins.iter().sum::<f32>() + spacing,
                 max: maxs.iter().sum::<f32>() + spacing,
+                ..Intrinsic::default()
             };
             // A caption spans the table border box, so do not add grid
             // insets to its intrinsic contribution a second time.
@@ -3406,6 +3458,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             let mut float_right_w = 0.0f32;
             let mut pending_space = 0.0;
             let mut result = Intrinsic::default();
+            let inline = matches!(s.display, Display::Inline | Display::Contents);
             for child in children {
                 // Text snapshots carry the parent's full style for painting.
                 // Inline text contributes its glyph advances, without another
@@ -3414,16 +3467,14 @@ impl<'a, 'c> Layout<'a, 'c> {
                 if child_node.tag == "#text" {
                     let space = s.white_space != WhiteSpace::Pre
                         && child_node.text.chars().all(is_css_space);
-                    if !space || current > 0.0 {
+                    if !space || result.has_content || inline {
                         let text = self
                             .measure_content_intrinsic(child, depth + 1)
                             .unwrap_or_default();
-                        if space {
+                        if space && text.max > 0. {
                             pending_space = text.max;
                         } else {
-                            result.min = result.min.max(text.min);
-                            current += pending_space + text.max;
-                            pending_space = 0.0;
+                            result.add_inline(&mut current, &mut pending_space, text);
                         }
                     }
                     continue;
@@ -3436,6 +3487,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     result.max = result.max.max(float_left_w + float_right_w + current);
                     current = 0.0;
                     pending_space = 0.0;
+                    result.has_content = false;
                     match br_clear {
                         crate::style::ClearSide::Left => float_left_w = 0.0,
                         crate::style::ClearSide::Right => float_right_w = 0.0,
@@ -3479,14 +3531,19 @@ impl<'a, 'c> Layout<'a, 'c> {
                                 .max(float_left_w + float_right_w + v.max);
                             current = 0.0;
                             pending_space = 0.0;
-                        } else if v.max > 0.0 {
-                            current += pending_space + v.max;
-                            pending_space = 0.0;
+                            result.has_content = false;
+                        } else {
+                            result.add_inline(&mut current, &mut pending_space, v);
                         }
                     }
                 }
             }
             result.max = result.max.max(float_left_w + float_right_w + current);
+            if inline {
+                result.end_space = pending_space;
+            } else {
+                result.start_space = 0.;
+            }
             if matches!(s.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
                 result.min = result.max;
             }
