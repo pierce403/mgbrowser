@@ -333,3 +333,6 @@
 - For captioned tables, compare the CSS grid rectangle and the
   complete DOM wrapper independently. Check both axes with a
   caption that wraps only after max-width clamps the item.
+- Use separate Cargo target directories for scratch workspaces whose
+  local crates have matching names and versions. Verify reproducibility
+  on a fresh build if a result changes with build order.

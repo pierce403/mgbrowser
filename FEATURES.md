@@ -1277,6 +1277,12 @@ shared with a font still follows the font policy. The `document_images`
 tests cover the request and byte caps, data and duplicate references,
 cancellation and the unchanged interactive order.
 
+An empty inline SVG `image` without `href` or `xlink:href` has
+no resource to render. The renderer checks its parent, attributes
+and node budget, omits the element and preserves adjacent shapes.
+HTML `src` does not trigger a request. Referenced images retain the
+unsupported-image fallback. See the `inline_svg_image` tests.
+
 Responsive image selection recognizes WebP in `picture`, `srcset`
 and URLs that request the format. The standard loader accepts
 WebP bytes served as `image/webp`, `application/binary` or

@@ -234,7 +234,14 @@ fn serialize(
             | "desc"
     ) || (is_computed
         && matches!(node.tag.as_str(), "defs" | "symbol" | "metadata"));
-    if !allowed_tag {
+    // SVG image references use href or xlink:href. An empty image
+    // without either (even with HTML src) contributes no paint.
+    let inert_image = is_computed
+        && node.tag == "image"
+        && node.children.is_empty()
+        && !node.has("href")
+        && !node.has("xlink:href");
+    if !allowed_tag && !inert_image {
         return Err("Unsupported inline SVG element; only simple shapes are supported".into());
     }
     if let Some(parent) = parent {
@@ -255,6 +262,12 @@ fn serialize(
     }
     if !node.text.is_empty() {
         return Err("Inline SVG element has unexpected direct text".into());
+    }
+    if inert_image {
+        for (name, value) in &node.attributes {
+            attribute(name, value, true)?;
+        }
+        return Ok(());
     }
     output.push("<")?;
     output.push(&node.tag)?;

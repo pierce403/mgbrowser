@@ -100,8 +100,12 @@ reading check keeps scripts disabled. TLS verification is unchanged.
   8 MiB raster-decoder allocation allowance; paint cache 128 entries and 16 MiB.
 - Inline SVG: depth 32, 2,048 nodes, 32 KiB per attribute name/value, 512 KiB serialized
   source; pass-local source cache 128 entries and 2 MiB. Only admitted simple
-  shapes/metadata are serialized. Embedded images, references, event/style
-  attributes, SVG text, file/network resolvers and foreign content are rejected.
+  shapes and metadata are serialized. An empty `image` element with
+  neither `href` nor `xlink:href` contributes no paint. An HTML `src`
+  attribute is not an SVG [image reference](https://www.w3.org/TR/SVG2/embedded.html#ImageElement).
+  The element still counts toward the node and depth limits. No raw
+  style text is forwarded. Embedded image references, event attributes,
+  SVG text, file/network resolvers and foreign content remain unsupported.
 - Style diagnostics: 64 entries, 512-byte messages and 256-byte sources, with
   truncation/omission reported. Resource warnings retain 32 entries of 1,024 bytes.
 

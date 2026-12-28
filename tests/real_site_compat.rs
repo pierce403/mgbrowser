@@ -1465,3 +1465,104 @@ fn interactive_cross_origin_https_esm_deep_recursion_and_malformed_attr_keys_rou
         )
     ));
 }
+
+#[test]
+fn inline_svg_image_without_a_reference_keeps_neighboring_shapes_and_link() {
+    for attributes in [
+        "",
+        "src='/ignored.png' alt='' style='border:none'",
+        "src='data:image/png,unused'",
+    ] {
+        let doc = parse(
+            &format!(
+                r##"<!doctype html><style>
+            *{{margin:0;padding:0}}svg{{display:block;color:#2164ac}}
+            </style><a href="/story"><svg width="24" height="24" viewBox="0 0 24 24">
+            <path fill="currentColor" d="M4 4h16v16H4z"/>
+            <image width="24" height="24" {attributes}></image></svg></a>"##
+            ),
+            "https://fixture.example/",
+        );
+        let f = render_doc(&doc);
+        assert!(
+            f.diagnostics.entries.is_empty(),
+            "{:?}",
+            f.diagnostics.entries
+        );
+        let pixel = |x, y| f.canvas.pixels[(y * f.canvas.width + x) as usize];
+        assert_eq!(pixel(12, 12), 0x2164ac);
+        assert_eq!(pixel(2, 2), 0xffffff);
+        assert!(
+            f.hits
+                .iter()
+                .any(|h| h.x == 0 && h.y == 0 && h.w == 24 && h.h == 24)
+        );
+        assert!(doc.resources.is_empty());
+    }
+}
+
+#[test]
+fn inline_svg_image_with_a_reference_or_nonempty_content_still_rejects_the_icon() {
+    for child in [
+        "<image href='/ref.svg'/>",
+        "<image href='' src='/legacy'/>",
+        "<image xlink:href='#other'/>",
+        "<image src='/ignored'><path d='M0 0H1V1Z'/></image>",
+        "<image src='/ignored' onload='x()'/>",
+        "<image fill='url(#other)'/>",
+        "<image xmlns='urn:foreign'/>",
+        "<rect><image src='/ignored'/></rect>",
+    ] {
+        let doc = parse(
+            &format!(
+                "<!doctype html><style>*{{margin:0}}svg{{display:block}}</style><svg width='20' height='20'><rect width='20' height='20' fill='blue'/>{child}</svg>"
+            ),
+            "https://fixture.example/",
+        );
+        let f = render_doc(&doc);
+        assert!(
+            f.diagnostics
+                .entries
+                .iter()
+                .any(|d| d.kind == "image-unsupported"),
+            "{child}"
+        );
+        assert_eq!(
+            f.canvas.pixels[10 * f.canvas.width as usize + 10],
+            0xdddddd,
+            "{child}"
+        );
+    }
+}
+
+#[test]
+fn inline_svg_image_without_a_reference_still_costs_a_node() {
+    for (n, rejected) in [(2046, false), (2047, true)] {
+        // The root, one rect, and every image element count.
+        let doc = parse(
+            &format!(
+                "<!doctype html><style>svg{{display:block}}</style>\
+             <svg width='10' height='10'><rect width='10' height='10'/>{}</svg>",
+                "<image/>".repeat(n)
+            ),
+            "https://fixture.example/",
+        );
+        let f = render_doc(&doc);
+        if rejected {
+            assert!(
+                f.diagnostics
+                    .entries
+                    .iter()
+                    .any(|d| d.kind == "image-unsupported" && d.message.contains("2048 nodes")),
+                "{:?}",
+                f.diagnostics.entries
+            );
+        } else {
+            assert!(
+                f.diagnostics.entries.is_empty(),
+                "{:?}",
+                f.diagnostics.entries
+            );
+        }
+    }
+}
