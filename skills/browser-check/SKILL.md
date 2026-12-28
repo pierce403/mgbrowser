@@ -39,6 +39,13 @@ Unknown process/fixture cleanup stops admission; it cannot free another renderer
 slot. Keep partial PENDING evidence honest and verify exact-commit cold CI and
 actual public report delivery after normal publication.
 
+When checking the original Butane default-stack tests, run
+`python3 -B tools/test_check_butane_stack.py`, then
+`python3 -B tools/check_butane_stack.py` in both default and `--release`
+profiles. The four frozen parent filters still use pre-extraction
+paths. Require all four named children in each profile and preserve
+the JSPLAN source fingerprint.
+
 For JSPLAN engine research, also read `experiments/jsplan/README.md` and
 `docs/jsplan/RESULTS.md`. Keep the experiment's workspace/lockfile separate from
 production. Build its release executable with Rust 1.91.1, run protocol and

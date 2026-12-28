@@ -365,3 +365,6 @@
   in f32 even when its true product is fractional. Check a positive
   residual in a subtractive calc and distinguish enclosing geometry
   from the actual visual pixel edge.
+- A libtest filter can succeed with zero tests. Confirm a named
+  passing child and its entry flag after module moves. Check the
+  JSPLAN source pin even for private test code.

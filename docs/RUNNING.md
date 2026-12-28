@@ -872,6 +872,22 @@ rustc --edition=2024 tools/check-dependencies.rs -o tmp/check-dependencies
 tmp/check-dependencies
 ```
 
+For the original Butane default-stack regressions, also run
+
+```sh
+python3 -B tools/test_check_butane_stack.py
+python3 -B tools/check_butane_stack.py
+python3 -B tools/check_butane_stack.py --release
+```
+
+Four unit-test parents in the pinned JSPLAN source select pre-extraction
+`js::runtime::` paths. A zero-match child still exits successfully. The
+separate check uses Cargo's current library test executable and selects
+each child directly by its present name. It verifies the child flag,
+removes `RUST_MIN_STACK` and requires a unique passing result within the
+original five-second getter or fifteen-second depth deadline. The
+workspace test summary alone cannot confirm these bodies ran.
+
 For retained AST storage, build and explicitly run the standalone measurement
 example (ordinary example test harnesses do not run `main`):
 
