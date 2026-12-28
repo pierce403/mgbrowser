@@ -48,8 +48,11 @@ browser or substitute invented news.
   Inline SVG preserves computed currentColor/fill/stroke and the actual CSS
   viewport's viewBox aspect behavior. Structured buttons paint their real DOM
   contents; text-only buttons retain the existing native control path.
-- A bounded two-stop linear-background slice is implemented. This is not full
-  CSS: rounded corners, arbitrary gradients and full SVG remain unsupported.
+- Image pixels follow the rounded content edge described in
+  [CSS Backgrounds and Borders §4.3](https://www.w3.org/TR/css-backgrounds-3/#corner-clipping).
+  The image clip excludes the border and padding and intersects
+  ancestor masks. Sticky positioning and transforms recalculate
+  the clip. Rounded hit testing and full SVG remain open.
 
 See [DEPENDENCIES.md](DEPENDENCIES.md) for the pinned source/features/licenses.
 Taffy defaults are disabled; only std/flexbox/grid are enabled. The locked graph
@@ -243,6 +246,17 @@ widening any resource or work budget:
   51-item 12-column `Full coverage` (`/stories/...`) pages and Material 3
   `max(48px, 100%)` touch-target overlays render in full centered styled layout
   without fallback.
+
+## Local thumbnail comparison
+
+In one saved, scripts-disabled response, the four large images had
+a 12px radius in Chrome. The two browsers agreed on their positions
+and sizes. At 1280×800 and 1024×768, before and after scrolling 600px,
+the change affected only pixels in those corners. The 755 layout
+boxes in each Mg frame stayed in place. See the
+[local comparison](../memory/logs/2026-12-28.md#rounded-image-content).
+This result does not cover live response variation, missing assets,
+icon and text differences or public installation.
 
 ## Historical baseline and migration evidence
 

@@ -1292,6 +1292,12 @@ width. The block image tests in `visual_parity` and `m2_dom_platform`
 cover adjacent margins, overflow, scale, link targets and live
 display changes. Other replaced elements retain their existing rules.
 
+An `img` with a border radius clips its pixels at the rounded
+content edge, including when overflow is visible. Border and
+padding widths reduce the inner radius. The `rounded_image`
+tests exercise scroll, display scaling, transforms and sticky
+repositioning. The rectangular hit regions remain unchanged.
+
 In a flex row or column, a naturally proportioned image with an
 automatic cross size can derive its main-axis minimum from pixel
 limits on the opposite dimension. Borders and padding count once.

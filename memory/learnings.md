@@ -316,3 +316,6 @@
 - For boxes with visible overflowing links, test the box itself via
   layout or live geometry. CDP currently includes the descendants
   in its union, so compare painted backgrounds independently.
+- 2026-12-27: To test a rounded image, sample the curved content
+  edge separately from the border and background. Include a shifted
+  sticky ancestor and a transformed image. Both paths rebuild clips.

@@ -314,6 +314,15 @@ fn rounded_background_box(
 }
 
 impl Rect {
+    fn insets_to(self, content: Rect) -> [f32; 4] {
+        [
+            content.y - self.y,
+            (self.x + self.w - content.x - content.w).max(0.0),
+            (self.y + self.h - content.y - content.h).max(0.0),
+            content.x - self.x,
+        ]
+    }
+
     fn border_edges(self, b: [f32; 4]) -> [Self; 4] {
         [
             Rect { h: b[0], ..self },
@@ -5618,16 +5627,8 @@ impl<'a, 'c> Layout<'a, 'c> {
     fn paint_replaced_allocated(&mut self, id: usize, r: Rect, content: Rect) {
         self.scene.border_for(id, r);
         let (r, content) = (self.visual_rect(id, r), self.visual_rect(id, content));
-        self.decorate(
-            id,
-            r,
-            [
-                content.y - r.y,
-                (r.x + r.w - content.x - content.w).max(0.0),
-                (r.y + r.h - content.y - content.h).max(0.0),
-                content.x - r.x,
-            ],
-        );
+        let insets = r.insets_to(content);
+        self.decorate(id, r, insets);
         if self.document.nodes[id].tag == "svg" {
             self.prepare_inline_svg(id);
         }
@@ -5664,6 +5665,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
             self.hit(id, r);
         } else if node.tag == "img" {
+            let start = self.scene.mark();
             if let Some(url) = self.image_url(id)
                 && (self.document.resources.contains_key(&url)
                     || (url.len() >= 5 && url.as_bytes()[..5].eq_ignore_ascii_case(b"data:")))
@@ -5691,6 +5693,12 @@ impl<'a, 'c> Layout<'a, 'c> {
                     self.scene
                         .paint(id, Paint::Text(content, id, alt.to_owned()));
                 }
+            }
+            // Replaced content follows the curved content edge, even with
+            // visible overflow. Leave the border and background outside it.
+            if has_nonzero_border_radius(&self.styles[id]) {
+                let outer = resolve_rounded_rect(&self.styles[id], r);
+                self.scene.clip_rounded(start, outer.inset(insets));
             }
             self.hit(id, r);
         } else {
@@ -5985,6 +5993,19 @@ impl<'a, 'c> Layout<'a, 'c> {
         mut rounded: Vec<crate::paint::RoundedRect>,
     ) {
         let owner = self.scene.paint_nodes[p];
+        // Sticky positioning and transforms rebuild clips. Use the actual
+        // mapped content box for both the image and its missing-source fallback.
+        if self.document.nodes[owner].tag == "img"
+            && has_nonzero_border_radius(&self.styles[owner])
+            && let Some(border) = borders[owner]
+            && let Paint::Image(content, _, Some(_))
+            | Paint::Rect(content, _)
+            | Paint::Text(content, ..) = self.scene.paints[p]
+        {
+            let scale = self.scaled_border(owner).0;
+            let outer = resolve_rounded_rect_scaled(&self.styles[owner], border, scale);
+            rounded.push(outer.inset(border.insets_to(content)));
+        }
         if matches!(
             self.scene.paints[p],
             Paint::Image(_, ImageSource::Resource(_), None)
