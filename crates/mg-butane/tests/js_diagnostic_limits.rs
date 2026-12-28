@@ -6,6 +6,9 @@
 
 mod support;
 
+#[path = "support/vocabulary.rs"]
+mod vocabulary;
+
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use support::NoIo;
 
@@ -121,85 +124,7 @@ fn bootstrap_and_diagnostic_metadata_add_no_realm_storage() {
 #[test]
 fn fixed_whitelist_and_equal_length_redactions_have_identical_admitted_costs() {
     // This is the adopted public vocabulary, not names read from production.
-    let keys = [
-        "prototype",
-        "constructor",
-        "length",
-        "name",
-        "message",
-        "call",
-        "apply",
-        "bind",
-        "toString",
-        "valueOf",
-        "forEach",
-        "map",
-        "filter",
-        "some",
-        "every",
-        "reduce",
-        "push",
-        "pop",
-        "shift",
-        "unshift",
-        "slice",
-        "join",
-        "concat",
-        "indexOf",
-        "includes",
-        "reverse",
-        "appendChild",
-        "removeChild",
-        "insertBefore",
-        "remove",
-        "addEventListener",
-        "removeEventListener",
-        "querySelector",
-        "querySelectorAll",
-        "getElementById",
-        "getElementsByTagName",
-        "getElementsByClassName",
-        "createElement",
-        "createTextNode",
-        "setAttribute",
-        "getAttribute",
-        "hasAttribute",
-        "removeAttribute",
-        "textContent",
-        "innerHTML",
-        "innerText",
-        "style",
-        "classList",
-        "className",
-        "id",
-        "parentNode",
-        "parentElement",
-        "firstChild",
-        "lastChild",
-        "nextSibling",
-        "previousSibling",
-        "ownerDocument",
-        "documentElement",
-        "head",
-        "body",
-        "children",
-        "childNodes",
-        "forms",
-        "elements",
-        "document",
-        "navigator",
-        "location",
-        "href",
-        "search",
-        "cookie",
-        "userAgent",
-        "getComputedStyle",
-        "onload",
-        "onclick",
-        "submit",
-        "focus",
-    ];
-    for key in keys {
+    for key in vocabulary::MEMBER_KEYS {
         let mut results = Vec::new();
         for (units, label) in [
             (key.encode_utf16().collect(), key),

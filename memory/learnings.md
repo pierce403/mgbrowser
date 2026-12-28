@@ -319,3 +319,7 @@
 - 2026-12-27: To test a rounded image, sample the curved content
   edge separately from the border and background. Include a shifted
   sticky ancestor and a transformed image. Both paths rebuild clips.
+- The JSPLAN original-source fingerprint includes private test
+  modules inside Butane runtime source files. Check it before
+  refactoring those fixtures. Integration suites can share their
+  expected diagnostic spellings independently of the runtime.

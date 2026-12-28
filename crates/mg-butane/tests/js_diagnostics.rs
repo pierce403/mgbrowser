@@ -5,6 +5,9 @@
 
 mod support;
 
+#[path = "support/vocabulary.rs"]
+mod vocabulary;
+
 use mg_butane::runtime::{Host, Runtime, Value};
 use support::NoIo;
 
@@ -335,85 +338,7 @@ fn short_circuit_and_conditional_branches_never_report_unevaluated_accesses() {
 
 #[test]
 fn complete_declared_standard_key_vocabulary_is_named_without_guessing() {
-    let keys = [
-        "prototype",
-        "constructor",
-        "length",
-        "name",
-        "message",
-        "call",
-        "apply",
-        "bind",
-        "toString",
-        "valueOf",
-        "forEach",
-        "map",
-        "filter",
-        "some",
-        "every",
-        "reduce",
-        "push",
-        "pop",
-        "shift",
-        "unshift",
-        "slice",
-        "join",
-        "concat",
-        "indexOf",
-        "includes",
-        "reverse",
-        "appendChild",
-        "removeChild",
-        "insertBefore",
-        "remove",
-        "addEventListener",
-        "removeEventListener",
-        "querySelector",
-        "querySelectorAll",
-        "getElementById",
-        "getElementsByTagName",
-        "getElementsByClassName",
-        "createElement",
-        "createTextNode",
-        "setAttribute",
-        "getAttribute",
-        "hasAttribute",
-        "removeAttribute",
-        "textContent",
-        "innerHTML",
-        "innerText",
-        "style",
-        "classList",
-        "className",
-        "id",
-        "parentNode",
-        "parentElement",
-        "firstChild",
-        "lastChild",
-        "nextSibling",
-        "previousSibling",
-        "ownerDocument",
-        "documentElement",
-        "head",
-        "body",
-        "children",
-        "childNodes",
-        "forms",
-        "elements",
-        "document",
-        "navigator",
-        "location",
-        "href",
-        "search",
-        "cookie",
-        "userAgent",
-        "getComputedStyle",
-        "onload",
-        "onclick",
-        "submit",
-        "focus",
-    ];
-    for key in keys {
+    for key in vocabulary::MEMBER_KEYS {
         diagnostic(
             &format!("null['{key}'];"),
             "resolve-read",
