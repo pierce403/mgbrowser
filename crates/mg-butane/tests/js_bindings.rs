@@ -3,18 +3,12 @@
 
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, checked_report as report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 use support::NoIo;
-
-const LIMIT: u64 = 4 * 1024 * 1024;
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    assert!(report.accepted_bytes <= LIMIT);
-    report
-}
 
 fn latch(runtime: &mut Runtime, first: AllocationReport, error: &str) {
     assert_eq!(

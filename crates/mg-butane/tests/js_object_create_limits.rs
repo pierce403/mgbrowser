@@ -2,6 +2,10 @@
 //! Authored inputs; unchanged caps; no public descriptor-definition/reflection API.
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 use std::{
     io::Read,
@@ -10,13 +14,6 @@ use std::{
 };
 use support::NoIo;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
-fn report(runtime: &Runtime) -> AllocationReport {
-    let result = runtime.allocation_report();
-    assert!(result.is_valid(), "{result:?}");
-    assert_eq!(result.limit_bytes, LIMIT);
-    result
-}
 fn create(runtime: &mut Runtime, arguments: Vec<Value>) -> Result<Value, String> {
     runtime.invoke(
         Value::Native("Object.create".into()),

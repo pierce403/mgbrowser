@@ -4,18 +4,15 @@
 //! geometry-specific admission gates are in js_ast_array_limits.
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::report;
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use mg_butane::{Expr, Stmt, syntax};
 use std::rc::Rc;
 use support::NoIo;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
-}
 fn yes(source: &str) {
     let mut runtime = Runtime::new();
     assert_eq!(

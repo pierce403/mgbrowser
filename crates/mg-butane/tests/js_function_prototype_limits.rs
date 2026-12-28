@@ -4,33 +4,17 @@
 
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, deltas, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use support::NoIo;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
 const CALL: u64 = 265;
 const RETAINED: u64 = 128 + 128 + "prototype".len() as u64;
 const MATERIALIZE: u64 = 128 + 128 + "constructor".len() as u64;
 const READ: u64 = CALL + 2 * "prototype".len() as u64;
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
-}
-
-fn deltas(before: AllocationReport, after: AllocationReport) -> (u64, u64) {
-    assert_eq!(after.phases.bootstrap, before.phases.bootstrap);
-    assert_eq!(after.phases.source, before.phases.source);
-    assert_eq!(after.phases.ast, before.phases.ast);
-    assert_eq!(after.phases.regex_compile, before.phases.regex_compile);
-    assert_eq!(after.phases.regex_result, before.phases.regex_result);
-    let code = after.phases.function_code - before.phases.function_code;
-    let runtime = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, code + runtime);
-    (code, runtime)
-}
 
 fn invoke(runtime: &mut Runtime, function: Value, args: Vec<Value>) -> Result<Value, String> {
     runtime.invoke(function, Value::Undefined, args, &mut NoIo)

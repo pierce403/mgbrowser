@@ -9,22 +9,18 @@ mod support;
 #[path = "support/vocabulary.rs"]
 mod vocabulary;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use support::NoIo;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
 const ORIGINAL: &str = "TypeError: property access on null or undefined";
 const CAUGHT: &str =
     "var rounds=0;for(var i=0;i<128;i++){try{null.length;}catch(e){rounds++;}}rounds;";
 const FINALLY: &str = "var prior=0;try{null.length;}finally{prior=7;}";
 const FUEL: &str = "var rounds=0,ticks=0;for(var i=0;i<128;i++){try{null.length;}catch(e){rounds++;}}while(true){ticks++;}";
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
-}
 
 fn phase_tuple(report: AllocationReport) -> [u64; 7] {
     let phases = report.phases;

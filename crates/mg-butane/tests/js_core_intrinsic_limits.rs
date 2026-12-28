@@ -1,10 +1,13 @@
 //! Independent resource gates for docs/CORE_INTRINSICS.md. Authored inputs,
 //! public Runtime/Host APIs, unchanged caps, and no alternate evaluator.
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, leave, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const LIMIT: u64 = 4 * 1024 * 1024;
 const EMPTY_CALL: u64 = 265;
 const OBJECT: u64 = 128;
 
@@ -45,12 +48,6 @@ impl Host for Probe {
     }
 }
 
-fn report(runtime: &Runtime) -> AllocationReport {
-    let r = runtime.allocation_report();
-    assert!(r.is_valid(), "{r:?}");
-    assert_eq!(r.limit_bytes, LIMIT);
-    r
-}
 fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
     let mut phases = before.phases;
     phases.runtime = after.phases.runtime;
@@ -68,17 +65,6 @@ fn runner(runtime: &mut Runtime, body: &str) -> Value {
     runtime
         .execute(&format!("(function(){{{body}}});"), &mut Probe::default())
         .unwrap()
-}
-fn leave(runtime: &mut Runtime, remaining: u64) {
-    runtime.set_global("padding", Value::String(vec![]));
-    let available = LIMIT - report(runtime).accepted_bytes;
-    assert!(available > remaining + 2);
-    runtime.set_global(
-        "padding",
-        Value::String(vec![b'p' as u16; ((available - remaining) / 2) as usize]),
-    );
-    assert!((remaining..=remaining + 1).contains(&(LIMIT - report(runtime).accepted_bytes)));
-    assert!(report(runtime).first_rejected.is_none());
 }
 fn latch(runtime: &mut Runtime, error: &str, host: &mut Probe) {
     let first = report(runtime);

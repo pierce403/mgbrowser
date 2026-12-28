@@ -3,10 +3,13 @@
 
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, deltas, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 use support::NoIo;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
 const RECORD: u64 = 160;
 const SLOT: u64 = 64;
 const BIND_NAME: u64 = "Function.bind".len() as u64;
@@ -36,25 +39,6 @@ impl Host for ProbeHost {
             Ok(Value::Number(self.arguments.len() as f64))
         }
     }
-}
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
-}
-
-fn deltas(before: AllocationReport, after: AllocationReport) -> (u64, u64) {
-    assert_eq!(after.phases.bootstrap, before.phases.bootstrap);
-    assert_eq!(after.phases.source, before.phases.source);
-    assert_eq!(after.phases.ast, before.phases.ast);
-    assert_eq!(after.phases.regex_compile, before.phases.regex_compile);
-    assert_eq!(after.phases.regex_result, before.phases.regex_result);
-    let code = after.phases.function_code - before.phases.function_code;
-    let runtime = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, code + runtime);
-    (code, runtime)
 }
 
 fn target(runtime: &mut Runtime) -> Value {

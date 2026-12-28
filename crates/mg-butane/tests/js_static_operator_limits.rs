@@ -4,17 +4,13 @@
 
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use mg_butane::{Expr, Stmt, syntax};
 use support::NoIo;
-
-const LIMIT: u64 = 4 * 1024 * 1024;
-fn report(runtime: &Runtime) -> AllocationReport {
-    let value = runtime.allocation_report();
-    assert!(value.is_valid(), "{value:?}");
-    assert_eq!(value.limit_bytes, LIMIT);
-    value
-}
 
 fn native(runtime: &mut Runtime, name: &str, arguments: Vec<Value>) -> Result<Value, String> {
     runtime.invoke(

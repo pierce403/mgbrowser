@@ -4,18 +4,14 @@
 
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::clean;
 use mg_butane::runtime::{Runtime, Value};
 use support::NoIo;
 
 const CORE: [&str; 5] = ["Object", "Array", "String", "Number", "Boolean"];
-
-fn clean(runtime: &Runtime) {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, 4 * 1024 * 1024);
-    assert!(report.first_rejected.is_none(), "{report:?}");
-    assert!(!runtime.is_fatal());
-}
 
 fn yes(source: &str) {
     let mut runtime = Runtime::new();

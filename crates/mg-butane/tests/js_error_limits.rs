@@ -3,10 +3,13 @@
 
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, report, runtime_only};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 use support::NoIo;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
 const FAMILIES: [&str; 6] = [
     "Error",
     "TypeError",
@@ -15,25 +18,6 @@ const FAMILIES: [&str; 6] = [
     "SyntaxError",
     "URIError",
 ];
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let result = runtime.allocation_report();
-    assert!(result.is_valid(), "{result:?}");
-    assert_eq!(result.limit_bytes, LIMIT);
-    result
-}
-
-fn runtime_only(before: AllocationReport, after: AllocationReport) -> u64 {
-    assert_eq!(after.phases.bootstrap, before.phases.bootstrap);
-    assert_eq!(after.phases.source, before.phases.source);
-    assert_eq!(after.phases.ast, before.phases.ast);
-    assert_eq!(after.phases.function_code, before.phases.function_code);
-    assert_eq!(after.phases.regex_compile, before.phases.regex_compile);
-    assert_eq!(after.phases.regex_result, before.phases.regex_result);
-    let delta = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, delta);
-    delta
-}
 
 fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
     assert_eq!(

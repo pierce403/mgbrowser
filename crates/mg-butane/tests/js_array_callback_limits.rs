@@ -1,10 +1,13 @@
 //! Independently authored resource/Host gates for docs/ARRAY_CALLBACKS.md.
 //! No website input, alternate evaluator, old-test edits, or relaxed limits.
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{leave, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const LIMIT: u64 = 4 * 1024 * 1024;
 const METHODS: [&str; 7] = [
     "forEach",
     "map",
@@ -125,12 +128,6 @@ impl Host for Collection {
     }
 }
 
-fn report(runtime: &Runtime) -> AllocationReport {
-    let r = runtime.allocation_report();
-    assert!(r.is_valid(), "{r:?}");
-    assert_eq!(r.limit_bytes, LIMIT);
-    r
-}
 fn call(
     runtime: &mut Runtime,
     host: &mut Collection,
@@ -163,17 +160,6 @@ fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
         after.phases.runtime - before.phases.runtime
     );
     after.accepted_bytes - before.accepted_bytes
-}
-fn leave(runtime: &mut Runtime, remaining: u64) {
-    runtime.set_global("padding", Value::String(vec![]));
-    let available = LIMIT - report(runtime).accepted_bytes;
-    assert!(available > remaining + 2);
-    runtime.set_global(
-        "padding",
-        Value::String(vec![b'p' as u16; ((available - remaining) / 2) as usize]),
-    );
-    assert!((remaining..=remaining + 1).contains(&(LIMIT - report(runtime).accepted_bytes)));
-    assert!(report(runtime).first_rejected.is_none());
 }
 fn latch(runtime: &mut Runtime, error: &str) {
     assert!(error.starts_with("JavaScript "), "{error}");

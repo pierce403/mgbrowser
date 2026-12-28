@@ -4,31 +4,15 @@
 
 mod support;
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, report, runtime_only};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use support::NoIo;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
 const UNREAD_CALL: u64 = 128 + 128 + "arguments".len() as u64;
 const MATERIALIZE: u64 = 128 + 128 + "callee".len() as u64;
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
-}
-
-fn runtime_only(before: AllocationReport, after: AllocationReport) -> u64 {
-    assert_eq!(after.phases.bootstrap, before.phases.bootstrap);
-    assert_eq!(after.phases.source, before.phases.source);
-    assert_eq!(after.phases.ast, before.phases.ast);
-    assert_eq!(after.phases.function_code, before.phases.function_code);
-    assert_eq!(after.phases.regex_compile, before.phases.regex_compile);
-    assert_eq!(after.phases.regex_result, before.phases.regex_result);
-    let bytes = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, bytes);
-    bytes
-}
 
 fn function(runtime: &mut Runtime, parameters: &str, body: &str) -> Value {
     runtime

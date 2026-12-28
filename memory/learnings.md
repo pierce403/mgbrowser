@@ -336,3 +336,6 @@
 - Use separate Cargo target directories for scratch workspaces whose
   local crates have matching names and versions. Verify reproducibility
   on a fresh build if a result changes with build order.
+- When sharing resource checks, compare each original helper with
+  the expanded replacement. Keep separate variants if a subset
+  of the suites independently asserts an extra bound.
