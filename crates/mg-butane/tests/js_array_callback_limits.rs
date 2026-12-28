@@ -1,12 +1,13 @@
 //! Independently authored resource/Host gates for docs/ARRAY_CALLBACKS.md.
 //! No website input, alternate evaluator, old-test edits, or relaxed limits.
+#[path = "support/stack.rs"]
+pub mod stack;
+
 #[path = "support/allocation.rs"]
 pub mod allocation;
 
 use allocation::{leave, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 const METHODS: [&str; 7] = [
     "forEach",
@@ -701,14 +702,6 @@ fn bound_prefix_aggregation_preserves_the_existing_argument_cap() {
     }
 }
 
-struct OwnedChild(Child);
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 #[test]
 fn callback_reentry_is_bounded_on_an_owned_default_stack() {
     const FLAG: &str = "MGBROWSER_ARRAY_CALLBACK_RESOURCE_CHILD";
@@ -734,29 +727,11 @@ fn callback_reentry_is_bounded_on_an_owned_default_stack() {
         }
         return;
     }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .arg("--exact")
-            .arg("callback_reentry_is_bounded_on_an_owned_default_stack")
-            .arg("--nocapture")
-            .env(FLAG, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap(),
+    stack::run(
+        "callback_reentry_is_bounded_on_an_owned_default_stack",
+        FLAG,
+        5,
+        10,
+        stack::Output::Inherit,
     );
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            assert!(status.success(), "default-stack child failed: {status}");
-            break;
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "bounded callback child timed out"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }

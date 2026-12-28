@@ -2,16 +2,14 @@
 //! Authored inputs; unchanged caps; no public descriptor-definition/reflection API.
 mod support;
 
+#[path = "support/stack.rs"]
+pub mod stack;
+
 #[path = "support/allocation.rs"]
 pub mod allocation;
 
 use allocation::{LIMIT, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
-use std::{
-    io::Read,
-    process::{Child, Command, Stdio},
-    time::{Duration, Instant},
-};
 use support::NoIo;
 
 fn create(runtime: &mut Runtime, arguments: Vec<Value>) -> Result<Value, String> {
@@ -275,13 +273,6 @@ fn repeated_discarded_descriptor_results_keep_cumulative_storage_and_first_failu
     panic!("cumulative descriptor storage unexpectedly escaped the fixed cap");
 }
 
-struct OwnedChild(Child);
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 #[test]
 fn accessor_reentry_stays_fatal_and_latched_on_an_owned_default_stack() {
     const CHILD: &str = "MGBROWSER_OBJECT_CREATE_RESOURCE_CHILD";
@@ -308,39 +299,14 @@ fn accessor_reentry_stays_fatal_and_latched_on_an_owned_default_stack() {
         }
         return;
     }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "accessor_reentry_stays_fatal_and_latched_on_an_owned_default_stack",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let status = loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "owned accessor test timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    fn output(reader: impl Read) -> String {
-        let mut bytes = Vec::new();
-        reader.take(16_385).read_to_end(&mut bytes).unwrap();
-        assert!(bytes.len() <= 16_384);
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-    let stdout = output(child.0.stdout.take().unwrap());
-    let stderr = output(child.0.stderr.take().unwrap());
-    assert!(
-        status.success(),
-        "owned accessor child {status}: {stdout}\n{stderr}"
+    stack::run(
+        "accessor_reentry_stays_fatal_and_latched_on_an_owned_default_stack",
+        CHILD,
+        5,
+        5,
+        stack::Output::Capture {
+            limit: 16_384,
+            inherit_stdin: false,
+        },
     );
 }

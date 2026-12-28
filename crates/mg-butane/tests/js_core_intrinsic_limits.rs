@@ -1,12 +1,13 @@
 //! Independent resource gates for docs/CORE_INTRINSICS.md. Authored inputs,
 //! public Runtime/Host APIs, unchanged caps, and no alternate evaluator.
+#[path = "support/stack.rs"]
+pub mod stack;
+
 #[path = "support/allocation.rs"]
 pub mod allocation;
 
 use allocation::{LIMIT, leave, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 const EMPTY_CALL: u64 = 265;
 const OBJECT: u64 = 128;
@@ -527,13 +528,6 @@ fn conversion_fuel_failure_preserves_effects_and_bypasses_handlers() {
     latch(&mut runtime, &error, &mut Probe::default());
 }
 
-struct OwnedChild(Child);
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 #[test]
 fn primitive_constructor_reentry_is_bounded_on_an_owned_default_stack() {
     const FLAG: &str = "MGBROWSER_CORE_INTRINSIC_RESOURCE_CHILD";
@@ -559,29 +553,11 @@ fn primitive_constructor_reentry_is_bounded_on_an_owned_default_stack() {
         }
         return;
     }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .arg("--exact")
-            .arg("primitive_constructor_reentry_is_bounded_on_an_owned_default_stack")
-            .arg("--nocapture")
-            .env(FLAG, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap(),
+    stack::run(
+        "primitive_constructor_reentry_is_bounded_on_an_owned_default_stack",
+        FLAG,
+        5,
+        10,
+        stack::Output::Inherit,
     );
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            assert!(status.success(), "owned default-stack child: {status}");
-            break;
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "owned child timed out"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }

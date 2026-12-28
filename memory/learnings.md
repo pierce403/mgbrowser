@@ -351,3 +351,6 @@
 - For SVG sizing, compare equal ratios with different viewBox units,
   then repeat with a fixed sibling. Keep a separate image-element
   control, even when it uses the same SVG markup as a data resource.
+- When consolidating recursive tests, keep each child branch and its
+  assertions intact. Check individual stream caps and stdin inheritance.
+  Exercise unsuccessful exit, timeout, overflow and cleanup separately.

@@ -6,6 +6,9 @@
 
 mod support;
 
+#[path = "support/stack.rs"]
+pub mod stack;
+
 #[path = "support/vocabulary.rs"]
 mod vocabulary;
 
@@ -474,39 +477,11 @@ fn pending_fault_and_mixed_expression_recursion_stay_bounded_on_default_stack() 
         }
         return;
     }
-    use std::{
-        process::{Child, Command, Stdio},
-        time::{Duration, Instant},
-    };
-    struct OwnedChild(Child);
-    impl Drop for OwnedChild {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "pending_fault_and_mixed_expression_recursion_stay_bounded_on_default_stack",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("start only the owned diagnostic resource child"),
+    stack::run(
+        "pending_fault_and_mixed_expression_recursion_stay_bounded_on_default_stack",
+        CHILD,
+        10,
+        10,
+        stack::Output::Quiet,
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            assert!(status.success(), "owned diagnostic child failed: {status}");
-            break;
-        }
-        assert!(Instant::now() < deadline, "owned diagnostic child deadline");
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
