@@ -193,12 +193,32 @@ pub enum Length {
 
 const _: [(); 16] = [(); std::mem::size_of::<Length>()];
 
+// A percentage such as 60% of 200 can multiply to 120.00001 in f32.
+// Restore it only for a whole percentage with an exact integer result.
+// Products of two f32 values are exact in f64. Dividing the nearest
+// pixel by the basis would also snap real fractions (65.847% of 366).
+fn percentage_length(fraction: f32, basis: f32) -> f32 {
+    let pixels = fraction * basis;
+    let whole = pixels.round();
+    if pixels == whole {
+        return pixels;
+    }
+    let percent = (fraction * 100.0).round();
+    if percent / 100.0 == fraction
+        && f64::from(percent) * f64::from(basis) == f64::from(whole) * 100.0
+    {
+        whole
+    } else {
+        pixels
+    }
+}
+
 impl Length {
     pub fn resolve(self, basis: f32) -> Option<f32> {
         match self {
             Self::Auto => None,
             Self::Px(value) => Some(value),
-            Self::Percent(value) => Some(value * basis),
+            Self::Percent(value) => Some(percentage_length(value, basis)),
             Self::Calc {
                 px,
                 percent,
@@ -206,7 +226,7 @@ impl Length {
                 op,
                 non_negative,
             } => {
-                let linear = px + percent * basis;
+                let linear = px + percentage_length(percent, basis);
                 let value = match op {
                     CalcOp::Linear => linear,
                     CalcOp::MinPx => linear.min(bound_px),

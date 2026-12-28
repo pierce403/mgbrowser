@@ -4546,3 +4546,93 @@ fn column_height_limits_wrap_before_distributing_remaining_space() {
         assert_eq!((a.x, a.y, b.x, b.y), expected, "{size}");
     }
 }
+
+#[test]
+fn percentage_pixels_are_shared_by_block_paint_hits_and_layout() {
+    for (basis, rule, size, painted) in [
+        (200, "width:60%;height:60%", 120, 120),
+        (100, "min-height:15%;width:100%;max-width:15%", 15, 15),
+        (
+            200,
+            "min-width:60%;width:0;height:100%;max-height:60%",
+            120,
+            120,
+        ),
+        (
+            200,
+            "width:calc(60% + 1px);height:calc(60% + 1px)",
+            121,
+            121,
+        ),
+        (200, "width:60.001%;height:60.001%", 121, 120),
+        (200, "width:59.999%;height:59.999%", 120, 120),
+    ] {
+        // Ordinary LayoutBox bounds enclose the full measurement.
+        // Painting and pointer targeting round the two visual edges.
+        let doc = parse(
+            &format!(
+                "<!doctype html><style>*{{margin:0;padding:0;border:0}}\
+            section{{width:{basis}px;height:{basis}px}}a{{display:block;background:#13824c;{rule}}}</style>\
+            <section><a href='/story'></a><p></p></section>"
+            ),
+            "https://visual.example/",
+        );
+        let mut font = fonts();
+        for scale in [1., 1.25, 2.] {
+            let frame = render_scaled(
+                &doc,
+                &mut font,
+                Viewport {
+                    width: 240,
+                    height: 224,
+                    scroll: 0,
+                },
+                &Controls::default(),
+                scale,
+            );
+            assert!(
+                frame.diagnostics.entries.is_empty(),
+                "{rule} {:?}",
+                frame.diagnostics
+            );
+            let b = box_of(&doc, &frame, "a");
+            assert_eq!((b.width, b.height), (size, size), "{rule} {scale}");
+            let edge = frame.canvas.physical_edge(i64::from(painted)) as u32;
+            assert_eq!(
+                pixel(&frame, edge - 1, edge - 1),
+                0x13824c,
+                "{rule} {scale}"
+            );
+            assert_eq!(pixel(&frame, edge, edge - 1), 0xffffff, "{rule} {scale}");
+            assert_eq!(pixel(&frame, edge - 1, edge), 0xffffff, "{rule} {scale}");
+            assert!(
+                frame
+                    .hits
+                    .iter()
+                    .any(|h| (h.x, h.y, h.w, h.h) == (0, 0, painted, painted)),
+                "{rule} {scale}"
+            );
+        }
+    }
+}
+
+#[test]
+fn percentage_pixels_keep_real_fractional_remainders_near_a_pixel_boundary() {
+    // Both percentages have the same f32 value as a nearby whole-pixel
+    // ratio. Keep the positive height in the enclosing box, below
+    // the threshold for a painted pixel.
+    for (basis, percent, offset) in [(366, "65.847", 241), (254251, "51", 129668)] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>section{{width:{basis}px;height:{basis}px}}\
+           a{{display:block;width:{percent}%;height:calc({percent}% - {offset}px);background:#13824c}}</style>\
+           <section><a href='/story'></a></section>"
+            ),
+            256,
+            180,
+        );
+        let b = box_of(&d, &f, "a");
+        assert_eq!((b.width, b.height), (offset + 1, 1), "{basis} {percent}");
+        assert_eq!(pixel(&f, 0, 0), 0xffffff, "{basis} {percent}");
+    }
+}

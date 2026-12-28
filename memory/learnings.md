@@ -361,3 +361,7 @@
 - For a flex column, check line breaks separately from the final
   distribution. Include at least one percentage item with matching
   or conflicting bounds and one oversized inflexible item.
+- A normalized percentage can equal the closest whole-pixel ratio
+  in f32 even when its true product is fractional. Check a positive
+  residual in a subtractive calc and distinguish enclosing geometry
+  from the actual visual pixel edge.

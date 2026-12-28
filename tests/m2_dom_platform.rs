@@ -1319,3 +1319,33 @@ fn column_height_limits_reflow_after_growth_shrink_and_direction_changes() {
         }
     }
 }
+
+#[test]
+fn percentage_pixels_preserve_fractional_geometry_after_live_size_edits() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+        section{height:200px;width:200px}div{width:60%;height:60%}</style>
+        <section id=parent><div id=child></div></section><p id=out></p><script>
+        const parentBox=document.getElementById('parent'),item=document.getElementById('child');
+        function rect(){ const b=item.getBoundingClientRect();return [b.width,b.height].join(','); }
+        const seen=[rect()];
+        item.style.height='60.001%';item.style.width='59.999%';seen.push(rect());
+        item.style.width='calc(60% + 1px)';item.style.height='calc(60% - 120px)';seen.push(rect());
+        parentBox.style.width='201px';parentBox.style.height='201px';seen.push(rect());
+        document.getElementById('out').textContent=seen.join('|');
+        </script>"#,
+    );
+    let out = text_of(&reply, "#out");
+    let values: Vec<_> = out
+        .split(['|', ','])
+        .map(|s| s.parse::<f64>().unwrap())
+        .collect();
+    assert_eq!(values.len(), 8, "{out}");
+    assert_eq!(values[..2], [120., 120.], "{out}");
+    assert!(values[2] < 120. && values[3] > 120., "{out}");
+    assert_eq!(values[4..6], [121., 0.], "{out}");
+    assert!(
+        (values[6] - 121.6).abs() < 0.00001 && (values[7] - 0.6).abs() < 0.00001,
+        "{out}"
+    );
+}

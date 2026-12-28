@@ -1397,6 +1397,13 @@ The `item_edge_rounding` tests check thirds, partial percentages,
 clipped links and live size changes. General subpixel rasterization
 and transformed track alignment remain open.
 
+In Sparkle's length resolver, a whole percentage with an exact
+whole-pixel product keeps that result, including the percentage
+term in a linear `calc()`. The `percentage_pixels` tests check
+enclosing boxes, visual edges, link hits and live edits. Fractional
+measurements remain available to descendants. Percentages passed
+directly to Taffy still use its own calculation.
+
 In ordinary vertical block flow, adjoining sibling margins use the largest
 positive and most negative values in the group. Empty blocks can continue
 the group across collapsible whitespace and hidden children. A line of

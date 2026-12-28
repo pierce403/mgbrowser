@@ -46,8 +46,9 @@ fn height_length_signed(length: Length, containing_height: Option<f32>) -> Optio
     match length {
         Length::Auto => None,
         Length::Px(value) => Some(value),
-        Length::Percent(value) => containing_height.map(|height| value * height),
-        Length::Calc { .. } => containing_height.and_then(|height| length.resolve(height)),
+        Length::Percent(_) | Length::Calc { .. } => {
+            containing_height.and_then(|height| length.resolve(height))
+        }
     }
     .map(|value| value.clamp(-MAX_EXTENT, MAX_EXTENT))
 }
