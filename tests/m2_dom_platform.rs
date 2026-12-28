@@ -1177,3 +1177,29 @@ fn table_flex_caption_preserves_live_wrapper_geometry() {
         "0,100,100,0,40,50|4,100,100,4,44,50|4,100,90,74,14,50|4,100,70,0,14,50"
     );
 }
+
+#[test]
+fn positive_leading_tracks_live_line_height_and_keeps_the_following_box_in_flow() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+    #line{font:20px/48px sans-serif}#tail{height:3px}</style>
+    <body><div id=line><a href="/go" id=link>Read</a></div><div id=tail></div><p id=out></p>
+    <script>const line=document.getElementById("line"), link=document.getElementById("link");
+    function sample(){
+      const b=link.getBoundingClientRect();
+      return [b.y,b.height,document.getElementById("tail").getBoundingClientRect().y].join(",");
+    }
+    const a=[sample()];
+    line.style.lineHeight="72px";
+    a.push(sample());
+    line.style.lineHeight="20px";
+    a.push(sample());
+    line.style.removeProperty("line-height");
+    a.push(sample());
+    document.getElementById("out").textContent=a.join("|");</script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "12,24,48|24,24,72|0,20,20|12,24,48"
+    );
+}

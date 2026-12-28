@@ -1953,12 +1953,22 @@ impl Fonts {
     /// Logical-pixel-aligned normal CSS line metrics. Round ascent and descent
     /// separately, retaining a stable baseline independent of output scale.
     pub fn css_line_height(&self, size: f32) -> f32 {
+        self.css_line_metrics(size, false).1
+    }
+
+    pub(crate) fn css_line_metrics(&self, size: f32, bold: bool) -> (f32, f32) {
         let size = font_size(size);
-        self.font
+        let face = if bold {
+            self.bold.as_deref().unwrap_or(self)
+        } else {
+            self
+        };
+        face.font
             .as_ref()
             .and_then(|f| f.horizontal_line_metrics(size))
-            .map_or(size * 1.2, |metrics| {
-                metrics.ascent.round() - metrics.descent.round() + metrics.line_gap.round()
+            .map_or((size, size * 1.2), |m| {
+                let ascent = m.ascent.round();
+                (ascent, ascent - m.descent.round() + m.line_gap.round())
             })
     }
 

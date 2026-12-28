@@ -1418,6 +1418,13 @@ content line. The `fieldset_baseline` tests cover repeated and hidden
 legends, live changes, empty content and scaled links. General legend
 placement, blockification and border overlap remain open.
 
+When an explicit line height exceeds the font's natural line height,
+text and links use the font's own height within that line. Space on
+either side of the baseline can come from different runs. The
+`positive_leading` tests check line breaks, mixed sizes, hits, live
+changes and exported baselines alongside clipped and empty boxes.
+Short lines and full typography remain separate work.
+
 Top and bottom aligned text in an inline element and atomic inline
 margin boxes contribute height without moving their peers' shared
 baseline. The `inline_edge_alignment` checks cover multiple lines,

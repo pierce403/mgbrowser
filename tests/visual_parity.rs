@@ -3700,3 +3700,157 @@ fn table_flex_caption_uses_the_final_width_and_signed_margins() {
         }
     }
 }
+
+#[test]
+fn positive_leading_centers_inline_links_but_preserves_line_advances() {
+    let doc = parse(
+        "<!doctype html><style>*{margin:0;padding:0}body{font:16px/48px sans-serif}\
+         a{color:black;text-decoration:none}</style>\
+         <div id=lines><a href=/one>Test</a><br><a href=/two>Again</a></div>\
+         <div id=after style='height:3px'></div>",
+        "https://visual.example/",
+    );
+    for scale in [1., 1.25, 2.] {
+        let frame = render_scaled(
+            &doc,
+            &mut fonts(),
+            Viewport {
+                width: 210,
+                height: 104,
+                scroll: 0,
+            },
+            &Controls::default(),
+            scale,
+        );
+        assert!(
+            frame.diagnostics.entries.is_empty(),
+            "{:?}",
+            frame.diagnostics
+        );
+        assert_eq!(box_of(&doc, &frame, "#lines").height, 96);
+        assert_eq!(box_of(&doc, &frame, "#after").y, 96);
+        assert_eq!(frame.hits.len(), 2);
+        for (word, top) in [("Test", 14), ("Again", 62)] {
+            let run = frame.text_runs.iter().find(|r| r.text == word).unwrap();
+            assert_eq!((run.y, run.height), (top, 19), "{scale} {word}");
+            assert!(
+                frame
+                    .hits
+                    .iter()
+                    .any(|r| (r.x, r.y, r.w, r.h) == (run.x, top, run.width, 19))
+            );
+            let row_has_ink =
+                |y| (0..frame.canvas.width).any(|x| pixel(&frame, x, y) & 0xffffff != 0xffffff);
+            let edge = |n: i32| frame.canvas.physical_edge(i64::from(n)) as u32;
+            assert!((edge(top)..edge(top + 19)).any(row_has_ink));
+            assert!(!(edge(top - 14)..edge(top)).any(row_has_ink));
+            assert!(!(edge(top + 19)..edge(top + 34)).any(row_has_ink));
+        }
+    }
+}
+
+#[test]
+fn positive_leading_combines_the_largest_distances_on_each_side_of_the_baseline() {
+    for reverse in [false, true] {
+        let peer = "<span style='font:18px/18px sans-serif'>Peer</span>";
+        let link = "<a id=link href=/article style='font:16px/48px sans-serif'>Test</a>";
+        let words = if reverse {
+            format!("{peer}{link}")
+        } else {
+            format!("{link}{peer}")
+        };
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='font:0/0 sans-serif'>{words}</div><div id=tail style='height:2px'></div>"
+            ),
+            180,
+            64,
+        );
+        let y = |word| frame.text_runs.iter().find(|r| r.text == word).unwrap().y;
+        let r = box_of(&doc, &frame, "#link");
+        assert_eq!(
+            (
+                y("Test"),
+                y("Peer"),
+                r.y,
+                r.height,
+                box_of(&doc, &frame, "#tail").y
+            ),
+            (14, 12, 14, 19, 48)
+        );
+    }
+}
+
+#[test]
+fn positive_leading_follows_alignment_and_exports_the_adjusted_baseline() {
+    let (doc, frame) = render_html(
+        "<div style='font:0/0 sans-serif'><span style='display:inline-block;height:64px;width:2px'></span>\
+         <span style='font:16px/48px sans-serif;vertical-align:top'>Top</span>\
+         <span style='font:16px/48px sans-serif;vertical-align:bottom'>End</span></div>\
+         <div id=after style='height:2px'></div>",
+        220,
+        90,
+    );
+    let y = |word| frame.text_runs.iter().find(|r| r.text == word).unwrap().y;
+    assert_eq!(
+        (y("Top"), y("End"), box_of(&doc, &frame, "#after").y),
+        (14, 30, 64)
+    );
+    for display in [
+        "inline-block",
+        "inline-flex",
+        "inline-flex;flex-direction:column",
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<div style='font:0/0 sans-serif'><span id=peer style='display:inline-block;font:14px/14px sans-serif'>P</span>\
+             <span style='display:{display};font:16px/48px sans-serif'><a href=/item>Test</a></span></div>\
+             <div id=after style='height:2px'></div>"
+            ),
+            180,
+            70,
+        );
+        assert_eq!(
+            (
+                box_of(&doc, &frame, "#peer").y,
+                box_of(&doc, &frame, "#after").y
+            ),
+            (16, 48),
+            "{display}"
+        );
+    }
+}
+
+#[test]
+fn positive_leading_reserves_descent_below_baseline_aligned_boxes() {
+    for (h, y, bottom) in [(8, 14, 48), (48, 33, 67), (49, 34, 68)] {
+        for peer in [
+            "<span id=peer></span>",
+            "<span style='overflow:hidden' id=peer>Other</span>",
+            "<img id=peer alt=''>",
+            "<canvas id=peer></canvas>",
+        ] {
+            let (doc, frame) = render_html(
+                &format!(
+                    "<style>#line{{font:16px/48px sans-serif}}#peer{{display:inline-block;width:5px;height:{h}px}}</style>\
+               <div id=line><a id=link href='/item'>Test</a>{peer}</div><div id=tail style='height:2px'></div>"
+                ),
+                180,
+                104,
+            );
+            let r = box_of(&doc, &frame, "#link");
+            let p = box_of(&doc, &frame, "#peer");
+            assert_eq!(
+                (
+                    r.y,
+                    r.height,
+                    p.y + p.height as i32,
+                    box_of(&doc, &frame, "#tail").y
+                ),
+                (y, 19, y + 15, bottom),
+                "{h} {peer}"
+            );
+            assert!(frame.hits.iter().any(|hit| hit.y == y && hit.h == 19));
+        }
+    }
+}

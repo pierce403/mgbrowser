@@ -339,3 +339,6 @@
 - When sharing resource checks, compare each original helper with
   the expanded replacement. Keep separate variants if a subset
   of the suites independently asserts an extra bound.
+- Check link ink and inactive whitespace separately on tall lines.
+  Also measure the next block and the baseline exported to another
+  inline box. Correct text placement alone can hide a changed advance.

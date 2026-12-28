@@ -569,6 +569,7 @@ struct LineMetrics {
     ascent: f32,
     baseline: f32,
     leading: f32,
+    edge_shift: f32,
     shared: bool,
     has_text: bool,
 }
@@ -2551,6 +2552,24 @@ impl<'a, 'c> Layout<'a, 'c> {
         self.last_float_top = saved_floats.1;
         (!self.exhausted).then_some((w, h.max(0.0)))
     }
+    // The line advances by the authored height. Positive leading belongs
+    // outside the text fragment and splits evenly above and below it.
+    fn text_fragment(&self, node: usize, height: f32) -> (f32, f32, f32) {
+        let s = &self.styles[node];
+        if s.line_height.is_some() && s.font_size > 0. && height > s.font_size {
+            let face = self.fonts.select_family_ref(&s.font_families);
+            let (ascent, natural) = face.css_line_metrics(s.font_size, s.font_weight >= 600);
+            if natural > 0. && height > natural {
+                return (
+                    ((height - natural) * 0.5).floor(),
+                    natural,
+                    s.font_size - ascent,
+                );
+            }
+        }
+        (line_leading(s.font_size, height), height, 0.)
+    }
+
     fn line_height(&self, node: usize) -> f32 {
         let s = &self.styles[node];
         s.line_height
@@ -5228,8 +5247,23 @@ impl<'a, 'c> Layout<'a, 'c> {
         } else {
             0.
         };
+        let mut text_above = 0f32;
+        let mut ink_above = 0f32;
+        let mut text_below = 0f32;
+        let mut padded = false;
+        let mut add_text = |font_size: f32, h: f32, (leading, ink, shift): (f32, f32, f32)| {
+            let top = font_size + leading;
+            padded |= ink < h;
+            text_above = text_above.max(top);
+            ink_above = ink_above.max(top - shift);
+            text_below = text_below.max(h - top);
+        };
+        if text_height > 0. {
+            add_text(ascent, text_height, self.text_fragment(id, text_height));
+        }
         let mut height = 0f32;
         let mut edge_height = 0f32;
+        let mut bottom = f32::NEG_INFINITY;
         // An overflowing text line may put the baseline outside its margin box.
         let mut above = f32::NEG_INFINITY;
         let mut below = f32::NEG_INFINITY;
@@ -5246,6 +5280,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     if s.display == Display::Inline && on_line_edge(s) {
                         edge_height = edge_height.max(h);
                     } else {
+                        add_text(s.font_size, h, self.text_fragment(*node, h));
                         text_height = text_height.max(h);
                         ascent = ascent.max(s.font_size);
                     }
@@ -5265,20 +5300,44 @@ impl<'a, 'c> Layout<'a, 'c> {
                     }
                     height = height.max(h);
                     if self.styles[*child].vertical_align == VerticalAlign::Baseline {
-                        shared |= offset.is_some();
-                        let b = offset.unwrap_or(h);
-                        above = above.max(b);
-                        below = below.max(h - b);
+                        if let Some(b) = offset {
+                            shared = true;
+                            above = above.max(b);
+                            below = below.max(h - b);
+                        } else {
+                            bottom = bottom.max(h);
+                        }
                     }
                 }
                 _ => {}
             }
         }
+        let mut edge_shift = 0.;
+        if padded && has_text {
+            text_height = text_above + text_below;
+            // The exported baseline is relative to the em. Align a box
+            // without a text baseline to the measured ascent instead.
+            edge_shift = text_above - ink_above;
+            shared |= bottom.is_finite();
+        }
+        if bottom.is_finite() {
+            above = above.max(bottom + edge_shift);
+            below = below.max(-edge_shift);
+        }
         height = height.max(text_height);
-        let leading = line_leading(ascent, height);
+        let text_leading = if padded && has_text {
+            text_above - ascent
+        } else {
+            line_leading(ascent, text_height)
+        };
+        let leading = if padded && has_text || height == text_height {
+            text_leading
+        } else {
+            line_leading(ascent, height)
+        };
         let baseline = if shared {
             if text_height > 0. {
-                let b = ascent + line_leading(ascent, text_height);
+                let b = ascent + text_leading;
                 above = above.max(b);
                 below = below.max(text_height - b);
             }
@@ -5292,6 +5351,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             ascent,
             baseline,
             leading,
+            edge_shift,
             shared,
             has_text,
         }
@@ -5432,6 +5492,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             ascent,
             baseline,
             leading,
+            edge_shift,
             shared,
             has_text,
         } = self.measure_line(id, width, containing_height, tokens, depth);
@@ -5477,13 +5538,14 @@ impl<'a, 'c> Layout<'a, 'c> {
                     if EMIT {
                         let s = &self.styles[*node];
                         let h = self.line_height(*node);
+                        let (own_leading, fragment_height, _) = self.text_fragment(*node, h);
                         let ty = if s.display == Display::Inline && on_line_edge(s) {
                             let dy = if s.vertical_align == VerticalAlign::Top {
                                 0.
                             } else {
                                 height - h
                             };
-                            y + dy + line_leading(s.font_size, h)
+                            y + dy + own_leading
                         } else if shared {
                             y + baseline - s.font_size
                         } else {
@@ -5493,7 +5555,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                             x: left,
                             y: ty,
                             w: *tw,
-                            h,
+                            h: fragment_height,
                         };
                         if s.visible {
                             self.scene.paint(*node, Paint::Text(r, *node, text.clone()));
@@ -5521,7 +5583,9 @@ impl<'a, 'c> Layout<'a, 'c> {
                     if EMIT {
                         let shift = match self.styles[*child].vertical_align {
                             VerticalAlign::Top => 0.,
-                            VerticalAlign::Baseline if shared => baseline - offset.unwrap_or(h),
+                            VerticalAlign::Baseline if shared => {
+                                baseline - offset.unwrap_or(h + edge_shift)
+                            }
                             _ => height - h,
                         };
                         if shift > 0. {
@@ -6589,7 +6653,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             }
             let lh = self.line_height(id);
             let fs = self.styles[id].font_size;
-            return (!export || lh > 0.).then(|| fs + line_leading(fs, lh));
+            return (!export || lh > 0.).then(|| fs + self.text_fragment(id, lh).0);
         }
         let (_, p) = self.edges(id, width);
         let inner_w = (width - p[1] - p[3]).max(0.0);
