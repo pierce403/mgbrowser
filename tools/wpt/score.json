@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 262,
-    "PASS": 687,
+    "FAIL": 259,
+    "PASS": 690,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -2011,7 +2011,7 @@
       "test": "css/css-flexbox/flexbox-justify-content-vert-001a.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-justify-content-vert-001b.xhtml"
     },
     {
@@ -2255,7 +2255,7 @@
       "test": "css/css-flexbox/flexbox-sizing-horiz-002.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-sizing-vert-001.xhtml"
     },
     {
@@ -3711,7 +3711,7 @@
       "test": "css/css-flexbox/percentage-heights-014.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/percentage-heights-015.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "ad5c4bc902bb2876070456952bc169bdb818b76196e93963e16e92d0618a45d0",
+  "source_sha256": "97c1898b9315ce65caedc2b03a3db7ac16b7524c5fe80ff8e476680b513d7d32",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

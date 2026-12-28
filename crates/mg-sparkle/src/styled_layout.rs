@@ -102,8 +102,8 @@ struct ContentHeight {
     maximum: Option<f32>,
 }
 
-// A single flex line uses the container's limits for final placement
-// (Flexbox §9.4), never to measure a flex base or an intrinsic minimum.
+// A column or single row uses height limits for final placement
+// (Flexbox §9.4 and §9.7), never to measure a flex base or an intrinsic minimum.
 #[derive(Default)]
 struct FormatHeight {
     content: ContentHeight,
@@ -121,18 +121,14 @@ impl<T: Into<ContentHeight>> From<T> for FormatHeight {
 }
 
 impl ContentHeight {
-    fn row_bounds(
+    fn flex_bounds(
         self,
         s: &ComputedStyle,
         resolve: impl Fn(Length) -> Option<f32>,
     ) -> FormatHeight {
         if self.definite.is_none()
             && matches!(s.display, Display::Flex | Display::InlineFlex)
-            && matches!(
-                s.layout.flex_direction,
-                FlexDirection::Row | FlexDirection::RowReverse
-            )
-            && s.layout.flex_wrap == FlexWrap::NoWrap
+            && (s.layout.flex_wrap == FlexWrap::NoWrap || wraps_columns(s))
         {
             FormatHeight {
                 content: self,
@@ -147,7 +143,7 @@ impl ContentHeight {
     // A parent already resolved an item's limits, including percentages of
     // its grid area. That allocation need not be a definite percentage basis.
     fn allocated(self, s: &ComputedStyle, height: f32) -> FormatHeight {
-        self.row_bounds(s, |v| (v != Length::Auto).then_some(height))
+        self.flex_bounds(s, |v| (v != Length::Auto).then_some(height))
     }
 
     fn resolve(
@@ -4013,7 +4009,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     definite: child_height,
                     ..constraints
                 }
-                .row_bounds(s, |v| {
+                .flex_bounds(s, |v| {
                     // The intrinsic minimum is taken from the unclamped content.
                     if s.layout.min_height_intrinsic.is_some() {
                         return None;

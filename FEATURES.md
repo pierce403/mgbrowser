@@ -1361,6 +1361,14 @@ still resolve a percentage on its own child. The `flex_line_limits`
 tests cover nested flex and grid items, live changes, intrinsic minimums,
 overflow, automatic margins and link geometry at three display scales.
 
+An auto-height flex column uses the resolved minimum and maximum
+before distributing space between items. An upper bound can still
+break a column into lines. A percentage height without a definite
+basis remains content-sized even when both bounds give the same
+result. The `column_height_limits` tests cover automatic margins,
+forward and reverse order, wrapping, percentage limits and live
+edits to the flex basis.
+
 Single-line horizontal flex rows account for a fixed length basis
 when a non-replaced item cannot grow or cannot shrink. Numeric
 preferred widths and automatic minimums contribute in the item's

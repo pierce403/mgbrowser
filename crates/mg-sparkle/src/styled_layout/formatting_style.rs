@@ -138,17 +138,16 @@ impl<'a> StyleView<'a> {
             other => other,
         }
     }
-    // Matching limits and collapse struts give Taffy a numerical cross size,
+    // Matching limits and collapse struts give Taffy a numerical height,
     // even when the container is indefinite. The item still uses its content
     // height and an unresolved percentage does not qualify for stretch.
-    fn indefinite_row_percent(self, value: &mg::Length) -> bool {
+    fn indefinite_flex_percent(self, value: &mg::Length) -> bool {
         self.container_is_flex
-            && self.container_is_row
             && self.parent_size.1.is_none()
             && matches!(value, mg::Length::Percent(_))
     }
     fn captioned_height(self, value: &mg::Length) -> Dimension {
-        if self.indefinite_row_percent(value) {
+        if self.indefinite_flex_percent(value) {
             return Dimension::max_content();
         }
         if self.measured.caption_height != 0.
@@ -244,7 +243,7 @@ impl<'a> StyleView<'a> {
             };
             return Size {
                 width: limit(w, &width, self.parent_size.0),
-                height: if h.is_none() && self.indefinite_row_percent(&height) {
+                height: if h.is_none() && self.indefinite_flex_percent(&height) {
                     LengthPercentageAuto::auto()
                 } else {
                     limit(h, &height, self.parent_size.1)

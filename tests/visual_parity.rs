@@ -4435,3 +4435,114 @@ fn flex_line_limits_equal_bounds_keep_large_rows_within_the_work_budget() {
     );
     assert_eq!(box_of(&d, &f, "#tail").y, 80);
 }
+
+#[test]
+fn column_height_limits_distribute_space_before_alignment_and_auto_margins() {
+    for (direction, lim, extra, a, b, rects) in [
+        (
+            "column",
+            "min-height:90px",
+            "",
+            "flex:1 0 0",
+            "flex:2 0 0",
+            (0, 30, 30, 60),
+        ),
+        (
+            "column",
+            "min-height:45%",
+            "justify-content:space-between",
+            "height:14px",
+            "height:20px",
+            (0, 14, 70, 20),
+        ),
+        (
+            "column",
+            "min-height:90px",
+            "",
+            "margin-top:auto;height:14px",
+            "height:20px",
+            (56, 14, 70, 20),
+        ),
+        (
+            "column-reverse",
+            "max-height:45%",
+            "",
+            "flex:1 1 120px;min-height:0",
+            "flex:1 1 60px;min-height:0",
+            (30, 60, 0, 30),
+        ),
+        (
+            "column",
+            "max-height:90px",
+            "",
+            "flex:auto;min-height:0",
+            "height:32px;flex:none",
+            (0, 58, 58, 32),
+        ),
+        (
+            "column",
+            "min-height:90px;box-sizing:border-box;padding:4px 0;border:1px solid",
+            "justify-content:center",
+            "height:20px",
+            "height:20px",
+            (25, 20, 45, 20),
+        ),
+        (
+            "column",
+            "min-height:90px;max-height:40px",
+            "justify-content:center",
+            "height:50%",
+            "height:20px",
+            (30, 10, 40, 20),
+        ),
+        (
+            "column wrap",
+            "min-height:90px;max-height:90px",
+            "justify-content:center",
+            "flex:0 0 50%",
+            "height:20px",
+            (30, 10, 40, 20),
+        ),
+    ] {
+        let child = if a.starts_with("flex:auto") { 120 } else { 10 };
+        let (d, f) = render_html(
+            &format!(
+                "<section style='height:200px'><div id=column style='display:flex;width:160px;flex-flow:{direction};{lim};{extra}'>\
+            <div id=a style='{a}'><div style='height:{child}px'></div></div>\
+            <div id=b style='{b}'></div></div><div id=tail style='height:3px'></div></section>"
+            ),
+            220,
+            220,
+        );
+        let x = box_of(&d, &f, "#a");
+        let y = box_of(&d, &f, "#b");
+        assert_eq!(box_of(&d, &f, "#column").height, 90);
+        assert_eq!(box_of(&d, &f, "#tail").y, 90);
+        assert_eq!(
+            (x.y, x.height, y.y, y.height),
+            rects,
+            "{direction} {lim} {extra} {a} {b}"
+        );
+    }
+}
+
+#[test]
+fn column_height_limits_wrap_before_distributing_remaining_space() {
+    for (size, expected) in [
+        ("max-height:90px;min-height:90px", (0, 15, 44, 15)),
+        ("max-height:60px;min-height:90px", (0, 15, 44, 15)),
+        ("min-height:90px", (0, 0, 0, 60)),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<div style='display:flex;flex-flow:column wrap;align-content:flex-start;justify-content:center;column-gap:4px;width:150px;{size}'>\
+            <div id=a style='width:40px;height:60px'></div><div id=b style='width:30px;height:60px'></div></div>"
+            ),
+            180,
+            160,
+        );
+        let a = box_of(&d, &f, "#a");
+        let b = box_of(&d, &f, "#b");
+        assert_eq!((a.x, a.y, b.x, b.y), expected, "{size}");
+    }
+}

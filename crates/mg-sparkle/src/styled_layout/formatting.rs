@@ -609,7 +609,7 @@ fn run_inner<const EMIT: bool>(
     }
     if bounds.minimum.is_some() || bounds.maximum.is_some() {
         root.measured.min_height = bounds.minimum;
-        root.measured.max_height = bounds.maximum;
+        root.measured.max_height = root.measured.max_height.or(bounds.maximum);
     }
     adapter.slots.push(root);
     let mut index = 0;
@@ -2120,7 +2120,7 @@ impl LayoutPartialTree for Adapter<'_, '_, '_> {
             && input.parent_size.height.is_some()
         {
             let root = self.view(0);
-            if root.container_is_row && root.container_is_flex {
+            if root.container_is_flex {
                 input.parent_size.height = None;
             }
         }

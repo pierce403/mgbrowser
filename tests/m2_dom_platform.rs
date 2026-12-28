@@ -1281,3 +1281,41 @@ fn flex_line_limits_realign_on_live_parent_and_item_edits() {
     );
     assert_eq!(text_of(&reply, "#out"), "0,72|31,10|0,10|0,36|0,50");
 }
+
+#[test]
+fn column_height_limits_reflow_after_growth_shrink_and_direction_changes() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+        section{height:240px}#column{display:flex;flex-direction:column;width:192px;min-height:50%}
+        a{display:block;flex:1 1 10px;min-height:0;width:120px}</style>
+        <section><div id=column><a id=first></a><a id=last></a></div></section>
+        <p id=out></p><script>
+        const root=document.getElementById('column'),a=document.getElementById('first'),b=document.getElementById('last');
+        function box(){const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return [x.y,x.height,y.y,y.height].join(',');}
+        const seen=[box()];
+        root.style.minHeight='0px';seen.push(box());
+        root.style.maxHeight='80px';a.style.flexBasis='120px';b.style.flexBasis='80px';seen.push(box());
+        root.style.flexDirection='column-reverse';seen.push(box());
+        root.style.minHeight='100px';seen.push(box());
+        document.getElementById('out').textContent=seen.join('|');
+        </script>"#,
+    );
+    let out = text_of(&reply, "#out");
+    let seen: Vec<_> = out.split('|').collect();
+    let expected = [
+        [0, 60, 60, 60],
+        [0, 10, 10, 10],
+        [0, 48, 48, 32],
+        [32, 48, 0, 32],
+        [40, 60, 0, 40],
+    ];
+    assert_eq!(seen.len(), expected.len(), "{out}");
+    for (step, rect) in seen.iter().zip(expected) {
+        let values: Vec<_> = step.split(',').map(|x| x.parse::<f64>().unwrap()).collect();
+        assert_eq!(values.len(), rect.len(), "{out}");
+        for (value, px) in values.iter().zip(rect) {
+            // Proportional shrink can land one f32 step below 60px.
+            assert!((value - f64::from(px)).abs() < 0.00001, "{out}");
+        }
+    }
+}

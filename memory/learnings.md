@@ -358,3 +358,6 @@
   definite percentage basis and the unclamped flex base. Include
   matching min/max bounds with a percentage-height item, a child
   of a stretched item and a nested grid area in regression tests.
+- For a flex column, check line breaks separately from the final
+  distribution. Include at least one percentage item with matching
+  or conflicting bounds and one oversized inflexible item.
