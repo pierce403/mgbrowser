@@ -1314,10 +1314,6 @@ impl Adapter<'_, '_, '_> {
             )
         };
         if cross != Length::Auto
-            || (min_cross == Length::Auto && max_cross == Length::Auto)
-            || ![main, min_main, max_main, min_cross, max_cross]
-                .iter()
-                .all(|v| matches!(v, Length::Auto | Length::Px(_)))
             || l.aspect_ratio.is_some()
             || l.width_intrinsic.is_some()
             || l.height_intrinsic.is_some()
@@ -1326,6 +1322,31 @@ impl Adapter<'_, '_, '_> {
             || l.max_width_intrinsic.is_some()
             || l.max_height_intrinsic.is_some()
             || l.max_width_fit_content
+        {
+            return;
+        }
+        if min_cross == Length::Auto && max_cross == Length::Auto {
+            // CSS Sizing §5.1. An inline SVG's viewBox supplies a ratio,
+            // not natural dimensions. In a definite row its max-content
+            // width fills the available space and its minimum is zero.
+            if row
+                && main == Length::Auto
+                && let Some(width) = self.parent_size.0
+                && self.layout.document.nodes[slot.node].tag == "svg"
+                && self.layout.is_aspect_ratio_only_svg(slot.node)
+            {
+                let content = self.available_width(slot.node, width);
+                let m = &mut self.slots[index].measured;
+                m.image_content_width = Some(content);
+                if min_main == Length::Auto {
+                    m.min_width = Some(0.);
+                }
+            }
+            return;
+        }
+        if ![main, min_main, max_main, min_cross, max_cross]
+            .iter()
+            .all(|v| matches!(v, Length::Auto | Length::Px(_)))
             || self.layout.is_aspect_ratio_only_svg(slot.node)
         {
             return;

@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 269,
-    "PASS": 680,
+    "FAIL": 267,
+    "PASS": 682,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3899,11 +3899,11 @@
       "test": "css/css-flexbox/svg-root-as-flex-item-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/svg-root-as-flex-item-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/svg-root-as-flex-item-003.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "7601971fe10245fd87e4518de16be592655e7c5e4c6dad924e56093eefc81b07",
+  "source_sha256": "f91ad85baae3e633ef46bd4ef1e4c479ed3b5f643d1526070e2f0eaa63326e6c",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

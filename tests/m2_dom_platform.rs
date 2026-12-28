@@ -1239,3 +1239,23 @@ fn collapsible_intrinsic_changes_recenter_live_flex_content_without_edge_padding
     );
     assert_eq!(text_of(&reply, "#out"), "true,true,true,true,true");
 }
+
+#[test]
+fn flex_inline_svg_remeasures_after_row_width_and_margin_edits() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+        #row{display:flex;width:132px;align-items:flex-start}b{width:32px;flex:none}</style>
+        <div id=row><b></b><svg id=graphic viewBox="0 0 16 8"><rect width="16" height="8"/></svg></div>
+        <p id=out></p><script>
+        const row=document.getElementById('row'), graphic=document.getElementById('graphic');
+        function size(){ const r=graphic.getBoundingClientRect(); return r.width+'x'+r.height; }
+        const seen=[size()];
+        row.style.width='90px';seen.push(size());
+        graphic.style.marginRight='10px';seen.push(size());
+        graphic.style.width='44px';seen.push(size());
+        graphic.style.width='auto';graphic.style.flexShrink='0';seen.push(size());
+        document.getElementById('out').textContent=seen.join(',');
+        </script>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "100x50,58x29,48x24,44x22,80x40");
+}

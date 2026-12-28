@@ -4120,3 +4120,85 @@ fn collapsible_intrinsic_contents_passes_edge_spaces_through() {
         assert_eq!(width("#a"), width(id), "{id}");
     }
 }
+
+#[test]
+fn flex_inline_svg_uses_the_row_space_not_the_viewbox_coordinate_extent() {
+    for viewbox in ["16 8", "256 128"] {
+        for (rule, expected) in [
+            ("", (0, 100, 50)),
+            ("margin:0 10px;flex:1 0 auto", (10, 80, 40)),
+            ("padding:0 7px;margin:0 3px", (3, 94, 40)),
+            ("flex:0 0 50px", (0, 50, 25)),
+            ("width:44px", (0, 44, 22)),
+            ("height:30px", (0, 60, 30)),
+            ("max-width:64px", (0, 64, 32)),
+            ("min-width:120px", (0, 120, 60)),
+        ] {
+            let (doc, f) = render_html(
+                &format!(
+                    "<style>a{{display:flex;width:100px;align-items:flex-start}}</style>\
+                 <a href='/story'><svg id=graphic viewBox='0 0 {viewbox}' style='{rule}'>\
+                 <rect width='100%' height='100%' fill='#13824c'/></svg></a>\
+                 <div id=tail style='height:8px'></div>"
+                ),
+                340,
+                160,
+            );
+            let r = box_of(&doc, &f, "#graphic");
+            assert_eq!((r.x, r.width, r.height), expected, "{viewbox} {rule}");
+            assert_eq!(
+                box_of(&doc, &f, "#tail").y,
+                expected.2 as i32,
+                "{viewbox} {rule}"
+            );
+            assert_eq!(pixel(&f, 30, expected.2 - 1), 0x13824c, "{viewbox} {rule}");
+            assert_eq!(pixel(&f, 30, expected.2), 0xffffff, "{viewbox} {rule}");
+            assert!(
+                f.hits
+                    .iter()
+                    .any(|h| (h.x, h.w, h.h) == (0, 100, expected.2)),
+                "{viewbox} {rule}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flex_inline_svg_shrinks_beside_a_peer_and_wraps_from_the_full_basis() {
+    for (css, expected) in [
+        ("", (30, 0, 70, 35)),
+        ("flex-wrap:wrap", (0, 12, 100, 50)),
+        ("height:145px;align-items:stretch", (30, 0, 70, 145)),
+        ("height:125px;align-items:center", (30, 45, 70, 35)),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div style='display:flex;width:100px;{css}'><i style='flex:none;width:30px;height:12px'></i>\
+             <svg id=graphic viewBox='0 0 240 120'><rect width='240' height='120' fill='green'/></svg></div>"
+            ),
+            330,
+            200,
+        );
+        let r = box_of(&doc, &f, "#graphic");
+        assert_eq!((r.x, r.y, r.width, r.height), expected, "{css}");
+    }
+}
+
+#[test]
+fn flex_inline_svg_keeps_distinct_image_and_explicit_size_rules() {
+    let (doc, f) = render_html(
+        "<style>div{display:flex;width:100px}b{width:25px;flex:none}</style>\
+         <div><b></b><svg id=inline viewBox='0 0 100 50'><rect width='100' height='50'/></svg></div>\
+         <div><b></b><img id=external src='data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20100%2050%22%3E%3Crect%20width=%22100%22%20height=%2250%22/%3E%3C/svg%3E'></div>\
+         <div><b></b><svg id=fixed width='60' height='30' viewBox='0 0 16 8'><rect width='16' height='8'/></svg></div>",
+        200,
+        170,
+    );
+    let size = |id| {
+        let r = box_of(&doc, &f, id);
+        (r.x, r.width, r.height)
+    };
+    assert_eq!(size("#external"), (25, 100, 50));
+    assert_eq!(size("#fixed"), (25, 60, 30));
+    assert_eq!(size("#inline"), (25, 75, 38));
+}

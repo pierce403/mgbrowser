@@ -348,3 +348,6 @@
 - In preferred-width tests, pair an empty padded span with a
   zero-width inline block. Their advances alone cannot tell whether
   two spaces belong to one collapsed run.
+- For SVG sizing, compare equal ratios with different viewBox units,
+  then repeat with a fixed sibling. Keep a separate image-element
+  control, even when it uses the same SVG markup as a data resource.

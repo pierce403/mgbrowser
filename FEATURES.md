@@ -1313,6 +1313,14 @@ tests cover shrinkage, free space, stretch, scrollable overflow
 and live canvas geometry. Percentage constraints and explicit
 aspect ratios retain their prior sizing paths.
 
+A direct inline SVG in a flex row can have only a `viewBox` for
+sizing. With automatic width and height and a definite row width,
+it takes the available content width after margins, border and
+padding. It can shrink beside a sibling. The `flex_inline_svg`
+tests check wrapping, explicit dimensions, minimums, live edits
+and the distinct treatment of SVG resources loaded by `img`.
+Explicit CSS ratios and constrained cross sizes remain separate.
+
 HTML pages with a short or legacy-compat HTML doctype get the same default
 styles in paint and live script geometry, even without author CSS. Native
 edits and worker projections retain the page's layout mode. Opening a
