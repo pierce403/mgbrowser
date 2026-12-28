@@ -1,10 +1,12 @@
 //! Independent authored controls for docs/ATOMIC_INLINE.md, frozen before execution.
 //! The A-E rectangles/probes are literal box arithmetic, not candidate output or
 //! upstream fixtures. These render-only tests do not exercise link activation.
+pub mod common;
+
+use common::{contains, fonts, geometry, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, Hit, LayoutBox, Viewport, render_scaled},
+    render::{Action, Controls, Frame, Viewport, render_scaled},
 };
 
 type Rect = (i32, i32, u32, u32);
@@ -15,17 +17,6 @@ const GREEN: u32 = 0x00aa00;
 const BLUE: u32 = 0x0000aa;
 const BLACK: u32 = 0x000000;
 const WHITE: u32 = 0xffffff;
-
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
-}
 
 fn document(width: u32, container_css: &str, body: &str) -> Document {
     // The nearest containing width is deliberately different from the wider,
@@ -87,27 +78,6 @@ fn render(document: &Document, scale: f32) -> Frame {
     assert_eq!(frame.canvas.width, (400.0 * scale) as u32);
     assert_eq!(frame.canvas.height, (160.0 * scale) as u32);
     frame
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let node = document.query_selector(0, selector).unwrap().unwrap();
-    frame
-        .boxes
-        .iter()
-        .rev()
-        .find(|item| item.node == node)
-        .unwrap_or_else(|| panic!("missing box for {selector}"))
-}
-
-fn geometry(rect: &LayoutBox) -> Rect {
-    (rect.x, rect.y, rect.width, rect.height)
-}
-
-fn contains(hit: &Hit, x: i32, y: i32) -> bool {
-    x >= hit.x
-        && y >= hit.y
-        && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
-        && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
 }
 
 fn assert_probe(document: &Document, frame: &Frame, probe: Probe) {

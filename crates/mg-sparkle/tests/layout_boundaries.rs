@@ -1,8 +1,10 @@
 //! Generic layout boundary regressions, not website-specific acceptance.
+pub mod common;
+
+use common::{fonts, geometry, rect};
 use mg_sparkle::{
     document::{Document, ResourceData, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+    render::{Action, Controls, Frame, Viewport, render_scaled},
 };
 
 fn document(body: &str) -> Document {
@@ -15,14 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, scale: f32) -> Frame {
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let mut fonts = fonts();
     let frame = render_scaled(
         document,
         &mut fonts,
@@ -43,15 +38,6 @@ fn frame(document: &Document, scale: f32) -> Frame {
         frame.diagnostics
     );
     frame
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = document.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|r| r.node == id).unwrap()
-}
-
-fn geometry(r: &LayoutBox) -> (i32, i32, u32, u32) {
-    (r.x, r.y, r.width, r.height)
 }
 
 fn link_at(frame: &Frame, x: i32, y: i32) -> Option<&str> {

@@ -1,19 +1,14 @@
+pub mod common;
+
+use common::fonts;
 use mg_sparkle::{
     document::{StylesheetSource, parse},
-    paint::Fonts,
     render::{Controls, Frame, Viewport, render},
     style::{Display, StyleDiagnostics, compute_styles, compute_styles_with_diagnostics},
 };
 
 fn frame(document: &mg_sparkle::document::Document) -> Frame {
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let mut fonts = fonts();
     render(
         document,
         &mut fonts,

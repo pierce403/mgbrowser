@@ -1,7 +1,9 @@
 //! Public-render checks for used gradient boxes, not just style snapshots.
+pub mod common;
+
+use common::{fonts, pixel};
 use mg_sparkle::{
     document::parse,
-    paint::Fonts,
     render::{Action, Controls, Frame, Viewport, render_scaled},
 };
 
@@ -12,14 +14,7 @@ fn frame(body: &str, scale: f32, scroll: i32) -> Frame {
         ),
         "https://fixture.example/",
     );
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let mut fonts = fonts();
     let frame = render_scaled(
         &document,
         &mut fonts,
@@ -37,12 +32,6 @@ fn frame(body: &str, scale: f32, scroll: i32) -> Frame {
         frame.diagnostics
     );
     frame
-}
-
-fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
-    let px = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let py = frame.canvas.physical_edge(i64::from(y)) as usize;
-    frame.canvas.pixels[py * frame.canvas.width as usize + px]
 }
 
 #[test]

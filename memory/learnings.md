@@ -323,3 +323,7 @@
   modules inside Butane runtime source files. Check it before
   refactoring those fixtures. Integration suites can share their
   expected diagnostic spellings independently of the runtime.
+- When sharing a rendering fixture, compare the original test-name
+  set for every integration binary and preserve any stricter probes
+  separately. A pixel probe with bounds assertions is different
+  from one that only indexes a buffer.

@@ -1,8 +1,10 @@
 //! Generic horizontal-LTR synthesized column baselines, not a WPT rewrite.
+pub mod common;
+
+use common::{fonts, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+    render::{Action, Controls, Frame, Viewport, render_scaled},
 };
 
 fn document(body: &str) -> Document {
@@ -15,14 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, scale: f32) -> Frame {
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let mut fonts = fonts();
     render_scaled(
         document,
         &mut fonts,
@@ -42,11 +37,6 @@ fn styled(frame: &Frame) {
         "{:?}",
         frame.diagnostics
     );
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = document.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|r| r.node == id).unwrap()
 }
 
 fn pixel(frame: &Frame, x: i64, y: i64) -> u32 {

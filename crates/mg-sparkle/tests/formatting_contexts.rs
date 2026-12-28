@@ -1,8 +1,10 @@
 //! Public-render contracts for generic flex/grid layout, not a live-site fixture.
+pub mod common;
+
+use common::{fonts, geometry, pixel, rect};
 use mg_sparkle::{
     document::{Document, ResourceData, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+    render::{Action, Controls, Frame, Viewport, render_scaled},
 };
 
 fn document(body: &str) -> Document {
@@ -12,17 +14,6 @@ fn document(body: &str) -> Document {
         ),
         "https://fixture.example/",
     )
-}
-
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
 }
 
 fn frame(document: &Document, width: u32, height: u32, scroll: i32, scale: f32) -> Frame {
@@ -48,20 +39,6 @@ fn frame(document: &Document, width: u32, height: u32, scroll: i32, scale: f32) 
     frame
 }
 
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = document.query_selector(0, selector).unwrap().unwrap();
-    frame
-        .boxes
-        .iter()
-        .rev()
-        .find(|rect| rect.node == id)
-        .unwrap()
-}
-
-fn geometry(rect: &LayoutBox) -> (i32, i32, u32, u32) {
-    (rect.x, rect.y, rect.width, rect.height)
-}
-
 fn assert_link_at(frame: &Frame, path: &str, x: i32, y: i32) {
     let hit = frame
         .hits
@@ -79,12 +56,6 @@ fn assert_link_at(frame: &Frame, path: &str, x: i32, y: i32) {
         "wrong topmost action: {:?}",
         hit.action
     );
-}
-
-fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
-    let x = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let y = frame.canvas.physical_edge(i64::from(y)) as usize;
-    frame.canvas.pixels[y * frame.canvas.width as usize + x]
 }
 
 #[test]

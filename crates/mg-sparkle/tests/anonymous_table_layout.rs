@@ -1,8 +1,10 @@
 //! Pure orphan-cell wrappers only: no fabricated DOM or site-specific layout.
+pub mod common;
+
+use common::{fonts, geometry, hit, pixel, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+    render::{Controls, Frame, Viewport, render_scaled},
 };
 
 fn document(body: &str) -> Document {
@@ -12,17 +14,6 @@ fn document(body: &str) -> Document {
         ),
         "https://fixture.example/",
     )
-}
-
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
 }
 
 fn frame(doc: &Document, width: u32, scale: f32) -> Frame {
@@ -48,32 +39,6 @@ fn styled(frame: &Frame) {
         "{:?}",
         frame.diagnostics
     );
-}
-
-fn rect<'a>(doc: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = doc.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|r| r.node == id).unwrap()
-}
-
-fn geometry(rect: &LayoutBox) -> (i32, i32, u32, u32) {
-    (rect.x, rect.y, rect.width, rect.height)
-}
-
-fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
-    let x = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let y = frame.canvas.physical_edge(i64::from(y)) as usize;
-    frame.canvas.pixels[y * frame.canvas.width as usize + x]
-}
-
-fn hit(frame: &Frame, x: i32, y: i32) -> Option<&str> {
-    frame.hits.iter().rev().find_map(|h| {
-        if x >= h.x && y >= h.y && x < h.x + h.w as i32 && y < h.y + h.h as i32 {
-            if let Action::Link { href, .. } = &h.action {
-                return Some(href.as_str());
-            }
-        }
-        None
-    })
 }
 
 #[test]

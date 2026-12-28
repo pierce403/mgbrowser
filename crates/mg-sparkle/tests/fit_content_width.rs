@@ -1,8 +1,10 @@
 //! Intrinsic width keywords: generic sizing, not site-specific CSS.
+pub mod common;
+
+use common::{fonts, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    paint::Fonts,
-    render::{Controls, Frame, LayoutBox, Viewport, render_scaled},
+    render::{Controls, Frame, Viewport, render_scaled},
     style,
 };
 
@@ -13,16 +15,6 @@ fn document(body: &str) -> Document {
         ),
         "https://fixture.example/",
     )
-}
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
 }
 fn frame(document: &Document, width: u32, scale: f32) -> Frame {
     let frame = render_scaled(
@@ -46,10 +38,6 @@ fn frame(document: &Document, width: u32, scale: f32) -> Frame {
         frame.diagnostics
     );
     frame
-}
-fn rect<'a>(doc: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = doc.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|r| r.node == id).unwrap()
 }
 
 #[test]

@@ -1,10 +1,12 @@
 //! Authored public controls for docs/AUTO_INLINE_HEIGHT.md.
 //! Heights are frozen box arithmetic, not upstream or candidate output.
 //! Existing atomic-inline and formatting-inline tests remain unchanged.
+pub mod common;
+
+use common::{contains, fonts, geometry, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, Hit, LayoutBox, Viewport, render_scaled},
+    render::{Action, Controls, Frame, Viewport, render_scaled},
 };
 
 type Rect = (i32, i32, u32, u32);
@@ -24,17 +26,6 @@ const CONTEXTS: [&str; 4] = [
 ];
 const VERTICAL_EDGES: &str = "padding-top:2px;padding-bottom:4px;border-top:1px solid black;border-bottom:1px solid black;margin-top:3px;margin-bottom:5px";
 const CHILD: &str = "<a id=child class=child href=/child>C</a>";
-
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
-}
 
 fn document(width: u32, line_css: &str, body: &str) -> Document {
     // The line content starts at(22,32). The following block starts outside the
@@ -77,27 +68,6 @@ fn render(document: &Document, scale: f32) -> Frame {
     assert_eq!(frame.canvas.width, (384.0 * scale) as u32);
     assert_eq!(frame.canvas.height, (192.0 * scale) as u32);
     frame
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let node = document.query_selector(0, selector).unwrap().unwrap();
-    frame
-        .boxes
-        .iter()
-        .rev()
-        .find(|item| item.node == node)
-        .unwrap_or_else(|| panic!("missing public box for {selector}"))
-}
-
-fn geometry(rect: &LayoutBox) -> Rect {
-    (rect.x, rect.y, rect.width, rect.height)
-}
-
-fn contains(hit: &Hit, x: i32, y: i32) -> bool {
-    x >= hit.x
-        && y >= hit.y
-        && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
-        && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
 }
 
 fn probe(document: &Document, frame: &Frame, expected: Probe) {

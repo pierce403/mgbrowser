@@ -1,0 +1,56 @@
+//! Independent observations shared by Sparkle integration tests.
+//! Each call builds fresh fonts and each suite supplies its own page and assertions.
+use mg_sparkle::{
+    document::Document,
+    paint::Fonts,
+    render::{Action, Frame, Hit, LayoutBox},
+};
+
+pub fn fonts() -> Fonts {
+    Fonts::from_bytes(
+        std::fs::read(
+            std::env::var("MGBROWSER_FONT")
+                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+pub fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
+    let node = document.query_selector(0, selector).unwrap().unwrap();
+    frame
+        .boxes
+        .iter()
+        .rev()
+        .find(|item| item.node == node)
+        .unwrap_or_else(|| panic!("missing box for {selector}"))
+}
+
+pub fn geometry(rect: &LayoutBox) -> (i32, i32, u32, u32) {
+    (rect.x, rect.y, rect.width, rect.height)
+}
+
+pub fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
+    let x = frame.canvas.physical_edge(i64::from(x)) as usize;
+    let y = frame.canvas.physical_edge(i64::from(y)) as usize;
+    frame.canvas.pixels[y * frame.canvas.width as usize + x]
+}
+
+pub fn contains(hit: &Hit, x: i32, y: i32) -> bool {
+    x >= hit.x
+        && y >= hit.y
+        && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
+        && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
+}
+
+pub fn hit(frame: &Frame, x: i32, y: i32) -> Option<&str> {
+    frame.hits.iter().rev().find_map(|hit| {
+        if x >= hit.x && y >= hit.y && x < hit.x + hit.w as i32 && y < hit.y + hit.h as i32 {
+            if let Action::Link { href, .. } = &hit.action {
+                return Some(href.as_str());
+            }
+        }
+        None
+    })
+}
