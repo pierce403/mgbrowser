@@ -1582,6 +1582,7 @@
     "css/css-flexbox/gap-020.html",
     "css/css-flexbox/gap-021.html",
     "css/css-flexbox/gap-collapse.html",
+    "css/css-flexbox/gap-percentage-wrap.html",
     "css/css-flexbox/grid-flex-item-002.html",
     "css/css-flexbox/grid-flex-item-003.html",
     "css/css-flexbox/grid-flex-item-005.html",

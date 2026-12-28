@@ -1349,3 +1349,27 @@ fn percentage_pixels_preserve_fractional_geometry_after_live_size_edits() {
         "{out}"
     );
 }
+
+#[test]
+fn flex_gap_limits_update_after_percentage_basis_and_wrap_edits() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+      #box{display:flex;flex-flow:column wrap;width:100px;align-content:flex-start;gap:10%}
+      a{display:block;width:60px;height:50px}</style>
+      <div id=box><a id=first></a><a id=peer></a></div>
+      <p id=out></p><script>
+      const box=document.getElementById('box'),a=document.getElementById('first'),b=document.getElementById('peer');
+      function read(){return [box.getBoundingClientRect().height,a.getBoundingClientRect().height,b.getBoundingClientRect().y].join(',');}
+      const seen=[read()];
+      box.style.height='150px';seen.push(read());
+      box.style.height='auto';box.style.gap='calc(10% + 5px)';seen.push(read());
+      box.style.flexDirection='row';box.style.flexWrap='wrap-reverse';box.style.maxHeight='95px';seen.push(read());
+      box.style.minHeight='150px';seen.push(read());
+      document.getElementById('out').textContent=seen.join('|');
+      </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "100,50,50|150,50,65|105,50,55|95,50,-10|150,50,45"
+    );
+}

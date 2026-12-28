@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 259,
-    "PASS": 690,
+    "FAIL": 258,
+    "PASS": 691,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3387,7 +3387,7 @@
       "test": "css/css-flexbox/gap-collapse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/gap-percentage-wrap.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "2d9693c37e65188ab6118b3735a7ea785b11b67d328f7df047cb1e4aa0924bd9",
+  "source_sha256": "b72a6761c8c86ad1dcdea265394613bd93a9881fd73333ce0f05bf9c1b568148",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

@@ -4636,3 +4636,128 @@ fn percentage_pixels_keep_real_fractional_remainders_near_a_pixel_boundary() {
         assert_eq!(pixel(&f, 0, 0), 0xffffff, "{basis} {percent}");
     }
 }
+
+#[test]
+fn flex_gap_limits_distinguish_intrinsic_definite_and_grid_bases() {
+    for (layout, rule, gap, height, peer_y) in [
+        ("display:flex;flex-flow:column wrap", "", "10%", 100, 50),
+        (
+            "display:flex;flex-direction:column",
+            "",
+            "calc(10% + 5px)",
+            105,
+            55,
+        ),
+        (
+            "display:flex;flex-direction:column",
+            "height:150px",
+            "calc(10% + 5px)",
+            150,
+            70,
+        ),
+        (
+            "display:flex;flex-flow:row wrap",
+            "min-height:150px;max-height:150px",
+            "10%",
+            150,
+            50,
+        ),
+        (
+            "display:flex;flex-flow:row wrap",
+            "height:150px",
+            "10%",
+            150,
+            65,
+        ),
+        (
+            "display:grid;grid-template-columns:60px",
+            "",
+            "10%",
+            100,
+            60,
+        ),
+        (
+            "display:grid;grid-template-columns:60px",
+            "height:150px",
+            "10%",
+            150,
+            65,
+        ),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>section{{display:flex;align-items:start;flex-direction:column}}\
+            #box{{width:100px;{layout};{rule};align-content:flex-start;align-items:start;gap:{gap}}}\
+            a{{display:block;width:60px;height:50px}}</style><section><div id=box>\
+            <a id=first href=/one></a><a id=peer href=/two></a></div><p></p></section>"
+            ),
+            240,
+            200,
+        );
+        let rect = |s| {
+            let b = box_of(&d, &f, s);
+            (b.y, b.height)
+        };
+        assert_eq!(
+            [rect("#box"), rect("#first"), rect("#peer"), rect("p")],
+            [(0, height), (0, 50), (peer_y, 50), (height as i32, 0)],
+            "{layout} {rule} {gap}"
+        );
+    }
+}
+
+#[test]
+fn flex_gap_limits_pack_wrapped_lines_from_the_correct_edge() {
+    for (rule, first, last) in [
+        ("max-height:95px", 45, -10),
+        ("max-height:95px;align-content:space-between", 45, -10),
+        ("max-height:95px;align-content:flex-end", 55, 0),
+        ("min-height:150px;align-content:space-between", 100, 0),
+        ("min-height:150px;align-content:flex-start", 100, 45),
+        ("min-height:150px;align-content:center", 78, 23),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>#box{{display:flex;flex-flow:row wrap-reverse;width:100px;{rule};\
+            gap:calc(10% + 5px)}}a{{display:block;width:60px;height:50px;background:#13824c}}</style>\
+            <div id=box><a id=first href=/one></a><a id=last href=/two></a></div>"
+            ),
+            240,
+            200,
+        );
+        let a = box_of(&d, &f, "#first");
+        let b = box_of(&d, &f, "#last");
+        assert_eq!((a.y, b.y), (first, last), "{rule}");
+        assert_eq!(pixel(&f, 20, first as u32), 0x13824c, "{rule}");
+        assert!(
+            f.hits
+                .iter()
+                .any(|h| (h.y, h.h) == (last.max(0), (50 + last.min(0)) as u32)),
+            "{rule}"
+        );
+    }
+}
+
+#[test]
+fn flex_gap_limits_zero_minimum_keeps_the_reverse_overflow_fallback() {
+    for (min, align, positions) in [
+        ("auto", "normal", (10, -10)),
+        ("0", "stretch", (10, -10)),
+        ("0%", "space-between", (10, -10)),
+        ("0", "safe flex-start", (20, 0)),
+        ("0", "flex-start", (10, -10)),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>main{{height:180px}}#box{{display:flex;flex-flow:row wrap-reverse;\
+           width:50px;min-height:{min};max-height:30px;align-content:{align}}}\
+           i{{flex:none;width:50px;height:20px}}</style><main><div id=box><i id=a></i><i id=b></i></div></main>"
+            ),
+            200,
+            180,
+        );
+        let a = box_of(&d, &f, "#a");
+        let b = box_of(&d, &f, "#b");
+        assert_eq!((a.y, b.y), positions, "{min} {align}");
+    }
+}

@@ -368,3 +368,6 @@
 - A libtest filter can succeed with zero tests. Confirm a named
   passing child and its entry flag after module moves. Check the
   JSPLAN source pin even for private test code.
+- When a descendant overflows, compare its rectangle and the parent
+  background separately. The CDP flow model encloses both, while
+  the CSS layout box and the visible pixels have different roles.

@@ -103,7 +103,7 @@ struct ContentHeight {
     maximum: Option<f32>,
 }
 
-// A column or single row uses height limits for final placement
+// A flex container uses height limits for final placement
 // (Flexbox §9.4 and §9.7), never to measure a flex base or an intrinsic minimum.
 #[derive(Default)]
 struct FormatHeight {
@@ -127,10 +127,7 @@ impl ContentHeight {
         s: &ComputedStyle,
         resolve: impl Fn(Length) -> Option<f32>,
     ) -> FormatHeight {
-        if self.definite.is_none()
-            && matches!(s.display, Display::Flex | Display::InlineFlex)
-            && (s.layout.flex_wrap == FlexWrap::NoWrap || wraps_columns(s))
-        {
+        if self.definite.is_none() && matches!(s.display, Display::Flex | Display::InlineFlex) {
             FormatHeight {
                 content: self,
                 minimum: resolve(s.min_height),

@@ -521,9 +521,18 @@ impl<'a> StyleView<'a> {
     }
     fn gap_value(self) -> Size<LengthPercentage> {
         if self.formatting() {
+            // A cyclic flex gap resolves against zero even in final layout.
+            // Keep the constant part of calc() and let grid resolve its own gaps.
+            let gap = |value: &mg::Length, basis: Option<f32>| {
+                if self.mode == BoxMode::RootContent && self.container_is_flex && basis.is_none() {
+                    LengthPercentage::length(value.resolve(0.).unwrap_or_default())
+                } else {
+                    lp(value, basis)
+                }
+            };
             Size {
-                width: lp(&self.style.layout.gap[1], self.parent_size.0),
-                height: lp(&self.style.layout.gap[0], self.parent_size.1),
+                width: gap(&self.style.layout.gap[1], self.parent_size.0),
+                height: gap(&self.style.layout.gap[0], self.parent_size.1),
             }
         } else {
             Size {
@@ -888,13 +897,29 @@ impl FlexboxContainerStyle for StyleView<'_> {
         self.gap_value()
     }
     fn align_content(&self) -> Option<AlignContent> {
-        if self.formatting() {
-            content_alignment(self.style.layout.align_content)
-                .ok()
-                .flatten()
-        } else {
-            None
+        if !self.formatting() {
+            return None;
         }
+        let alignment = content_alignment(self.style.layout.align_content)
+            .ok()
+            .flatten();
+        // An auto row with only a maximum has no extra height to distribute.
+        // On overflow, stretch and space-between fall back to flex-start,
+        // which is the bottom in wrap-reverse. Taffy falls back to start.
+        if self.container_is_flex
+            && self.container_is_row
+            && self.style.layout.flex_wrap == mg::FlexWrap::WrapReverse
+            && self.parent_size.1.is_none()
+            && self.measured.min_height.unwrap_or(0.) == 0.
+            && self.measured.max_height.is_some()
+            && matches!(
+                alignment,
+                None | Some(AlignContent::STRETCH | AlignContent::SPACE_BETWEEN)
+            )
+        {
+            return Some(AlignContent::FLEX_START);
+        }
+        alignment
     }
     fn align_items(&self) -> Option<AlignItems> {
         if self.formatting() {

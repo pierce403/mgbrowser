@@ -1369,6 +1369,14 @@ result. The `column_height_limits` tests cover automatic margins,
 forward and reverse order, wrapping, percentage limits and live
 edits to the flex basis.
 
+A cyclic gap in a flex container resolves its percentage against
+zero. The absolute term in `calc()` still separates the items.
+Wrapping rows use resolved height limits during line alignment.
+The `flex_gap_limits` controls check a definite basis, grid gaps,
+live changes to the available height and overflow in reverse
+wrapping. Some nested rows and rows with a positive minimum still
+have incomplete overflow alignment.
+
 Single-line horizontal flex rows account for a fixed length basis
 when a non-replaced item cannot grow or cannot shrink. Numeric
 preferred widths and automatic minimums contribute in the item's
