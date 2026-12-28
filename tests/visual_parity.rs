@@ -3496,3 +3496,99 @@ fn flex_contribution_counts_borders_and_signed_margins_once() {
         }
     }
 }
+
+#[test]
+fn flex_row_table_respects_the_cell_floor_after_stretching() {
+    for (box_css, grid_width, grid_h) in [
+        ("", 100, 100),
+        ("min-height:0;max-height:45px", 100, 100),
+        ("min-height:125px", 100, 125),
+        ("box-sizing:border-box;border:4px solid blue", 92, 108),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<div id=row style='display:flex;width:100px;height:50px'>\
+           <table id=table style='position:relative;flex:1;border-spacing:0;{box_css}'>\
+           <td id=cell><div style='height:100px'></div>\
+           <a id=cover href='/open' style='position:absolute;inset:0;background:green'></a></td>\
+           </table></div><div id=after style='height:1px'></div>"
+            ),
+            160,
+            180,
+        );
+        let grid = box_of(&doc, &f, "#table");
+        assert_eq!((grid.width, grid.height), (100, grid_h), "{box_css}");
+        assert_eq!(box_of(&doc, &f, "#row").height, 50);
+        assert_eq!(box_of(&doc, &f, "#after").y, 50);
+        let cover = box_of(&doc, &f, "#cover");
+        assert_eq!(
+            (cover.width, cover.height),
+            (grid_width, grid_h - (100 - grid_width))
+        );
+        assert_eq!(pixel(&f, 30, 99), 0x008000);
+        assert!(
+            f.hits
+                .iter()
+                .any(|h| h.w == cover.width && h.h == cover.height)
+        );
+    }
+}
+
+#[test]
+fn flex_row_table_floor_measures_wrapping_at_the_flexed_width() {
+    for (sibling, w, h) in [
+        ("", 100, 30),
+        (
+            "<div style='flex:none;width:50px;visibility:collapse'></div>",
+            100,
+            30,
+        ),
+        ("<div style='flex:none;width:50px'></div>", 50, 40),
+    ] {
+        let (doc, f) = render_html(
+            &format!(
+                "<style>i{{display:inline-block;width:40px;height:20px;vertical-align:top}}</style>\
+             <div id=row style='display:flex;width:100px;height:30px;line-height:20px'>\
+             <div id=table style='display:table;position:relative;flex:1 1 0;width:100px;border-spacing:0'>\
+             <div style='display:table-cell'><i></i> <i></i>\
+             <div id=cover style='position:absolute;inset:0;background:green'></div></div></div>{sibling}</div>"
+            ),
+            180,
+            120,
+        );
+        assert_eq!(box_of(&doc, &f, "#row").height, 30);
+        for sel in ["#table", "#cover"] {
+            let b = box_of(&doc, &f, sel);
+            assert_eq!((b.width, b.height), (w, h), "{sel} {sibling}");
+        }
+        assert_eq!(pixel(&f, 10, 33), if h == 40 { 0x008000 } else { 0xffffff });
+    }
+}
+
+#[test]
+fn flex_row_table_display_does_not_turn_a_canvas_into_a_grid() {
+    let (doc, f) = render_html(
+        "<div style='display:flex;width:120px;height:40px'>\
+         <canvas id=c style='display:table;width:50px;height:35px'></canvas></div>",
+        180,
+        120,
+    );
+    let c = box_of(&doc, &f, "#c");
+    assert_eq!((c.width, c.height), (50, 35));
+}
+#[test]
+fn flex_row_table_contributes_its_height_to_the_collapse_strut() {
+    let (doc, f) = render_html(
+        "<div style='display:flex;width:120px'>\
+         <div id=t style='display:table;flex:1;max-height:45px'>\
+         <div style='display:table-cell;height:100px'></div></div>\
+         <div style='visibility:collapse;width:5px;height:5px'></div>\
+         <div style='width:20px'><div id=half style='height:50%'></div></div></div>\
+         <div id=after style='height:1px'></div>",
+        180,
+        120,
+    );
+    assert_eq!(box_of(&doc, &f, "#t").height, 100);
+    assert_eq!(box_of(&doc, &f, "#after").y, 100);
+    assert_eq!(box_of(&doc, &f, "#half").height, 50);
+}

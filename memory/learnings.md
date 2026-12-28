@@ -327,3 +327,6 @@
   set for every integration binary and preserve any stricter probes
   separately. A pixel probe with bounds assertions is different
   from one that only indexes a buffer.
+- When a stretched table should exceed its row height, test both
+  the unwrapped and flex-narrowed case. Check the next block and
+  a click below the row edge independently of visible overflow.

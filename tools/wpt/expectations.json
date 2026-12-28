@@ -1670,6 +1670,7 @@
     "css/css-flexbox/table-as-item-flex-cross-size.html",
     "css/css-flexbox/table-as-item-inflexible-in-column-1.html",
     "css/css-flexbox/table-as-item-inflexible-in-row-1.html",
+    "css/css-flexbox/table-as-item-large-intrinsic-size.html",
     "css/css-flexbox/table-as-item-min-content-height-1.tentative.html",
     "css/css-flexbox/table-as-item-min-content-height-2.tentative.html",
     "css/css-flexbox/table-as-item-min-height-1.html",

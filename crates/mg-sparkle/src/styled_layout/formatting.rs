@@ -47,13 +47,47 @@ struct Slot {
     natural: Option<Size<f32>>,
     ratio: Option<f32>,
     measured: Measurements,
+    table_placement: Option<TablePlacement>,
     definite_height: bool,
     cache: Cache,
     geometry: Geometry,
     written: bool,
 }
 
+struct TablePlacement {
+    width: f32,
+    prior_minimum: Option<f32>,
+}
+
 impl Slot {
+    fn grid_table(&self, layout: &Layout<'_, '_>) -> bool {
+        matches!(self.kind, Kind::Element)
+            && super::is_table(layout.styles[self.node].display)
+            && !layout.is_replaced(self.node)
+    }
+
+    fn invalid_geometry(&self, x: f32, y: f32) -> bool {
+        let rect = self.geometry;
+        !self.written
+            || !valid_size(rect.size)
+            || !rect.location.x.is_finite()
+            || !rect.location.y.is_finite()
+            || (x + rect.location.x).abs() > MAX_EXTENT
+            || (y + rect.location.y).abs() > MAX_EXTENT
+            || [
+                rect.padding.top,
+                rect.padding.right,
+                rect.padding.bottom,
+                rect.padding.left,
+                rect.border.top,
+                rect.border.right,
+                rect.border.bottom,
+                rect.border.left,
+            ]
+            .iter()
+            .any(|value| !dimension(*value))
+    }
+
     fn new(node: usize, kind: Kind) -> Self {
         Self {
             node,
@@ -61,6 +95,7 @@ impl Slot {
             natural: None,
             ratio: None,
             measured: Measurements::default(),
+            table_placement: None,
             definite_height: false,
             cache: Cache::new(),
             geometry: Geometry::default(),
@@ -522,8 +557,9 @@ fn run_inner<const EMIT: bool>(
         return None;
     }
     layout.format_scratch = total;
-    // ComputeSize omits the final item positions and root baseline. For
-    // inline flex only, request those allocations even during measurement.
+    // ComputeSize omits the final item positions and root baseline.
+    // Request them during measurement for inline flex baselines and
+    // definite-width row flex items with table grid constraints.
     // All writes to the scene remain gated independently by EMIT.
     let flex = matches!(
         layout.styles[id].display,
@@ -604,6 +640,7 @@ fn run_inner<const EMIT: bool>(
     });
     let row = adapter.view(0).container_is_row;
     let single_line = style.layout.flex_wrap == FlexWrap::NoWrap;
+    let mut check_tables = false;
     for index in 1..adapter.slots.len() {
         let node = adapter.slots[index].node;
         if matches!(adapter.slots[index].kind, Kind::Element) {
@@ -622,7 +659,8 @@ fn run_inner<const EMIT: bool>(
             let (min_width, min_height) = (style.min_width, style.min_height);
             // A flexed table cannot shrink past its grid's minimum, even
             // when the author supplies a smaller minimum for the wrapper.
-            let table = flex && super::is_table(style.display);
+            let table = flex && adapter.slots[index].grid_table(adapter.layout);
+            check_tables |= table && row && width.into_option().is_some();
             let min_w = item
                 .min_width_intrinsic
                 .or(table.then_some(IntrinsicSize::MinContent));
@@ -764,9 +802,8 @@ fn run_inner<const EMIT: bool>(
         }
     }
     let column_baseline = adapter.prepare_column_baseline(height)?;
-    adapter.preflight()?;
     let input = LayoutInput {
-        run_mode: if EMIT || export_baseline {
+        run_mode: if EMIT || export_baseline || check_tables {
             RunMode::PerformLayout
         } else {
             RunMode::ComputeSize
@@ -799,7 +836,7 @@ fn run_inner<const EMIT: bool>(
         && adapter.slots[1..]
             .iter()
             .any(|slot| collapsed(slot, adapter.layout));
-    let mut output = adapter.compute_child_layout(NodeId::from(0usize), input);
+    let mut output = adapter.place(input, check_tables)?;
     if adapter.failed() || !valid_size(output.size) {
         adapter
             .layout
@@ -828,11 +865,14 @@ fn run_inner<const EMIT: bool>(
         adapter
             .slots
             .retain(|slot| !collapsed(slot, adapter.layout));
-        for slot in &mut adapter.slots {
-            slot.cache.clear();
-            slot.written = false;
+        // The strut includes the original grid. With the collapsed items
+        // removed, wrapping can change, so discard width-dependent floors.
+        for slot in &mut adapter.slots[1..] {
+            if let Some(table) = slot.table_placement.take() {
+                slot.measured.min_height = table.prior_minimum;
+            }
         }
-        adapter.has_item_baseline = false;
+        adapter.clear_placement();
         let mut input2 = input;
         if single_line {
             if is_col && input2.known_dimensions.width.is_none() {
@@ -843,7 +883,7 @@ fn run_inner<const EMIT: bool>(
                 input2.known_dimensions_are_definite.height = true;
             }
         }
-        output = adapter.compute_child_layout(NodeId::from(0usize), input2);
+        output = adapter.place(input2, check_tables)?;
         if is_col && input.known_dimensions.width.is_none() {
             output.size.width = output.size.width.max(if single_line {
                 strut_size.width
@@ -871,26 +911,7 @@ fn run_inner<const EMIT: bool>(
         }
         // Validate every final allocation before the first paint operation.
         for slot in &adapter.slots[1..] {
-            let rect = slot.geometry;
-            if !slot.written
-                || !valid_size(rect.size)
-                || !rect.location.x.is_finite()
-                || !rect.location.y.is_finite()
-                || (x + rect.location.x).abs() > MAX_EXTENT
-                || (y + rect.location.y).abs() > MAX_EXTENT
-                || [
-                    rect.padding.top,
-                    rect.padding.right,
-                    rect.padding.bottom,
-                    rect.padding.left,
-                    rect.border.top,
-                    rect.border.right,
-                    rect.border.bottom,
-                    rect.border.left,
-                ]
-                .iter()
-                .any(|value| !dimension(*value))
-            {
+            if slot.invalid_geometry(x, y) {
                 adapter.layout.fail(
                     slot.node,
                     "formatting final item geometry is missing or outside finite extent",
@@ -1506,6 +1527,95 @@ impl Adapter<'_, '_, '_> {
         };
         let size = Size { width, height };
         (!self.failed() && valid_size(size)).then_some(size)
+    }
+
+    fn clear_placement(&mut self) {
+        for slot in &mut self.slots {
+            slot.cache.clear();
+            slot.written = false;
+        }
+        self.has_item_baseline = false;
+    }
+
+    // Stretch can force a table below its grid height. Its cell wrapping
+    // is only known after main-axis flexing, including in paint-free runs.
+    fn place(&mut self, input: LayoutInput, check_tables: bool) -> Option<LayoutOutput> {
+        self.preflight()?;
+        let root = NodeId::from(0usize);
+        let output = self.compute_child_layout(root, input);
+        if !check_tables || self.failed() || !valid_size(output.size) {
+            return Some(output);
+        }
+        let Some(container_width) = self.parent_size.0 else {
+            return Some(output);
+        };
+        let mut rerun = false;
+        for slot in &mut self.slots[1..] {
+            let id = slot.node;
+            if !slot.grid_table(self.layout) {
+                continue;
+            }
+            if slot.invalid_geometry(0., 0.) {
+                self.layout
+                    .fail(id, "missing table geometry after row flexing");
+                return None;
+            }
+            let g = slot.geometry;
+            let p = g.padding;
+            let b = g.border;
+            let width = (g.size.width - p.left - p.right - b.left - b.right).max(0.);
+            slot.table_placement = Some(TablePlacement {
+                width: g.size.width,
+                prior_minimum: slot.measured.min_height,
+            });
+            let basis = self
+                .layout
+                .intrinsic_height(id, container_width, self.parent_size.1);
+            let Some(h) = self
+                .layout
+                .measure_content_height(id, width, basis, self.depth + 1)
+            else {
+                self.layout.fail(id, "table grid measurement rejected");
+                return None;
+            };
+            let edges = p.top + p.bottom + b.top + b.bottom;
+            if h + edges > g.size.height {
+                let floor = if self.layout.styles[id].layout.box_sizing == BoxSizing::BorderBox {
+                    h + edges
+                } else {
+                    h
+                };
+                let author =
+                    super::height_length(self.layout.styles[id].min_height, self.parent_size.1);
+                let floor = floor
+                    .max(author.unwrap_or_default())
+                    .max(slot.measured.min_height.unwrap_or_default());
+                if !dimension(floor) {
+                    self.layout.fail(id, "table minimum outside finite extent");
+                    return None;
+                }
+                slot.measured.min_height = Some(floor);
+                rerun = true;
+            }
+        }
+        if !rerun {
+            return Some(output);
+        }
+        self.clear_placement();
+        self.preflight()?;
+        let output = self.compute_child_layout(root, input);
+        for slot in &self.slots[1..] {
+            if let Some(table) = &slot.table_placement
+                && (slot.invalid_geometry(0., 0.) || slot.geometry.size.width != table.width)
+            {
+                self.layout.fail(
+                    slot.node,
+                    "invalid table geometry after enforcing grid height",
+                );
+                return None;
+            }
+        }
+        Some(output)
     }
 
     fn preflight(&mut self) -> Option<()> {

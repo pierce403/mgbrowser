@@ -1426,6 +1426,12 @@ precedence and border-box sizing and margins count once. The
 `flex_contribution` tests check overflowing link targets, wrapping
 and live edits in bare tables and explicit cells.
 
+Tables in a definite-width flex row can outgrow a short row when
+their cell content requires it. Measure at the flexed width so
+wrapping changes with sibling sizes. The row keeps its specified
+height. The `flex_row_table` tests cover edge insets, preferred
+minimums, wrapping and links over the cell.
+
 HTML and CSS tables can lay out a sequence of direct cells as one row
 without changing the document tree. Tables with only ordinary children
 retain their content. Cell widths contribute preferred column sizes,
