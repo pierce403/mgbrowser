@@ -313,3 +313,6 @@
   separately from requests and bytes. Compare both orders on
   identical saved inputs, including the rejected resources
   available for the other order.
+- For boxes with visible overflowing links, test the box itself via
+  layout or live geometry. CDP currently includes the descendants
+  in its union, so compare painted backgrounds independently.

@@ -1413,6 +1413,13 @@ both horizontal directions, live alignment changes and scaled link
 targets. Arbitrarily nested aligned subtrees and other alignment
 keywords remain open.
 
+A flex container's pixel width, including zero, determines its
+intrinsic contribution to an automatic table, float or inline-block.
+A pixel maximum can also cap an automatic width. The minimum takes
+precedence and border-box sizing and margins count once. The
+`flex_contribution` tests check overflowing link targets, wrapping
+and live edits in bare tables and explicit cells.
+
 HTML and CSS tables can lay out a sequence of direct cells as one row
 without changing the document tree. Tables with only ordinary children
 retain their content. Cell widths contribute preferred column sizes,

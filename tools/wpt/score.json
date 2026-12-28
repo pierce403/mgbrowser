@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 276,
-    "PASS": 673,
+    "FAIL": 274,
+    "PASS": 675,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3167,11 +3167,11 @@
       "test": "css/css-flexbox/flexbox_stf-table-row.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_stf-table-singleline-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_stf-table-singleline.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "c4596075b1afa69f5cff21754f311358081cdc4ab69674dcb1e32bf3642c8fc8",
+  "source_sha256": "694b54f54f76ed8b4360b5e9277989a0ddba7334f1bca5b0d3ce2595ffc1b26a",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

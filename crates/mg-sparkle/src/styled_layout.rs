@@ -3243,14 +3243,32 @@ impl<'a, 'c> Layout<'a, 'c> {
         if s.layout.max_width_intrinsic == Some(crate::style::IntrinsicSize::MinContent) {
             result.max = result.max.min(result.min);
         }
+        let flex = matches!(s.display, Display::Flex | Display::InlineFlex)
+            && !self.is_replaced(id)
+            && s.layout.max_width_intrinsic.is_none()
+            && !s.layout.max_width_fit_content;
         if let Length::Px(width) = s.width {
             let width = (width - sizing_edges).max(0.0);
-            // A cell's width contributes to its preferred column size.
-            // Only the contents and min-width constrain its minimum.
-            if s.display != Display::TableCell {
-                result.min = result.min.max(width);
+            if flex {
+                // The parent measures this box, including a definite zero.
+                // Overflowing flex items still paint beyond that width.
+                result = Intrinsic {
+                    min: width,
+                    max: width,
+                };
+            } else {
+                // A cell's width contributes to its preferred column size.
+                // Only the contents and min-width constrain its minimum.
+                if s.display != Display::TableCell {
+                    result.min = result.min.max(width);
+                }
+                result.max = result.max.max(width);
             }
-            result.max = result.max.max(width);
+        }
+        if flex && let Length::Px(maximum) = s.max_width {
+            let maximum = (maximum - sizing_edges).max(0.);
+            result.min = result.min.min(maximum);
+            result.max = result.max.min(maximum);
         }
         if let Length::Px(width) = s.min_width {
             let width = (width - sizing_edges).max(0.0);

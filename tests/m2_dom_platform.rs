@@ -1116,3 +1116,32 @@ fn flex_image_minimum_updates_when_size_and_overflow_change() {
     );
     assert_eq!(text_of(&reply, "#out"), "60x30,40x20,40x20,1x20,18x20,4x20");
 }
+
+#[test]
+fn flex_contribution_tracks_edits_to_the_row_inside_a_table() {
+    let (_, reply) = start(
+        r#"<!doctype html><style>
+        *{margin:0;padding:0;border:0;border-spacing:0}
+        #t{display:table}#f{display:flex;width:0}
+        i{width:24px;height:12px;flex:none}</style><body>
+        <div id=t><div id=f><i></i><i></i></div></div>
+        <p id=out></p><script>
+          const t=document.getElementById('t'), f=document.getElementById('f');
+          function size(){
+            const r=t.getBoundingClientRect();
+            return r.width + 'x' + r.height;
+          }
+          const sizes=[size()];
+          f.style.width='40px';
+          sizes.push(size());
+          f.style.flexWrap='wrap';
+          sizes.push(size());
+          f.style.width='auto';
+          sizes.push(size());
+          f.style.maxWidth='22px';
+          sizes.push(size());
+          document.getElementById('out').textContent=sizes.join(',');
+        </script>"#,
+    );
+    assert_eq!(text_of(&reply, "#out"), "0x12,40x12,40x24,48x12,22x24");
+}

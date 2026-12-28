@@ -1537,6 +1537,8 @@
     "css/css-flexbox/flexbox_rtl-flow-reverse.html",
     "css/css-flexbox/flexbox_rtl-flow.html",
     "css/css-flexbox/flexbox_rtl-order.html",
+    "css/css-flexbox/flexbox_stf-table-singleline-2.html",
+    "css/css-flexbox/flexbox_stf-table-singleline.html",
     "css/css-flexbox/flexbox_visibility-collapse-line-wrapping.html",
     "css/css-flexbox/flexbox_visibility-collapse.html",
     "css/css-flexbox/flexbox_wrap-long.html",

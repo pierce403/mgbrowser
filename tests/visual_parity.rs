@@ -3408,3 +3408,91 @@ fn flex_image_minimum_does_not_replace_the_basis_when_there_is_room() {
         ],
     );
 }
+
+#[test]
+fn flex_contribution_uses_the_row_width_while_links_overflow_its_table() {
+    for (start, end) in [
+        ("", ""),
+        (
+            "<div style='display:table-row'><div style='display:table-cell'>",
+            "</div></div>",
+        ),
+    ] {
+        for (rule, w, h, x, y) in [
+            ("width:0", 0, 12, 24, 0),
+            ("width:40px", 40, 12, 24, 0),
+            ("width:40px;flex-wrap:wrap", 40, 24, 0, 12),
+        ] {
+            for margin in [0, 3200] {
+                let (doc, frame) = render_html(
+                    &format!(
+                        "<style>#t{{display:table;border-spacing:0;background:red}}\
+                     a{{flex:none;width:24px;height:12px}}</style>\
+                     <div id=t>{start}<div id=f style='display:flex;{rule}'>\
+                     <a href='/a' style='background:green'></a>\
+                     <a href='/b' style='background:blue;margin-right:{margin}px'></a>\
+                     </div>{end}</div>"
+                    ),
+                    160,
+                    60,
+                );
+                for id in ["#t", "#f"] {
+                    let b = box_of(&doc, &frame, id);
+                    assert_eq!((b.width, b.height), (w, h), "{rule} {start} {margin} {id}");
+                }
+                assert_eq!(pixel(&frame, 0, 0) & 0xffffff, 0x008000);
+                assert_eq!(
+                    pixel(&frame, x as u32 + 23, y as u32 + 11) & 0xffffff,
+                    0x0000ff
+                );
+                assert_eq!(pixel(&frame, 48, 0) & 0xffffff, 0xffffff);
+                assert!(
+                    frame
+                        .hits
+                        .iter()
+                        .any(|b| (b.x, b.y, b.w, b.h) == (x, y, 24, 12))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn flex_contribution_counts_borders_and_signed_margins_once() {
+    for (rule, outer, inner) in [
+        ("width:8px;padding:2px 4px;border:2px solid", 20, 20),
+        (
+            "width:8px;padding:2px 4px;border:2px solid;box-sizing:border-box",
+            12,
+            12,
+        ),
+        ("width:20px;padding:2px 4px;margin:0 9px 0 2px", 39, 28),
+        ("width:20px;padding:2px 4px;margin:0 -4px", 20, 28),
+        ("width:10px;min-width:15px;max-width:4px", 15, 15),
+        ("width:25px;max-width:12px", 12, 12),
+        ("max-width:22px", 22, 22),
+        ("width:auto", 48, 48),
+    ] {
+        for wrapper in [
+            "display:table;border-spacing:0",
+            "float:left",
+            "display:inline-block",
+        ] {
+            let (doc, frame) = render_html(
+                &format!(
+                    "<div id=t style='{wrapper}'><div id=f style='display:flex;{rule}'>\
+                 <div style='flex:none;width:48px;height:12px'></div></div></div>"
+                ),
+                160,
+                60,
+            );
+            for (id, expected) in [("#t", outer), ("#f", inner)] {
+                assert_eq!(
+                    box_of(&doc, &frame, id).width,
+                    expected,
+                    "{wrapper} {rule} {id}"
+                );
+            }
+        }
+    }
+}
