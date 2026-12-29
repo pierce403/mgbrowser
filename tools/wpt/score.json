@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 248,
-    "PASS": 701,
+    "FAIL": 247,
+    "PASS": 702,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -411,7 +411,7 @@
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-014.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-transferred-max-size.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "5538d662b52abac664def1084ac4f1a1e74118b272288efa8df4ca2f06e32b16",
+  "source_sha256": "40a9c1fde6c594c2c088ce73e952ed1248840de95ba0be546fb4b5f6b7fc66f0",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

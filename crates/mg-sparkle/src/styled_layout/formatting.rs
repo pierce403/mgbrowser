@@ -691,9 +691,37 @@ fn run_inner<const EMIT: bool>(
             // A flexed table cannot shrink past its grid's minimum, even
             // when the author supplies a smaller minimum for the wrapper.
             check_tables |= caption_column || (table && row && width.into_option().is_some());
+            // For auto widths, transfer the minimum in the sizing box.
+            // Preserve a wider content floor. Taffy then adds padding and
+            // borders once, instead of scaling them through the ratio.
+            let floor = if flex
+                && row
+                && !border_box
+                && style.width == Length::Auto
+                && let Some(ratio) = row_height_ratio(style)
+                && let Some(min) = super::height_length(min_height, adapter.parent_size.1)
+                && !adapter.layout.is_replaced(node)
+            {
+                let mut cross = min;
+                if single_line
+                    && height.is_some()
+                    && let Some(w) = width.into_option()
+                {
+                    let edges = adapter.layout.edges(node, w);
+                    cross = adapter.row_height(node, edges).definite.unwrap_or(min);
+                }
+                let max = super::height_length(style.max_height, adapter.parent_size.1)
+                    .unwrap_or(f32::INFINITY)
+                    .max(min);
+                let cap =
+                    definite_width(style.max_width, width.into_option()).unwrap_or(f32::INFINITY);
+                Some((cross * ratio, cap.min(max * ratio)))
+            } else {
+                None
+            };
             let min_w = item
                 .min_width_intrinsic
-                .or(table.then_some(IntrinsicSize::MinContent));
+                .or((table || floor.is_some()).then_some(IntrinsicSize::MinContent));
             let min_h = item.min_height_intrinsic.is_some() || (table && !row && !caption_column);
             let max_h = item.max_height_intrinsic.is_some();
             let max_width = item.max_width_intrinsic.or_else(|| {
@@ -738,6 +766,9 @@ fn run_inner<const EMIT: bool>(
                     _ => intrinsic.width(keyword, (basis - margin[1] - margin[3] - edges).max(0.)),
                 };
                 let mut value = content + if border_box { edges } else { 0. };
+                if minimum && let Some((size, cap)) = floor {
+                    value = value.max(size).min(cap);
+                }
                 if minimum && table {
                     value = value.max(min_width.resolve(basis).unwrap_or_default());
                 }
@@ -1028,6 +1059,25 @@ fn run_inner<const EMIT: bool>(
         adapter.layout.inline_baseline = Some((id, offset));
     }
     Some(output.size)
+}
+
+// Keep intrinsic keywords distinct from auto and leave scrollable
+// and explicit main-axis minimums to the flex item sizing algorithm.
+fn row_height_ratio(style: &ComputedStyle) -> Option<f32> {
+    let l = &style.layout;
+    let ratio = l.aspect_ratio?;
+    (style.height == Length::Auto
+        && !super::is_table(style.display)
+        && style.min_width == Length::Auto
+        && l.min_width_intrinsic.is_none()
+        && l.max_width_intrinsic.is_none()
+        && !l.max_width_fit_content
+        && l.width_intrinsic.is_none()
+        && l.height_intrinsic.is_none()
+        && l.min_height_intrinsic.is_none()
+        && l.max_height_intrinsic.is_none()
+        && matches!(l.overflow[0], Overflow::Visible | Overflow::Clip))
+    .then_some(ratio)
 }
 
 impl Adapter<'_, '_, '_> {
@@ -1546,6 +1596,7 @@ impl Adapter<'_, '_, '_> {
         let node = self.slots[index].node;
         let anonymous = matches!(self.slots[index].kind, Kind::Anonymous { .. });
         let view = self.view(index);
+        let row = view.container_is_flex && view.container_is_row;
         let column = view.container_is_flex && !view.container_is_row;
         let ignore_main_width = view.flex_overrides_main() && view.container_is_row;
         let ignore_main_height = view.flex_overrides_main() && !view.container_is_row;
@@ -1646,6 +1697,33 @@ impl Adapter<'_, '_, '_> {
         } else {
             self.layout
                 .measure_content_height(node, width, constraint, self.depth + 1)?
+        };
+        // Resolve automatic cross size from the allocated inner width.
+        // Apply a resolved cap before validating the transferred extent.
+        let style = &self.layout.styles[node];
+        let height = if !anonymous
+            && row
+            && input.known_dimensions.width.is_some()
+            && input.known_dimensions.height.is_none()
+            && input.axis != RequestedAxis::Horizontal
+            && let Some(ratio) = row_height_ratio(style)
+        {
+            let cap =
+                super::height_length(style.max_height, self.parent_size.1).unwrap_or(f32::INFINITY);
+            let from_width = if style.layout.box_sizing == BoxSizing::BorderBox {
+                let p = self.layout.edges(node, self.parent_size.0.unwrap_or(0.)).1;
+                (((width + p[1] + p[3]) / ratio).min(cap) - p[0] - p[2]).max(0.)
+            } else {
+                (width / ratio).min(cap)
+            };
+            // CSS Sizing §4.3 preserves content under an automatic minimum.
+            if style.min_height == Length::Auto {
+                height.max(from_width)
+            } else {
+                from_width
+            }
+        } else {
+            height
         };
         let size = Size { width, height };
         (!self.failed() && valid_size(size)).then_some(size)

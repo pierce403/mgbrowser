@@ -5248,3 +5248,175 @@ fn inline_closing_edges_do_not_add_a_line_after_a_break() {
         assert_eq!(pixel(&f, 79, height + 12) & 0xffffff, 0xffffff);
     }
 }
+
+#[test]
+fn flex_row_ratio_grows_to_the_final_inner_width_before_clamping_height() {
+    for (rule, expected) in [
+        ("aspect-ratio:1/2;max-height:100px", 100),
+        (
+            "aspect-ratio:2;box-sizing:border-box;padding:3px 5px;border:2px solid",
+            50,
+        ),
+        ("aspect-ratio:2;padding:3px 5px;border:2px solid", 53),
+        ("aspect-ratio:1/2;height:27px", 27),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<div style='display:flex;align-items:flex-start;width:140px'>\
+            <div id=box style='flex:1;{rule};background:#13824c'></div>\
+            <div id=peer style='flex:none;width:40px;height:20px'></div></div><p></p>"
+            ),
+            200,
+            230,
+        );
+        let b = box_of(&d, &f, "#box");
+        assert_eq!((b.width, b.height), (100, expected), "{rule}");
+        assert_eq!(box_of(&d, &f, "#peer").x, 100);
+        assert_eq!(box_of(&d, &f, "p").y, expected as i32);
+        assert_eq!(pixel(&f, 80, expected - 4) & 0xffffff, 0x13824c);
+        assert_eq!(pixel(&f, 80, expected) & 0xffffff, 0xffffff);
+    }
+}
+
+#[test]
+fn flex_row_ratio_preserves_content_only_for_an_automatic_minimum_height() {
+    for (limit, expected) in [("", 180), ("min-height:48px", 128), ("max-height:84px", 84)] {
+        let (d, f) = render_html(
+            &format!(
+                "<div style='display:flex;align-items:flex-start;width:180px'>\
+            <div id=box style='flex:1;aspect-ratio:1;{limit}'><div style='width:20px;height:180px'></div></div>\
+            <div style='flex:none;width:52px;height:26px'></div></div><p></p>"
+            ),
+            240,
+            240,
+        );
+        let b = box_of(&d, &f, "#box");
+        assert_eq!((b.width, b.height), (128, expected), "{limit}");
+        assert_eq!(box_of(&d, &f, "p").y, expected as i32);
+    }
+}
+
+#[test]
+fn flex_row_ratio_transfers_a_content_minimum_before_adding_padding() {
+    for (cap, width) in [("", 110), ("max-width:40px", 54), ("max-width:50%", 74)] {
+        let (d, f) = render_html(
+            &format!(
+                "<div style='display:flex;flex-direction:row-reverse;align-items:flex-start;width:120px'>\
+            <div id=box style='flex:none;aspect-ratio:2;min-height:48px;padding:3px 5px;border:2px solid;{cap}'>\
+            <div style='width:38px;height:18px'></div></div><div id=peer style='flex:none;width:5px'></div></div><p></p>"
+            ),
+            240,
+            180,
+        );
+        let b = box_of(&d, &f, "#box");
+        assert_eq!(
+            (b.x, b.width, b.height),
+            (120 - width as i32, width, 58),
+            "{cap}"
+        );
+        assert_eq!(box_of(&d, &f, "#peer").x, b.x - 5);
+        assert_eq!(box_of(&d, &f, "p").y, 58);
+    }
+}
+
+#[test]
+fn flex_row_ratio_does_not_force_a_minimum_on_scrollable_overflow() {
+    for keyword in ["max-content", "min-content"] {
+        let (d, f) = render_html(
+            &format!(
+                "<div style='display:flex;width:160px;align-items:flex-start'>\
+           <div id=box style='flex:0 0 20px;width:{keyword};overflow:hidden;min-height:30px;aspect-ratio:2'></div>\
+           <div id=peer style='flex:none;width:5px'></div></div>"
+            ),
+            240,
+            90,
+        );
+        let b = box_of(&d, &f, "#box");
+        assert_eq!((b.width, b.height), (20, 30), "{keyword}");
+        assert_eq!(box_of(&d, &f, "#peer").x, 20);
+    }
+}
+
+#[test]
+fn flex_row_ratio_applies_resolved_maximum_before_extent_validation() {
+    for limit in ["40px", "40%", "calc(20% + 20px)"] {
+        for edge in ["", "box-sizing:border-box;padding:3px 5px;border:2px solid"] {
+            let (d, f) = render_html(
+                &format!(
+                    "<div style='display:flex;width:200px;height:100px;align-items:flex-start'>\
+                <div id=box style='flex:0 0 200px;max-width:200px;aspect-ratio:1/10000;max-height:{limit};{edge}'>\
+                <div style='height:40px'></div></div></div>"
+                ),
+                240,
+                140,
+            );
+            let b = box_of(&d, &f, "#box");
+            assert_eq!((b.width, b.height), (200, 40), "{limit} {edge}");
+        }
+    }
+}
+
+#[test]
+fn flex_row_ratio_respects_the_transferred_maximum_on_a_wide_child() {
+    for limit in ["30%", "30px"] {
+        let (d, f) = render_html(
+            &format!(
+                "<div style='display:flex;width:160px;height:100px;align-items:flex-start'>\
+                 <div id=outer style='flex:0 0 60px;aspect-ratio:2;min-height:0;max-height:{limit};margin:0 5px'>\
+                 <div id=child style='width:100px;height:10px'></div></div>\
+                 <div id=peer style='flex:none;width:5px'></div></div>"
+            ),
+            200,
+            120,
+        );
+        let outer = box_of(&d, &f, "#outer");
+        assert_eq!((outer.x, outer.width, outer.height), (5, 60, 30), "{limit}");
+        assert_eq!(box_of(&d, &f, "#child").width, 100);
+        assert_eq!(box_of(&d, &f, "#peer").x, 70);
+    }
+}
+
+#[test]
+fn flex_row_ratio_transfers_stretch_before_padding_and_border() {
+    for (flow, x) in [("row", 0), ("row-reverse", -10)] {
+        for minimum in ["30px", "50%"] {
+            let (d, f) = render_html(
+                &format!(
+                    "<div style='display:flex;flex-direction:{flow};width:180px;height:100px'>\
+             <div id=outer style='flex:0 0 48px;aspect-ratio:2;min-height:{minimum};padding:5px 7px;border:2px solid'>\
+             <div style='width:10px;height:48px'></div></div><div style='flex:none;width:40px'></div></div>"
+                ),
+                300,
+                140,
+            );
+            let outer = box_of(&d, &f, "#outer");
+            assert_eq!(
+                (outer.x, outer.width, outer.height),
+                (x, 190, 100),
+                "{flow} {minimum}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flex_row_ratio_sets_the_next_line_and_link_hit_after_wrapping() {
+    let (d, f) = render_html(
+        "<div style='display:flex;flex-wrap:wrap;width:172px;height:90px'>\
+         <div id=box style='flex:1;aspect-ratio:2;min-height:0;padding:3px 6px;border:2px solid'>\
+         <div style='width:130px;height:14px'></div></div>\
+         <a id=tail href=/next style='display:block;flex:none;width:30px;height:12px;background:green'></a></div>",
+        220,
+        130,
+    );
+    let b = box_of(&d, &f, "#box");
+    assert_eq!((b.width, b.height), (172, 88));
+    assert_eq!(box_of(&d, &f, "#tail").y, 88);
+    assert!(
+        f.hits
+            .iter()
+            .any(|h| (h.x, h.y, h.w, h.h) == (0, 88, 30, 12))
+    );
+    assert_eq!(pixel(&f, 29, 88) & 0xffffff, 0x008000);
+    assert_eq!(pixel(&f, 29, 100) & 0xffffff, 0xffffff);
+}

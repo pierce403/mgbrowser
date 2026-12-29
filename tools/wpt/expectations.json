@@ -1083,6 +1083,7 @@
     "css/css-flexbox/aspect-ratio-intrinsic-size-012.html",
     "css/css-flexbox/aspect-ratio-intrinsic-size-013.html",
     "css/css-flexbox/aspect-ratio-intrinsic-size-014.html",
+    "css/css-flexbox/aspect-ratio-transferred-max-size.html",
     "css/css-flexbox/auto-height-column-with-border-and-padding.html",
     "css/css-flexbox/auto-height-with-flex.html",
     "css/css-flexbox/auto-margins-002.html",
