@@ -172,7 +172,9 @@ Press Ctrl+H or visit `chrome://history` to review saved visits.
 Revisiting an address moves it to the top and increments its
 visit count. History removes control characters from a title
 and keeps the first 128 characters. If only whitespace remains,
-it keeps the previous title or uses the address on a first visit.
+it keeps the previous title. On a first visit it uses up to 128
+characters from the address. Both History and Bookmarks retain
+the full destination even when the displayed title is shorter.
 
 ### Clearing saved browsing data
 

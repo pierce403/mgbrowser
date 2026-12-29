@@ -3,6 +3,8 @@
 //! Chassis never touches the local filesystem; the platform host owns
 //! `history.json` storage and synchronizes committed entries across tabs.
 
+use crate::bookmarks::saved_title;
+
 pub const MAX_HISTORY: usize = 512;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -33,11 +35,7 @@ impl HistoryEntry {
         }
         Ok(Self {
             url: parsed.into(),
-            title: title
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(128)
-                .collect(),
+            title: saved_title(title),
             timestamp_secs,
             visits: visits.max(1),
         })
@@ -49,7 +47,7 @@ impl HistoryEntry {
             self.visits = prev.visits.saturating_add(1);
         }
         if self.title.trim().is_empty() {
-            self.title = previous.map_or_else(|| self.url.clone(), |prev| prev.title);
+            self.title = previous.map_or_else(|| saved_title(&self.url), |prev| prev.title);
         }
         self
     }

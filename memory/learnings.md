@@ -573,3 +573,6 @@
 - Runtime-only cost comparisons can apply to a rejected call.
   Retain separate clean-report checks where admission must
   succeed. Count a child test repeat apart from its parent.
+- Round-trip titles with an empty name and a URL longer than
+  the display limit. Check both the label and the full saved
+  destination before and after reload.
