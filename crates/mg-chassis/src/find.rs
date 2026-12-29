@@ -34,60 +34,62 @@ pub(crate) struct FindState {
 /// Scan positioned `DocTextRun`s case-insensitively for `query`.
 /// Preserves exact UTF-8 byte offsets in each original `run.text`.
 pub(crate) fn scan_runs_case_insensitive(runs: &[DocTextRun], query: &str) -> Vec<FindMatch> {
-    if query.is_empty() {
+    let needle: Vec<_> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
         return Vec::new();
     }
-    let needle_chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-    if needle_chars.is_empty() {
-        return Vec::new();
+
+    // Knuth-Morris-Pratt. A mismatch keeps the longest usable prefix
+    // without rescanning the run or making a lowercase copy of it.
+    let mut prefix = vec![0; needle.len()];
+    let advance = |mut n: usize, ch: char, prefix: &[usize]| {
+        while n != 0 && needle[n] != ch {
+            n = prefix[n - 1];
+        }
+        n + usize::from(needle[n] == ch)
+    };
+    for i in 1..needle.len() {
+        prefix[i] = advance(prefix[i - 1], needle[i], &prefix);
     }
+
+    // A lowercase expansion may contain several characters. Only
+    // its first is a valid start and only its last is a valid end.
+    let mut starts = vec![None; needle.len()];
     let mut matches = Vec::new();
-    for (run_idx, run) in runs.iter().enumerate() {
-        if run.text.is_empty() {
-            continue;
-        }
-        let mut lowered: Vec<(char, usize, usize)> = Vec::with_capacity(run.text.len());
-        for (byte_idx, ch) in run.text.char_indices() {
-            let end_byte = byte_idx + ch.len_utf8();
-            for lc in ch.to_lowercase() {
-                lowered.push((lc, byte_idx, end_byte));
-            }
-        }
-        if lowered.len() < needle_chars.len() {
-            continue;
-        }
-        let mut i = 0;
-        while i + needle_chars.len() <= lowered.len() {
-            let mut ok = true;
-            for (k, &nc) in needle_chars.iter().enumerate() {
-                if lowered[i + k].0 != nc {
-                    ok = false;
-                    break;
+    for (idx, run) in runs.iter().enumerate() {
+        let (mut slot, mut n) = (0, 0);
+        for (byte, original) in run.text.char_indices() {
+            let lower = original.to_lowercase();
+            let count = lower.len();
+            for (i, ch) in lower.enumerate() {
+                starts[slot] = (i == 0).then_some(byte);
+                slot += 1;
+                if slot == needle.len() {
+                    slot = 0;
                 }
-            }
-            if ok {
-                let b0 = lowered[i].1;
-                let b1 = lowered[i + needle_chars.len() - 1].2;
-                let clean_boundary = (i == 0 || lowered[i - 1].1 != b0)
-                    && (i + needle_chars.len() == lowered.len()
-                        || lowered[i + needle_chars.len()].1
-                            != lowered[i + needle_chars.len() - 1].1);
-                if clean_boundary && b1 > b0 {
+                n = advance(n, ch, &prefix);
+                if n != needle.len() {
+                    continue;
+                }
+                // The next slot holds the start of this full match.
+                if i + 1 == count
+                    && let Some(start) = starts[slot]
+                {
                     matches.push(FindMatch {
-                        run: run_idx,
-                        byte_start: b0,
-                        byte_end: b1,
+                        run: idx,
+                        byte_start: start,
+                        byte_end: byte + original.len_utf8(),
                         doc_y: run.doc_y,
                         height: run.height,
                     });
-                    if matches.len() >= MAX_FIND_MATCHES {
+                    if matches.len() == MAX_FIND_MATCHES {
                         return matches;
                     }
-                    i += needle_chars.len();
-                    continue;
+                    n = 0; // Skip overlapping matches.
+                } else {
+                    n = prefix[n - 1];
                 }
             }
-            i += 1;
         }
     }
     matches

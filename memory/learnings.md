@@ -488,3 +488,7 @@
 - For a dialog advertised as a keyboard toggle, verify that the
   second press returns input to the page. Keep a different
   dialog's shortcut from closing or replacing the active one.
+- When indexing lowercased characters, keep each original
+  character boundary. A search for just the combining dot in
+  the lowercase expansion of İ must not select half a scalar.
+  Include repeated prefixes and the match cap in comparisons.

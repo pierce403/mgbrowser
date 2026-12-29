@@ -71,3 +71,46 @@ fn copying_and_repainting_selection_preserves_page_text_until_navigation() {
     app.paint();
     assert_eq!(app.selected_page_text(), None);
 }
+
+#[test]
+fn find_keeps_lowercase_expansions_whole_and_skips_overlaps() {
+    let mut app = history(100);
+    app.set_browsing_history(vec![
+        HistoryEntry::new("https://example.test/3", "ΩİΩ aAaAaZ", 3, 1).unwrap(),
+        HistoryEntry::new("https://example.test/4", "𐐏ΜΟΝΟΣ", 2, 1).unwrap(),
+    ]);
+    app.paint();
+    for (query, expected) in [
+        ("ωi", 0),       // partial expansion at the end
+        ("\u{307}ω", 0), // partial expansion at the start
+        ("ωi\u{307}ω", 1),
+        ("ωİω", 1),
+        ("𐐷μ", 1),
+        ("aaaaz", 1), // reuse the repeated prefix after the first mismatch
+        ("aa", 2),    // do not count overlapping pairs
+    ] {
+        app.handle_key(Key::Character('f'), true, false, false);
+        app.type_text(query);
+        assert_eq!(app.find_match_count().1, expected, "{query:?}");
+        app.handle_key(Key::Escape, false, false, false);
+    }
+}
+
+#[test]
+fn find_stops_at_the_match_limit_and_wraps_back_to_the_start() {
+    let mut app = history(100);
+    let title = "Ω".repeat(128);
+    app.set_browsing_history(
+        (0..33)
+            .map(|i| HistoryEntry::new(&format!("https://example.test/{i}"), &title, i, 1).unwrap())
+            .collect(),
+    );
+    app.paint();
+    app.handle_key(Key::Character('f'), true, false, false);
+    app.type_text("ω");
+    assert_eq!(app.find_match_count(), (1, 4096));
+    app.handle_key(Key::FindNext, false, true, false);
+    assert_eq!(app.find_match_count(), (4096, 4096));
+    app.handle_key(Key::FindNext, false, false, false);
+    assert_eq!(app.find_match_count(), (1, 4096));
+}
