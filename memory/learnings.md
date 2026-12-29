@@ -474,3 +474,7 @@
 - Check an X11 layout change with the browser still open. Use a
   fresh private Xvfb, send the same keycode before and after,
   and wait for the first key's effect before updating the map.
+- Keep a download response pending while opening another tab.
+  Exercise both HTTP failure and success. A file save callback
+  cannot deliver the error for a response that had no file.
+  Fill the queue with a mix of pending fetches and ready bodies.

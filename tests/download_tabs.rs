@@ -109,3 +109,172 @@ fn the_download_history_cap_counts_unique_rows_in_request_order() {
     let kept: Vec<_> = app.downloads().iter().map(|entry| entry.id).collect();
     assert_eq!(kept, (3..=last).collect::<Vec<_>>());
 }
+
+#[test]
+fn a_full_save_queue_does_not_discard_a_pending_row_or_claim_another_save() {
+    let mut app = tab(&Session::new());
+    app.navigate("chrome://version".into(), None, false);
+    for _ in 0..MAX_DOWNLOAD_HISTORY {
+        app.handle_key(Key::Character('s'), true, false, false);
+    }
+    let full = app.downloads().to_vec();
+    assert_eq!(full.len(), MAX_DOWNLOAD_HISTORY);
+    app.handle_key(Key::Character('s'), true, false, false);
+    assert_eq!(app.downloads()[0].id, full[0].id);
+    assert_eq!(app.downloads(), full);
+    assert!(app.status().contains("queue is full"));
+    let pending = app.take_pending_downloads();
+    assert_eq!(pending.len(), MAX_DOWNLOAD_HISTORY);
+    // The host took the files, but has not acknowledged any writes yet.
+    app.handle_key(Key::Character('s'), true, false, false);
+    assert_eq!(app.downloads()[0].id, full[0].id);
+    assert_eq!(app.downloads(), full);
+    assert!(app.take_pending_downloads().is_empty());
+    for (request, row) in pending.iter().zip(full) {
+        assert_eq!(request.id, row.id);
+        app.complete_download(row.id, Ok("saved.html".into()));
+    }
+    assert!(
+        app.downloads()
+            .iter()
+            .all(|d| d.state == DownloadState::Completed)
+    );
+    app.handle_key(Key::Character('s'), true, false, false);
+    assert_eq!(app.take_pending_downloads().len(), 1);
+}
+
+#[test]
+fn completed_and_failed_results_are_shared_once_and_imports_do_not_echo() {
+    let session = Session::new();
+    let mut first = tab(&session);
+    let mut second = tab(&session);
+    let a = save(&mut first);
+    let b = save(&mut first);
+    assert!(first.take_download_results().is_empty());
+    first.complete_download(b, Err("disk full".into()));
+    first.complete_download(a, Ok("a.html".into()));
+    let finished = first.take_download_results();
+    assert_eq!(finished, first.downloads());
+    assert_eq!(finished[1].error.as_deref(), Some("disk full"));
+    for entry in finished {
+        second.merge_download(entry);
+    }
+    assert_eq!(first.downloads(), second.downloads());
+    assert!(first.take_download_results().is_empty());
+    assert!(second.take_download_results().is_empty());
+    let id = save(&mut first);
+    first.complete_download(id, Err("cleared".into()));
+    first.set_downloads(vec![]);
+    assert!(first.take_download_results().is_empty());
+}
+
+#[test]
+fn a_pending_link_has_a_reserved_slot_and_reports_failure_to_other_tabs() {
+    use std::{
+        io::{BufRead, BufReader, ErrorKind, Write},
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let mut app = tab(&Session::new());
+    app.resize(800, 600);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let wait = || {
+        assert!(Instant::now() < deadline, "download fixture deadline");
+        thread::sleep(Duration::from_millis(5));
+    };
+    let respond = |path: &str, status: &str, body: &str| {
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => wait(),
+                Err(e) => panic!("{e}"),
+            }
+        };
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut input = BufReader::new(&stream);
+        let mut line = String::new();
+        input.read_line(&mut line).unwrap();
+        assert!(line.starts_with(&format!("GET {path} ")));
+        loop {
+            line.clear();
+            assert_ne!(input.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ).unwrap();
+    };
+
+    app.navigate(url.clone(), None, true);
+    respond(
+        "/",
+        "200 OK",
+        "<!doctype html><style>body{margin:0}a{display:block;width:260px;height:80px}</style><a href=/missing download=report.txt>Download</a>",
+    );
+    while app.is_loading() {
+        app.poll();
+        wait();
+    }
+    app.paint();
+    app.pointer_down(30, 91);
+    app.pointer_up(30, 91);
+    assert_eq!(app.downloads().len(), 1);
+    assert_eq!(app.downloads()[0].state, DownloadState::InProgress);
+    assert!(app.take_download_results().is_empty());
+    let active_id = app.downloads()[0].id;
+    for _ in 1..MAX_DOWNLOAD_HISTORY {
+        app.handle_key(Key::Character('s'), true, false, false);
+    }
+    app.handle_key(Key::Character('s'), true, false, false);
+    assert_eq!(app.downloads()[0].id, active_id);
+    assert!(app.status().contains("queue is full"));
+    assert_eq!(app.take_pending_downloads().len(), MAX_DOWNLOAD_HISTORY - 1);
+    respond("/missing", "404 Not Found", "not here");
+    while app.downloads()[0].state == DownloadState::InProgress {
+        app.poll();
+        wait();
+    }
+    let rows = app.take_download_results();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, DownloadState::Failed);
+    assert_eq!(rows[0].error.as_deref(), Some("HTTP 404"));
+    assert_eq!(rows[0].filename, "report.txt");
+    assert!(app.take_pending_downloads().is_empty());
+    assert!(app.take_download_results().is_empty());
+    assert_eq!(app.page_url(), url);
+}
+
+#[test]
+fn later_saves_cannot_evict_an_outstanding_request_at_the_history_limit() {
+    let session = Session::new();
+    let mut app = tab(&session);
+    let mut other = tab(&session);
+    let slow = save(&mut app);
+    for _ in 0..MAX_DOWNLOAD_HISTORY {
+        let id = save(&mut other);
+        other.complete_download(id, Ok("quick.html".into()));
+        app.merge_download(other.downloads().last().unwrap().clone());
+    }
+    assert_eq!(app.downloads().len(), MAX_DOWNLOAD_HISTORY);
+    assert_eq!(app.downloads()[0].id, slow);
+    let next = save(&mut app);
+    assert_eq!(app.downloads().len(), MAX_DOWNLOAD_HISTORY);
+    assert_eq!(app.downloads()[0].id, slow);
+    app.complete_download(next, Ok("next.html".into()));
+    app.complete_download(slow, Ok("slow.html".into()));
+    let results = app.take_download_results();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].saved_path.as_deref(), Some("slow.html"));
+    assert_eq!(results[1].saved_path.as_deref(), Some("next.html"));
+}

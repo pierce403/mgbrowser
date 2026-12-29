@@ -626,7 +626,16 @@ impl Desktop {
         app.set_search_engine(active.search_engine());
         app.set_bookmarks_bar(active.bookmarks_bar());
         app.set_browsing_history(active.browsing_history().to_vec());
-        app.set_downloads(active.downloads().to_vec());
+        // Only the originating tab owns the active fetch. It might close
+        // before the next result, so never copy its in-progress placeholder.
+        app.set_downloads(
+            active
+                .downloads()
+                .iter()
+                .filter(|row| row.state != mg_chassis::downloads::DownloadState::InProgress)
+                .cloned()
+                .collect(),
+        );
         app.set_previous_session(self.previous_session.clone());
         app.set_system_theme(self.system_theme);
         app.set_system_scale(self.system_scale);
@@ -2518,14 +2527,14 @@ pub fn run_with_data_dir(
                 };
                 let app = desktop.space.get_mut(id).unwrap();
                 app.complete_download(pending.id, result.map(|path| path.display().to_string()));
-                if let Some(done) = app.downloads().iter().find(|d| d.id == pending.id).cloned() {
-                    for (tid, other) in desktop.space.tabs_mut() {
-                        if tid != id {
-                            other.merge_download(done.clone());
-                        }
+                desktop.notify(message);
+            }
+            for done in desktop.space.get_mut(id).unwrap().take_download_results() {
+                for (tid, other) in desktop.space.tabs_mut() {
+                    if tid != id {
+                        other.merge_download(done.clone());
                     }
                 }
-                desktop.notify(message);
             }
             let refresh = desktop.space.get_mut(id).unwrap().take_bookmark_refresh();
             let change = desktop.space.get_mut(id).unwrap().take_bookmark_change();

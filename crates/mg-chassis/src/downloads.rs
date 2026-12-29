@@ -249,6 +249,17 @@ pub(crate) struct FetchedDownload {
     pub result: Result<crate::net::Response, String>,
 }
 
+// Discard a finished row before one that still owns a fetch or save.
+fn trim_download_history(entries: &mut Vec<DownloadEntry>) {
+    if entries.len() > MAX_DOWNLOAD_HISTORY {
+        let i = entries
+            .iter()
+            .position(|d| d.state != DownloadState::InProgress)
+            .unwrap_or(0);
+        entries.remove(i);
+    }
+}
+
 impl crate::Browser {
     pub fn downloads(&self) -> &[DownloadEntry] {
         &self.downloads
@@ -274,11 +285,25 @@ impl crate::Browser {
         entries.retain(|old| old.id != entry.id);
         entries.push(entry);
         entries.sort_by_key(|row| row.id);
+        trim_download_history(&mut entries);
         self.set_downloads(entries);
     }
 
     pub fn take_pending_downloads(&mut self) -> Vec<PendingDownload> {
         std::mem::take(&mut self.pending_downloads)
+    }
+
+    /// Drain locally finished rows for other tabs. Imported rows are not reissued.
+    pub fn take_download_results(&mut self) -> Vec<DownloadEntry> {
+        if self.finished_downloads.is_empty() {
+            return Vec::new();
+        }
+        let ids = std::mem::take(&mut self.finished_downloads);
+        self.downloads
+            .iter()
+            .filter(|d| ids.contains(&d.id))
+            .cloned()
+            .collect()
     }
 
     pub fn complete_download(&mut self, id: u64, result: Result<String, String>) {
@@ -296,6 +321,10 @@ impl crate::Browser {
                     self.status = format!("Download failed: {err}");
                 }
             }
+            if self.finished_downloads.len() == MAX_DOWNLOAD_HISTORY {
+                self.finished_downloads.remove(0);
+            }
+            self.finished_downloads.push(id);
             self.refresh_current_internal_page();
             self.dirty = true;
         }
@@ -318,6 +347,24 @@ impl crate::Browser {
         None
     }
 
+    fn download_queue_full(&mut self) -> bool {
+        // Reserve a save slot for each link whose response is still pending.
+        // An embedding host can take the files before completing the saves.
+        let active = self
+            .downloads
+            .iter()
+            .filter(|d| d.state == DownloadState::InProgress)
+            .count();
+        if active < MAX_DOWNLOAD_HISTORY
+            && self.pending_downloads.len() + self.dl_inflight < MAX_DOWNLOAD_HISTORY
+        {
+            return false;
+        }
+        self.status = "Download queue is full".into();
+        self.dirty = true;
+        true
+    }
+
     pub(crate) fn start_download(&mut self, url: &str, suggested: Option<&str>) {
         let Ok(parsed) = url::Url::parse(url) else {
             self.status = "Invalid download URL".into();
@@ -332,6 +379,9 @@ impl crate::Browser {
         if self.dl_inflight >= 4 {
             self.status = "Four downloads are already in progress; please wait".into();
             self.dirty = true;
+            return;
+        }
+        if self.download_queue_full() {
             return;
         }
         let id = self.allocate_download_id();
@@ -372,32 +422,31 @@ impl crate::Browser {
         content_type: &str,
         body: Vec<u8>,
     ) {
+        if self.download_queue_full() {
+            return;
+        }
         let id = self.allocate_download_id();
-        let cd_name = content_disposition.and_then(|cd| parse_content_disposition(cd).1);
+        let name = content_disposition.and_then(|cd| parse_content_disposition(cd).1);
+        self.queue_download(id, url, name.as_deref(), content_type, body);
+    }
+
+    fn queue_download(
+        &mut self,
+        id: u64,
+        url: &str,
+        suggested: Option<&str>,
+        content_type: &str,
+        body: Vec<u8>,
+    ) {
         let mime = content_type
             .split(';')
             .next()
             .unwrap_or("application/octet-stream")
             .trim()
             .to_owned();
-        let filename = sanitize_download_filename(cd_name.as_deref(), url, &mime);
+        let filename = sanitize_download_filename(suggested, url, &mime);
         let bytes = body.len();
-        if bytes > MAX_DOWNLOAD_BYTES {
-            self.push_download_entry(DownloadEntry {
-                id,
-                url: url.to_owned(),
-                filename,
-                saved_path: None,
-                mime,
-                bytes,
-                state: DownloadState::Failed,
-                error: Some("Download exceeds 8 MiB limit".into()),
-            });
-            self.status = "Download exceeds 8 MiB limit".into();
-            self.dirty = true;
-            return;
-        }
-        self.push_download_entry(DownloadEntry {
+        let entry = DownloadEntry {
             id,
             url: url.to_owned(),
             filename: filename.clone(),
@@ -406,8 +455,15 @@ impl crate::Browser {
             bytes,
             state: DownloadState::InProgress,
             error: None,
-        });
-        if self.pending_downloads.len() < MAX_DOWNLOAD_HISTORY {
+        };
+        if let Some(row) = self.downloads.iter_mut().find(|row| row.id == id) {
+            *row = entry;
+        } else {
+            self.push_download_entry(entry);
+        }
+        if bytes > MAX_DOWNLOAD_BYTES {
+            self.complete_download(id, Err("Download exceeds 8 MiB limit".into()));
+        } else {
             self.pending_downloads.push(PendingDownload {
                 id,
                 url: url.to_owned(),
@@ -415,10 +471,10 @@ impl crate::Browser {
                 mime,
                 body,
             });
+            self.status = format!("Downloaded {filename} ({bytes} bytes) · saving...");
+            self.refresh_current_internal_page();
+            self.dirty = true;
         }
-        self.status = format!("Downloaded {filename} ({bytes} bytes) · saving...");
-        self.refresh_current_internal_page();
-        self.dirty = true;
     }
 
     pub(crate) fn save_current_page(&mut self) {
@@ -446,57 +502,25 @@ impl crate::Browser {
                         .as_deref()
                         .and_then(|cd| parse_content_disposition(cd).1);
                     let preferred = msg.suggested.as_deref().or(cd_name.as_deref());
-                    let mime = resp
-                        .content_type
-                        .split(';')
-                        .next()
-                        .unwrap_or("application/octet-stream")
-                        .trim()
-                        .to_owned();
-                    let final_url = resp.url.to_string();
-                    let filename = sanitize_download_filename(preferred, &final_url, &mime);
-                    let len = resp.body.len();
-                    if let Some(entry) = self.downloads.iter_mut().find(|d| d.id == msg.id) {
-                        entry.url = final_url.clone();
-                        entry.filename = filename.clone();
-                        entry.mime = mime.clone();
-                        entry.bytes = len;
-                        if len > MAX_DOWNLOAD_BYTES {
-                            entry.state = DownloadState::Failed;
-                            entry.error = Some("Download exceeds 8 MiB limit".into());
-                        } else if self.pending_downloads.len() < MAX_DOWNLOAD_HISTORY {
-                            self.pending_downloads.push(PendingDownload {
-                                id: msg.id,
-                                url: final_url,
-                                suggested_filename: filename.clone(),
-                                mime,
-                                body: resp.body,
-                            });
-                            self.status =
-                                format!("Downloaded {filename} ({len} bytes) · saving...");
-                        }
+                    if self.downloads.iter().any(|d| d.id == msg.id) {
+                        self.queue_download(
+                            msg.id,
+                            resp.url.as_str(),
+                            preferred,
+                            &resp.content_type,
+                            resp.body,
+                        );
                     }
                     self.devtools
                         .sync_network_exchanges(&self.session.recent_exchanges());
                 }
                 Ok(resp) => {
                     let err = format!("HTTP {}", resp.status);
-                    if let Some(entry) = self.downloads.iter_mut().find(|d| d.id == msg.id) {
-                        entry.state = DownloadState::Failed;
-                        entry.error = Some(err.clone());
-                    }
+                    self.complete_download(msg.id, Err(err.clone()));
                     self.status = format!("Download failed ({err}): {}", msg.url);
                 }
-                Err(err) => {
-                    if let Some(entry) = self.downloads.iter_mut().find(|d| d.id == msg.id) {
-                        entry.state = DownloadState::Failed;
-                        entry.error = Some(err.clone());
-                    }
-                    self.status = format!("Download failed: {err}");
-                }
+                Err(err) => self.complete_download(msg.id, Err(err)),
             }
-            self.refresh_current_internal_page();
-            self.dirty = true;
         }
     }
 
@@ -511,10 +535,8 @@ impl crate::Browser {
     }
 
     fn push_download_entry(&mut self, entry: DownloadEntry) {
-        if self.downloads.len() >= MAX_DOWNLOAD_HISTORY {
-            self.downloads.remove(0);
-        }
         self.downloads.push(entry);
+        trim_download_history(&mut self.downloads);
         if self.downloads_open {
             self.list_changed();
         }

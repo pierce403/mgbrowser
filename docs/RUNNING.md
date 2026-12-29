@@ -167,11 +167,17 @@ repeat Ctrl+Shift+Delete to retry. An open page can create new data.
 ### Downloads in multiple tabs
 
 Open `chrome://downloads` or press Ctrl+J to check saved files.
-Desktop tabs in the same session share save results. A new tab
-can receive a copy of the list, and two tabs can start downloads
-before either file finishes. The manager keeps a separate entry
-and saved path for each request, newest requests first, up to
-64 entries. Clearing the list leaves saved files in place.
+Desktop tabs in the same session share saved paths and failures.
+While a link is loading, only its original tab shows it as pending.
+Opening another tab does not copy that temporary row. The result
+appears in the other tabs when the request finishes.
+
+The manager keeps up to 64 entries, newest requests first.
+It drops a finished entry before a request still in progress.
+If a tab already has 64 requests waiting for a response or a
+save, it reports that the queue is full. Wait for a request to
+finish before trying again. Clearing the list leaves saved files
+in place.
 
 ## Auto-width atomic height acceptance
 
