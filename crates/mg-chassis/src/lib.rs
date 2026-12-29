@@ -643,13 +643,38 @@ impl Browser {
         self.settings_status = status;
         self.dirty = true;
     }
-    pub(crate) fn popup_modal_open(&self) -> bool {
+    fn close_undocked_devtools(&mut self) {
+        if !self.devtools_is_docked() {
+            self.devtools.close();
+        }
+    }
+    fn release_devtools_focus(&mut self) {
+        if matches!(
+            self.focus,
+            Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
+        ) {
+            self.focus = Focus::Page;
+        }
+    }
+    fn dismiss_browser_dialogs(&mut self) {
+        self.about_open = false;
+        self.menu_open = false;
+        self.settings_open = false;
+        self.bookmarks_open = false;
+        self.history_open = false;
+        self.downloads_open = false;
+    }
+    fn browser_dialog_open(&self) -> bool {
         self.menu_open
             || self.about_open
             || self.settings_open
             || self.bookmarks_open
             || self.history_open
             || self.downloads_open
+    }
+
+    pub(crate) fn popup_modal_open(&self) -> bool {
+        self.browser_dialog_open()
             || self.devtools.context.is_some()
             || (self.devtools.open && !self.devtools_is_docked())
     }
@@ -1265,9 +1290,7 @@ impl Browser {
                     },
                 });
         }
-        if !self.devtools_is_docked() {
-            self.devtools.close();
-        }
+        self.close_undocked_devtools();
         self.devtools.new_navigation_to(&target);
         self.devtools
             .start_document_request(if body.is_some() { "POST" } else { "GET" }, &target);
@@ -3871,9 +3894,12 @@ impl Browser {
             self.hits.clear();
             self.pointer_press = None;
             self.hovered_link = None;
-            self.bookmarks_open = false;
-            self.history_open = false;
-            self.downloads_open = false;
+            // CloseMenu must distinguish a browser dialog from DevTools.
+            if !matches!(action, Action::CloseMenu) {
+                self.bookmarks_open = false;
+                self.history_open = false;
+                self.downloads_open = false;
+            }
             self.omnibox.open = false;
             self.omnibox.selected = None;
         }
@@ -3906,9 +3932,7 @@ impl Browser {
             Action::OpenLinkInNewTab(url) => {
                 self.devtools.context = None;
                 self.devtools.context_link = None;
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.request_new_tab(&url, false);
             }
             Action::DownloadUrl { url, suggested } => {
@@ -4167,9 +4191,7 @@ impl Browser {
                 self.inspector_scroll(if next { 6 } else { -6 });
             }
             Action::Bookmarks => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.bookmarks_open = true;
                 self.menu_open = false;
                 self.about_open = false;
@@ -4212,27 +4234,21 @@ impl Browser {
                 self.modal_focus = 0;
             }
             Action::Menu => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.menu_open = !self.menu_open;
                 self.about_open = false;
                 self.settings_open = false;
                 self.modal_focus = 0;
             }
             Action::About => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.about_open = true;
                 self.menu_open = false;
                 self.settings_open = false;
                 self.modal_focus = 0;
             }
             Action::Settings => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.settings_open = true;
                 self.menu_open = false;
                 self.about_open = false;
@@ -4323,30 +4339,14 @@ impl Browser {
                 if self.devtools.context.is_some() {
                     self.devtools.context = None;
                     self.devtools.context_link = None;
-                } else if self.about_open
-                    || self.menu_open
-                    || self.settings_open
-                    || self.bookmarks_open
-                    || self.history_open
-                    || self.downloads_open
-                {
-                    self.about_open = false;
-                    self.menu_open = false;
-                    self.settings_open = false;
-                    self.bookmarks_open = false;
-                    self.history_open = false;
-                    self.downloads_open = false;
+                } else if self.browser_dialog_open() {
+                    self.dismiss_browser_dialogs();
                 } else {
                     if self.devtools.open {
                         self.scroll_reflow_pending = true;
                     }
                     self.devtools.close();
-                    if matches!(
-                        self.focus,
-                        Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                    ) {
-                        self.focus = Focus::Page;
-                    }
+                    self.release_devtools_focus();
                 }
             }
             Action::Address => {
@@ -4377,45 +4377,25 @@ impl Browser {
                         }
                     }
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::PageClick(node) => {
                 if !self.dispatch_page(InputKind::Click { target: node })? {
                     self.native_click_fallback(node)?;
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::PageToggle(node) => {
                 if !self.dispatch_page(InputKind::Click { target: node })? {
                     self.toggle_control_local(node);
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::PageReset(node) => {
                 if !self.dispatch_page(InputKind::Click { target: node })? {
                     self.reset_form_for_button(node);
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::PageSelect(node) => {
                 if self.open_select == Some(node) {
@@ -4423,12 +4403,7 @@ impl Browser {
                 } else {
                     self.open_select = Some(node);
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::SelectOption { select, index } => {
                 self.open_select = None;
@@ -4468,15 +4443,9 @@ impl Browser {
                 }
             }
             Action::History => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
+                self.dismiss_browser_dialogs();
                 self.history_open = true;
-                self.menu_open = false;
-                self.about_open = false;
-                self.settings_open = false;
-                self.bookmarks_open = false;
-                self.downloads_open = false;
                 self.modal_focus = 0;
             }
             Action::OpenHistory(index) => {
@@ -4529,15 +4498,9 @@ impl Browser {
                 self.clear_browsing_data = Some(storage);
             }
             Action::Downloads => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
+                self.dismiss_browser_dialogs();
                 self.downloads_open = true;
-                self.menu_open = false;
-                self.about_open = false;
-                self.settings_open = false;
-                self.bookmarks_open = false;
-                self.history_open = false;
                 self.modal_focus = 0;
             }
             Action::DownloadPage(next) => {
@@ -4608,12 +4571,7 @@ impl Browser {
                         self.navigate(href, None, true);
                     }
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::Reload => self.navigate(self.page_url.clone(), None, false),
             Action::HardReload => {
@@ -4697,15 +4655,7 @@ impl Browser {
         Ok(())
     }
     pub fn type_text(&mut self, text: &str) {
-        if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
-            && !self.history_open
-            && !self.downloads_open
-            && self.devtools.context.is_none()
-        {
+        if self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none() {
             match self.focus {
                 Focus::ConsoleInput => {
                     self.console_insert_text(text);
@@ -4876,10 +4826,7 @@ impl Browser {
             return;
         }
         if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
+            && !self.browser_dialog_open()
             && ctrl
             && !shift
             && !alt
@@ -4896,10 +4843,7 @@ impl Browser {
             }
         }
         if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
+            && !self.browser_dialog_open()
             && matches!(self.focus, Focus::ConsoleInput | Focus::DevToolsField(_))
         {
             if sym == 0xff1b {
@@ -4966,7 +4910,7 @@ impl Browser {
             }
             return;
         }
-        if self.devtools.open && !self.devtools_is_docked() && !self.menu_open {
+        if self.devtools.open && !self.devtools_is_docked() && !self.browser_dialog_open() {
             if !alt && ctrl && !shift {
                 if matches!(sym, 0x63 | 0x43 | 0xff63 | 0xff9e) {
                     let _ = self.copy_selection();
@@ -6309,6 +6253,89 @@ mod tests {
         app.set_system_theme(ColorScheme::Dark);
         assert_eq!(app.effective_theme(), ColorScheme::Light);
         assert_eq!(app.take_theme_change(), None);
+    }
+
+    #[test]
+    fn history_remains_visible_when_devtools_becomes_compact() {
+        let mut app = test_app();
+        app.resize(1100, 800);
+        app.set_browsing_history(vec![
+            history::HistoryEntry::new("https://example.test/", "Visit", 1, 1).unwrap(),
+        ]);
+        app.handle_key(Key::Character('j'), true, true, false);
+        app.activate(Action::Menu);
+        app.activate(Action::History);
+        app.resize(640, 600);
+        assert!(!app.devtools_is_docked());
+        app.handle_key(Key::Tab, false, false, false);
+        app.handle_key(Key::Tab, false, false, false);
+        app.paint();
+        assert!(matches!(
+            app.modal_actions()[app.modal_focus],
+            Action::ClearBrowsingData
+        ));
+        assert!(
+            app.hits
+                .iter()
+                .any(|h| matches!(h.action, Action::ClearBrowsingData))
+        );
+        app.handle_key(Key::Escape, false, false, false);
+        app.paint();
+        assert!(app.devtools.open && !app.history_open);
+        assert!(
+            app.hits
+                .iter()
+                .any(|h| matches!(h.action, Action::DevToolsTab(_)))
+        );
+        app.type_text("7");
+        assert_eq!(app.devtools.console_input, "7");
+    }
+
+    #[test]
+    fn picker_leaves_no_hidden_console_focus() {
+        let mut app = test_app();
+        app.resize(1100, 800);
+        app.handle_key(Key::Character('j'), true, true, false);
+        app.activate(Action::Menu);
+        app.activate(Action::History);
+        app.handle_key(Key::Character('c'), true, true, false);
+        assert!(app.devtools.pick_mode && app.devtools.tab == devtools::Tab::Elements);
+        app.handle_key(Key::Escape, false, false, false);
+        app.handle_key(Key::Character('7'), false, false, false);
+        assert!(app.devtools.console_input.is_empty());
+        assert_eq!(app.focus, Focus::DevTools);
+        assert!(!app.devtools.pick_mode && !app.modal_open());
+    }
+
+    #[test]
+    fn browser_dialogs_keep_keys_out_of_docked_editors() {
+        for action in [Action::History, Action::Downloads, Action::Bookmarks] {
+            let mut app = test_app();
+            app.resize(1100, 800);
+            app.handle_key(Key::Character('j'), true, true, false);
+            assert!(app.devtools_is_docked());
+            app.type_text("7");
+            app.activate(Action::Menu);
+            app.activate(action);
+            app.context_menu_at(200, 20);
+            assert!(app.devtools.context.is_none());
+            app.handle_key(Key::Character('2'), false, false, false);
+            app.complete_paste("3", false);
+            assert_eq!(app.devtools.console_input, "7");
+            app.handle_key(Key::Character('f'), true, false, false);
+            assert_eq!(app.focus, Focus::ConsoleInput);
+            app.handle_key(Key::Escape, false, false, false);
+            assert!(!app.modal_open());
+            assert!(app.devtools_is_docked());
+            app.handle_key(Key::Character('f'), true, false, false);
+            app.type_text("ok");
+            assert_eq!(app.devtools.console_search, "ok");
+            app.activate(Action::History);
+            app.handle_key(Key::Character('e'), true, true, false);
+            assert!(!app.modal_open());
+            assert_eq!(app.devtools.tab, devtools::Tab::Network);
+            assert!(app.hits.is_empty());
+        }
     }
 
     #[test]
@@ -7777,11 +7804,7 @@ impl Browser {
             });
             self.selection.last_click = Some((now, x, y));
 
-            let no_dialog = !self.menu_open
-                && !self.about_open
-                && !self.settings_open
-                && !self.bookmarks_open
-                && self.devtools.context.is_none();
+            let no_dialog = !self.browser_dialog_open() && self.devtools.context.is_none();
 
             if !self.popup_modal_open()
                 && let Some((ax, ay, aw, ah)) = self.address_bar_rect()

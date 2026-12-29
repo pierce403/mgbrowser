@@ -27,11 +27,15 @@ Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes.
 Middle-click pastes the X11 primary selection into an editable field.
 See [clipboard timing](#clipboard-timing).
 
-v0.8.0 adds right-click **Inspect element**, **F12** and
-**Ctrl+Shift+I**. The native read-only Elements/Diagnostics panel shows painted
-DOM identity and bounded CSS/resource/script errors. Escape closes it; wheel
-and arrow/Page Up/Page Down keys scroll the panel without affecting the page.
-This is not the Chrome DevTools frontend or a JavaScript debugger.
+Right-click and choose **Inspect element** or toggle DevTools with **F12**
+or **Ctrl+Shift+I**. Use **Ctrl+Shift+J** for Console, **Ctrl+Shift+E** for
+Network and **Ctrl+Shift+C** for the element picker. Escape cancels the picker.
+When a browser dialog opens above DevTools, Tab and Enter operate the
+dialog. Escape dismisses the dialog and leaves the dock open. Wheel
+input over an open dialog or context menu leaves the Inspector at
+its current row. If a narrow window would put compact DevTools over the
+dialog, the dialog stays visible until dismissed. Activating the picker
+moves focus to Elements.
 See [Inspector controls and acceptance](INSPECTOR.md).
 
 Ctrl+T opens a blank tab, Ctrl+W closes the active tab and Ctrl+Tab /

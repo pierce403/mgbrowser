@@ -433,3 +433,6 @@
   a repeated build should be fresh and a new commit on the same
   branch should change About. Test linked worktrees separately
   because their HEAD file lives in the per-worktree Git directory.
+- Resize across the docking threshold with a browser dialog open.
+  Compare its painted controls with Tab and Enter targets, then check
+  the underlying editor after Escape or an Inspector shortcut.

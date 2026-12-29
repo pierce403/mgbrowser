@@ -1493,15 +1493,11 @@ impl Browser {
             return;
         }
         self.cancel_pointer_input();
-        if !self.devtools.open {
+        let picking = !self.devtools.open || !self.devtools.pick_mode;
+        if picking {
             self.open_devtools_tab(Tab::Elements);
-            self.devtools.pick_mode = true;
-        } else {
-            self.devtools.pick_mode = !self.devtools.pick_mode;
-            if self.devtools.pick_mode {
-                self.devtools.tab = Tab::Elements;
-            }
         }
+        self.devtools.pick_mode = picking;
         self.devtools.hovered_inspect_node = None;
         self.hits.clear();
         self.dirty = true;
@@ -1708,10 +1704,7 @@ impl Browser {
     /// Hosts must convert physical input using the current display scale.
     pub fn context_menu_at(&mut self, x: i32, y: i32) {
         if !self.chrome
-            || self.menu_open
-            || self.about_open
-            || self.settings_open
-            || self.bookmarks_open
+            || self.browser_dialog_open()
             || self.devtools.context.is_some()
             || x < 0
             || y < 0
@@ -1987,10 +1980,7 @@ impl Browser {
         self.devtools.context = None;
         self.devtools.context_link = None;
         self.devtools.row = 0;
-        self.menu_open = false;
-        self.about_open = false;
-        self.settings_open = false;
-        self.bookmarks_open = false;
+        self.dismiss_browser_dialogs();
         self.modal_focus = match tab {
             Tab::Elements => 0,
             Tab::Console => 1,
@@ -4545,7 +4535,7 @@ impl Browser {
             }
             return;
         }
-        if self.devtools.open && !self.devtools_is_docked() {
+        if self.devtools.open && !self.devtools_is_docked() && !self.browser_dialog_open() {
             self.hits.clear();
             self.paint_devtools_panel(canvas, false);
         }

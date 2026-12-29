@@ -529,10 +529,13 @@ F-004 painted DOM/input, F-005 CSS, F-013 optional chrome, F-017/F-018 appearanc
 
 ### Properties
 
-Right-click Inspect element and keyboard toggle open a bounded read-only native
-Elements/Diagnostics overlay. Retain real source/error details and explicit
-truncation. This is not Chrome DevTools, a JS debugger/evaluator or a full CSS audit.
-See docs/INSPECTOR.md for controls, diagnostic scope and native acceptance.
+Right-click Inspect element and keyboard shortcuts open native DevTools.
+Elements supports inline style edits and shares the workspace with Console,
+Sources, Network, Performance and Application. Retain source details, diagnostics
+and explicit truncation. Dialogs take keyboard and wheel input away
+from the panel beneath them.
+See [Inspector](docs/INSPECTOR.md) for diagnostic scope and native acceptance,
+and [desktop controls](docs/RUNNING.md) for dialog and picker focus.
 
 ### Test criteria
 

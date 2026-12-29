@@ -12,7 +12,7 @@ pub(super) struct ScrollMotion {
 impl Browser {
     /// Queue a wheel delta in logical pixels. Call `advance_scroll` before painting.
     pub fn wheel_scroll_by(&mut self, amount: i32) {
-        if amount == 0 {
+        if amount == 0 || self.browser_dialog_open() || self.devtools.context.is_some() {
             return;
         }
         if self.devtools.open {

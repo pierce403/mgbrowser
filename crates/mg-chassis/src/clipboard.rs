@@ -569,6 +569,9 @@ impl Browser {
 
     /// Deliver pasted text from the host clipboard into the active target.
     pub fn complete_paste(&mut self, text: &str, and_go: bool) {
+        if self.browser_dialog_open() {
+            return;
+        }
         let bounded = bounded_clipboard(text);
         if and_go {
             let cleaned = sanitize_single_line(&bounded);
@@ -619,12 +622,7 @@ impl Browser {
 
     pub(crate) fn focus_is_editable(&self) -> bool {
         if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
-            && !self.history_open
-            && !self.downloads_open
+            && !self.browser_dialog_open()
             && self.devtools.context.is_none()
             && matches!(self.focus, Focus::ConsoleInput | Focus::DevToolsField(_))
         {
@@ -797,13 +795,7 @@ impl Browser {
 
     /// Select all content in the currently focused surface (`Ctrl+A`).
     pub fn select_all_active(&mut self) {
-        if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
-            && self.devtools.context.is_none()
-        {
+        if self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none() {
             match self.focus {
                 Focus::ConsoleInput => {
                     if !self.devtools.console_input.is_empty() {
@@ -913,12 +905,7 @@ impl Browser {
                 return Some(text);
             }
         }
-        if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
-        {
+        if self.devtools.open && !self.browser_dialog_open() {
             match self.focus {
                 Focus::ConsoleInput => {
                     let s = &self.devtools.console_input;
@@ -996,13 +983,7 @@ impl Browser {
     /// Cut the active editable selection to `CLIPBOARD` (`Ctrl+X` / `Shift+Delete`).
     /// Never modifies read-only surfaces (`Page`, `Console` log, `Sources`, etc.) or password inputs.
     pub fn cut_selection(&mut self) -> Option<String> {
-        if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
-            && self.devtools.context.is_none()
-        {
+        if self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none() {
             match self.focus {
                 Focus::ConsoleInput => {
                     let cur = self.devtools.console_cursor;
