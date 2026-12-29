@@ -267,6 +267,16 @@ impl crate::Browser {
         self.dirty = true;
     }
 
+    /// Apply one save result from another tab in the same session.
+    /// Keep pending rows and their original order even if a later save finishes first.
+    pub fn merge_download(&mut self, entry: DownloadEntry) {
+        let mut entries = self.downloads.clone();
+        entries.retain(|old| old.id != entry.id);
+        entries.push(entry);
+        entries.sort_by_key(|row| row.id);
+        self.set_downloads(entries);
+    }
+
     pub fn take_pending_downloads(&mut self) -> Vec<PendingDownload> {
         std::mem::take(&mut self.pending_downloads)
     }
@@ -324,8 +334,7 @@ impl crate::Browser {
             self.dirty = true;
             return;
         }
-        self.next_download_id = self.next_download_id.saturating_add(1);
-        let id = self.next_download_id;
+        let id = self.allocate_download_id();
         let clean_url = parsed.to_string();
         let initial_name =
             sanitize_download_filename(suggested, &clean_url, "application/octet-stream");
@@ -363,8 +372,7 @@ impl crate::Browser {
         content_type: &str,
         body: Vec<u8>,
     ) {
-        self.next_download_id = self.next_download_id.saturating_add(1);
-        let id = self.next_download_id;
+        let id = self.allocate_download_id();
         let cd_name = content_disposition.and_then(|cd| parse_content_disposition(cd).1);
         let mime = content_type
             .split(';')
@@ -489,6 +497,16 @@ impl crate::Browser {
             }
             self.refresh_current_internal_page();
             self.dirty = true;
+        }
+    }
+
+    fn allocate_download_id(&self) -> u64 {
+        // Session clones share a counter. A host can also supply earlier rows.
+        loop {
+            let id = self.session.next_download_id();
+            if id != 0 && !self.downloads.iter().any(|entry| entry.id == id) {
+                return id;
+            }
         }
     }
 

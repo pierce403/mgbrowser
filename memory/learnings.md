@@ -462,3 +462,8 @@
 - Test focus after dismissing a dialog by moving its selection,
   pressing Escape, then activating the prior panel choice. A stable
   text value alone does not check where the next Enter goes.
+- For cross-tab saves, verify the file contents, permissions
+  and status row independently. Delay one response until the
+  other finishes. A valid file in the destination directory
+  does not prove the history entry has its own path, and fixing
+  ID reuse alone can expose a missing pending entry.

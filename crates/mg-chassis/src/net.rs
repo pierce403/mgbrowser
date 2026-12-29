@@ -9,7 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
 use std::time::{Duration, Instant, SystemTime};
@@ -89,6 +89,7 @@ pub struct Session {
     cookies: Arc<Mutex<CookieJar>>,
     exchanges: Arc<Mutex<VecDeque<ExchangeRecord>>>,
     disable_cache: Arc<AtomicBool>,
+    download_id: Arc<AtomicU64>,
     local_storage: Arc<Mutex<LocalStorageMap>>,
     local_storage_persistence: Arc<Mutex<Option<Arc<dyn LocalStoragePersistence>>>>,
 }
@@ -104,6 +105,12 @@ pub(crate) enum ResourceKind {
 impl Session {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn next_download_id(&self) -> u64 {
+        self.download_id
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
     }
 
     pub fn set_disable_cache(&self, disabled: bool) {

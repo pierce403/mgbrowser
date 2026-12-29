@@ -154,6 +154,15 @@ tab. If a saved file could not be cleared, the notice names the affected
 stores. Other clears still take effect. After releasing a busy file,
 repeat Ctrl+Shift+Delete to retry. An open page can create new data.
 
+### Downloads in multiple tabs
+
+Open `chrome://downloads` or press Ctrl+J to check saved files.
+Desktop tabs in the same session share save results. A new tab
+can receive a copy of the list, and two tabs can start downloads
+before either file finishes. The manager keeps a separate entry
+and saved path for each request, newest requests first, up to
+64 entries. Clearing the list leaves saved files in place.
+
 ## Auto-width atomic height acceptance
 
 The bounded correction in [AUTO_INLINE_HEIGHT.md](AUTO_INLINE_HEIGHT.md) keeps

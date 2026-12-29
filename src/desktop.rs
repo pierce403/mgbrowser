@@ -2512,23 +2512,13 @@ pub fn run_with_data_dir(
                     }
                     Err(error) => format!("Download failed: {error}"),
                 };
-                if let Some(app) = desktop.space.get_mut(id) {
-                    app.complete_download(
-                        pending.id,
-                        result.map(|path| path.display().to_string()),
-                    );
-                }
-                let list = desktop
-                    .space
-                    .get(id)
-                    .map(|a| a.downloads().to_vec())
-                    .unwrap_or_default();
-                for (tid, app) in desktop.space.tabs_mut() {
-                    if tid != id {
-                        app.set_downloads(list.clone());
-                    }
-                    if app.page_url() == "chrome://downloads" {
-                        app.refresh_current_internal_page();
+                let app = desktop.space.get_mut(id).unwrap();
+                app.complete_download(pending.id, result.map(|path| path.display().to_string()));
+                if let Some(done) = app.downloads().iter().find(|d| d.id == pending.id).cloned() {
+                    for (tid, other) in desktop.space.tabs_mut() {
+                        if tid != id {
+                            other.merge_download(done.clone());
+                        }
                     }
                 }
                 desktop.notify(message);
