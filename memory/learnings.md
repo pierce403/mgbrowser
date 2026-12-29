@@ -519,3 +519,6 @@
 - A CDP screenshot can come from an inactive tab. To test tab
   activation, also compare native pixels and title against the
   requested page and check which window received input focus.
+- An HTTP fixture can loop at EOF with a read timeout set.
+  Bound accept separately. Require the full terminator and
+  fail immediately on a zero-byte read before it arrives.
