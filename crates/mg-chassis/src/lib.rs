@@ -21,7 +21,9 @@ mod theme;
 pub use cdp_browser::{
     BrowserCdp, DownloadBehaviorConfig, TargetAction, TargetOutcome, TargetRequest,
 };
-pub use clipboard::{ClipboardUpdate, MAX_CLIPBOARD_BYTES, PasteRequest, PasteSource};
+pub use clipboard::{
+    ClipboardUpdate, MAX_CLIPBOARD_BYTES, PasteDestination, PasteRequest, PasteSource,
+};
 pub use initial_load::{InitialScriptFailure, InitialScriptOutcome, InitialScriptStatus};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -251,6 +253,7 @@ enum Focus {
     ConsoleInput,
     DevToolsField(devtools::FieldKind),
 }
+
 struct Loaded {
     generation: u64,
     document: Option<Document>,
@@ -2975,9 +2978,7 @@ impl Browser {
                             });
                             self.history_at = self.history.len() - 1;
                             self.page_url = url.clone();
-                            self.address = url;
-                            self.selection.address_cursor = self.address.len();
-                            self.selection.address_anchor = None;
+                            self.sync_history_address(url);
                             self.dirty = true;
                         }
                     }
@@ -3004,9 +3005,7 @@ impl Browser {
                                 };
                             }
                             self.page_url = url.clone();
-                            self.address = url;
-                            self.selection.address_cursor = self.address.len();
-                            self.selection.address_anchor = None;
+                            self.sync_history_address(url);
                             self.dirty = true;
                         }
                     }
@@ -3074,9 +3073,7 @@ impl Browser {
         {
             self.history_at = target_idx;
             self.page_url = target_url.clone();
-            self.address = target_url.clone();
-            self.selection.address_cursor = self.address.len();
-            self.selection.address_anchor = None;
+            self.sync_history_address(target_url.clone());
             let history_length = self.history.len();
             self.enqueue_platform_command(scripts::PlatformCommand::HistoryTraverse {
                 url: target_url,
@@ -8079,13 +8076,8 @@ impl Browser {
                     }
                 }
                 clipboard::DragTarget::DevToolsField { kind, .. } => {
-                    let anc = self
-                        .devtools
-                        .field_anchor
-                        .filter(|(k, _)| *k == kind)
-                        .map(|(_, a)| a);
                     let out = {
-                        let (buf, cur, _) = self.field_state_mut(kind);
+                        let (buf, cur, anc) = self.devtools_selection(kind);
                         clipboard::normalized_range(buf, *cur, anc)
                             .map(|(b0, b1)| buf[b0..b1].to_owned())
                     };
@@ -8144,6 +8136,7 @@ impl Browser {
             }
         }
     }
+
     pub fn handle_key(&mut self, key: Key, ctrl: bool, shift: bool, alt: bool) {
         let sym = match key {
             Key::Escape => 0xff1b,

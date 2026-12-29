@@ -1764,7 +1764,9 @@ impl BrowserCdp {
         } else {
             None
         };
+        let before = app.paste_destination();
         let result = self.dispatch_page(app, &target, &route, command.browser, method, &params);
+        app.after_protocol_input(before);
         match result {
             Ok(result) if method == "Page.navigate" => {
                 if result.get("errorText").is_some() || !app.loading {
@@ -4944,6 +4946,36 @@ mod tests {
         assert!(app.values.get(&node).is_none());
         assert!(cdp.scopes.is_empty());
     }
+    #[test]
+    fn queued_paste_does_not_survive_a_protocol_focus_round_trip() {
+        let mut app = fixture();
+        app.document = document::parse("<input name=q><input id=b>", "http://localhost/");
+        app.set_host_clipboard_enabled(true);
+        let first = input(&app).1;
+        let other = app.node_id(app.document.query_selector(0, "#b").unwrap().unwrap());
+        let mut cdp = BrowserCdp::bind(0).unwrap();
+        cdp.tick_pages(&mut [(TARGET, &mut app)]).unwrap();
+        let mut socket = wire(&cdp, "/devtools/page/page-1");
+        for (id, target) in [(1, first), (2, other), (3, first)] {
+            let reply = rpc_pages(
+                &mut cdp,
+                &mut [(TARGET, &mut app)],
+                &mut socket,
+                id,
+                "DOM.focus",
+                json!({"nodeId":target}),
+                None,
+            );
+            assert_eq!(reply["result"], json!({}), "{reply}");
+            if id == 1 {
+                app.paste_from_source(crate::PasteSource::Clipboard, false);
+            }
+        }
+        assert!(app.take_paste_request().is_none());
+        app.paste_from_source(crate::PasteSource::Clipboard, false);
+        assert!(app.take_paste_request().is_some());
+    }
+
     #[test]
     fn input_is_atomic_bounded_and_raw_key_does_not_duplicate_char() {
         let mut app = fixture();

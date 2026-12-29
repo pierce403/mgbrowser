@@ -25,6 +25,20 @@ pub struct PasteRequest {
     pub and_go: bool,
 }
 
+/// Opaque identity for a native paste on the originating browser.
+/// Contains positions and versions only, never document or selection text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PasteDestination {
+    focus: Focus,
+    generation: u64,
+    revision: u64,
+    caret: (usize, Option<usize>),
+    length: usize,
+    input: Option<(Option<usize>, u64, u64)>,
+    select_all: bool,
+    editable: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DocTextRun {
     pub node: usize,
@@ -104,7 +118,8 @@ pub(crate) struct SelectionState {
     pub clipboard_buffer: String,
     pub primary_buffer: String,
     pub pending_update: ClipboardUpdate,
-    pub pending_paste: Option<PasteRequest>,
+    pending_paste: Option<(PasteRequest, PasteDestination)>,
+    paste_revision: u64,
     pub address_cursor: usize,
     pub address_anchor: Option<usize>,
     pub input_node: Option<usize>,
@@ -410,7 +425,87 @@ impl Browser {
 
     /// Take a pending inbound paste request for the windowing host to fulfill.
     pub fn take_paste_request(&mut self) -> Option<PasteRequest> {
-        self.selection.pending_paste.take()
+        let (req, destination) = self.selection.pending_paste.take()?;
+        (destination == self.paste_destination()).then_some(req)
+    }
+
+    pub(crate) fn devtools_selection(
+        &mut self,
+        kind: devtools::FieldKind,
+    ) -> (&mut String, &mut usize, Option<usize>) {
+        let anchor = self
+            .devtools
+            .field_anchor
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, a)| a);
+        let (buf, cur, _) = self.field_state_mut(kind);
+        (buf, cur, anchor)
+    }
+
+    /// Compare with the destination captured when the host took the request.
+    pub fn paste_destination(&mut self) -> PasteDestination {
+        let mut input = None;
+        let mut select_all = false;
+        let (cursor, anchor, length) = match self.focus {
+            Focus::Address => {
+                select_all = self.select_all && !self.address.is_empty();
+                (
+                    self.selection.address_cursor,
+                    self.selection.address_anchor,
+                    self.address.len(),
+                )
+            }
+            Focus::Input(_) => {
+                select_all = self.select_all;
+                input = Some((self.selection.input_node, self.dom_epoch, self.next_edit));
+                (self.selection.input_cursor, self.selection.input_anchor, 0)
+            }
+            Focus::FindInput => (self.find.cursor, self.find.anchor, self.find.query.len()),
+            Focus::ConsoleInput => (
+                self.devtools.console_cursor,
+                self.devtools.console_anchor,
+                self.devtools.console_input.len(),
+            ),
+            Focus::DevToolsField(kind) => {
+                let (buf, cur, anchor) = self.devtools_selection(kind);
+                (*cur, anchor, buf.len())
+            }
+            _ => (0, None, 0),
+        };
+        PasteDestination {
+            focus: self.focus,
+            generation: self.generation,
+            revision: self.selection.paste_revision,
+            caret: (cursor, anchor),
+            length,
+            input,
+            select_all,
+            editable: self.focus_is_editable(),
+        }
+    }
+
+    pub(crate) fn sync_history_address(&mut self, url: String) {
+        if self.focus == Focus::Address && self.address != url {
+            self.selection.paste_revision = self.selection.paste_revision.wrapping_add(1);
+        }
+        self.address = url;
+        self.selection.address_cursor = self.address.len();
+        self.selection.address_anchor = None;
+    }
+
+    // The host may see many commands in one tick. Invalidate an older
+    // transfer even if the next command restores the original focus.
+    pub(crate) fn after_protocol_input(&mut self, before: PasteDestination) {
+        let after = self.paste_destination();
+        if before != after {
+            self.selection.paste_revision = self.selection.paste_revision.wrapping_add(1);
+            // A command can close the menu and start a paste itself.
+            if let Some((_, target)) = &mut self.selection.pending_paste
+                && *target == after
+            {
+                target.revision = self.selection.paste_revision;
+            }
+        }
     }
 
     /// Most recent text written to `CLIPBOARD` by this browser instance.
@@ -461,7 +556,8 @@ impl Browser {
             return;
         }
         if self.selection.host_clipboard_enabled {
-            self.selection.pending_paste = Some(PasteRequest { source, and_go });
+            self.selection.pending_paste =
+                Some((PasteRequest { source, and_go }, self.paste_destination()));
         } else {
             let text = match source {
                 PasteSource::Clipboard => self.selection.clipboard_buffer.clone(),
@@ -838,13 +934,8 @@ impl Browser {
                     return None;
                 }
                 Focus::DevToolsField(kind) => {
-                    let anc = self
-                        .devtools
-                        .field_anchor
-                        .filter(|(k, _)| *k == kind)
-                        .map(|(_, a)| a);
                     let out = {
-                        let (buf, cur, _) = self.field_state_mut(kind);
+                        let (buf, cur, anc) = self.devtools_selection(kind);
                         let c = *cur;
                         normalized_range(buf, c, anc).map(|(b0, b1)| buf[b0..b1].to_owned())
                     }?;
@@ -927,13 +1018,8 @@ impl Browser {
                     return Some(out);
                 }
                 Focus::DevToolsField(kind) => {
-                    let anc = self
-                        .devtools
-                        .field_anchor
-                        .filter(|(k, _)| *k == kind)
-                        .map(|(_, a)| a);
                     let out = {
-                        let (buf, cur, _) = self.field_state_mut(kind);
+                        let (buf, cur, anc) = self.devtools_selection(kind);
                         let (b0, b1) = normalized_range(buf, *cur, anc)?;
                         let out = buf[b0..b1].to_owned();
                         buf.drain(b0..b1);

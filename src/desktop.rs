@@ -21,6 +21,8 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
+type PasteTarget = (TabId, mg_chassis::PasteDestination);
+
 pub struct Options {
     pub initial: String,
     pub has_initial_url: bool,
@@ -363,6 +365,46 @@ impl Desktop {
             self.cancel_input();
         }
         self.space.focus_pane(pane)
+    }
+
+    fn queue_clipboard(
+        &mut self,
+        conn: &RustConnection,
+        clipboard: &mut platform::clipboard::X11Clipboard<PasteTarget>,
+    ) -> Result<(), Box<dyn Error>> {
+        let active = self.space.active_tab();
+        for (id, app) in self.space.tabs_mut() {
+            if let Some(update) = app.take_clipboard_update() {
+                clipboard.apply_update(conn, update)?;
+            }
+            if let Some(req) = app.take_paste_request()
+                && Some(id) == active
+                && let Some((_, text, and_go)) =
+                    clipboard.queue_paste(conn, (id, app.paste_destination()), req)?
+            {
+                app.complete_paste(&text, and_go);
+            }
+        }
+        Ok(())
+    }
+
+    fn accepts_paste(&mut self, (tab, destination): PasteTarget) -> bool {
+        self.space.active_tab() == Some(tab)
+            && self
+                .space
+                .get_mut(tab)
+                .is_some_and(|app| app.paste_destination() == destination)
+    }
+
+    fn deliver_paste(&mut self, result: Option<(PasteTarget, String, bool)>) {
+        if let Some((target, text, and_go)) = result
+            && self.accepts_paste(target)
+        {
+            self.space
+                .get_mut(target.0)
+                .unwrap()
+                .complete_paste(&text, and_go);
+        }
     }
 
     fn cancel_drag(&mut self, conn: &RustConnection) -> Result<(), Box<dyn Error>> {
@@ -2070,7 +2112,8 @@ pub fn run_with_data_dir(
         format!("Cannot open X11 display: {error}. Run inside an X11 or XWayland desktop with DISPLAY set.")
     })?;
     let screen = &conn.setup().roots[screen_num];
-    let mut x11_clipboard = platform::clipboard::X11Clipboard::<TabId>::new(&conn, screen.root)?;
+    let mut x11_clipboard =
+        platform::clipboard::X11Clipboard::<PasteTarget>::new(&conn, screen.root)?;
     app.set_host_clipboard_enabled(true);
     let system_scale = platform::scaling::read_scale(&conn, screen_num).unwrap_or(100);
     app.set_system_scale(system_scale);
@@ -2257,9 +2300,17 @@ pub fn run_with_data_dir(
             if let Some(storage) = clear {
                 break Some(desktop.clear_saved_data(storage, &history, &session_store));
             }
+            // Recheck between events, even if the same tab gains focus again.
+            if x11_clipboard
+                .paste_target()
+                .is_some_and(|target| !desktop.accepts_paste(target))
+            {
+                x11_clipboard.cancel_paste(&conn)?;
+            }
             let Some(event) = conn.poll_for_event()? else {
                 break None;
             };
+            let mut clipboard_input = false;
             match event {
                 Event::Expose(e) => {
                     if let Some(id) = desktop.window_id(e.window) {
@@ -2282,12 +2333,14 @@ pub fn run_with_data_dir(
                 Event::ButtonPress(e) => {
                     x11_clipboard.note_timestamp(e.time);
                     if let Some(id) = desktop.window_id(e.event) {
+                        clipboard_input = true;
                         desktop.press(id, e, &conn, &bookmarks)?;
                     }
                 }
                 Event::ButtonRelease(e) => {
                     x11_clipboard.note_timestamp(e.time);
                     if let Some(id) = desktop.window_id(e.event) {
+                        clipboard_input = true;
                         desktop.release(id, e, &conn, &atoms, screen_num)?;
                     }
                 }
@@ -2311,6 +2364,7 @@ pub fn run_with_data_dir(
                             sym = *mapping.keysyms.get(base).unwrap_or(&0);
                         }
                         if let Some(key) = platform::translate_keysym(sym) {
+                            clipboard_input = true;
                             desktop.key(
                                 id, key, ctrl, shift, alt, &conn, &bookmarks, &atoms, screen_num,
                             )?;
@@ -2324,20 +2378,10 @@ pub fn run_with_data_dir(
                     x11_clipboard.handle_selection_clear(e);
                 }
                 Event::SelectionNotify(e) => {
-                    if let Some((tab, text, and_go)) =
-                        x11_clipboard.handle_selection_notify(&conn, e)?
-                        && let Some(app) = desktop.space.get_mut(tab)
-                    {
-                        app.complete_paste(&text, and_go);
-                    }
+                    desktop.deliver_paste(x11_clipboard.handle_selection_notify(&conn, e)?);
                 }
                 Event::PropertyNotify(e) => {
-                    if let Some((tab, text, and_go)) =
-                        x11_clipboard.handle_property_notify(&conn, e)?
-                        && let Some(app) = desktop.space.get_mut(tab)
-                    {
-                        app.complete_paste(&text, and_go);
-                    }
+                    desktop.deliver_paste(x11_clipboard.handle_property_notify(&conn, e)?);
                 }
                 Event::ClientMessage(e) if e.data.as_data32()[0] == close => {
                     if let Some(id) = desktop.window_id(e.window) {
@@ -2356,6 +2400,9 @@ pub fn run_with_data_dir(
                 }
                 _ => {}
             }
+            if clipboard_input {
+                desktop.queue_clipboard(&conn, &mut x11_clipboard)?;
+            }
             if desktop.space.is_empty() {
                 return Ok(());
             }
@@ -2364,19 +2411,8 @@ pub fn run_with_data_dir(
             app.poll();
         }
         x11_clipboard.expire_stale(&conn, Instant::now())?;
-        let clip_tabs = desktop.space.tabs().map(|(id, _)| id).collect::<Vec<_>>();
-        for id in clip_tabs {
-            if let Some(update) = desktop.space.get_mut(id).unwrap().take_clipboard_update() {
-                x11_clipboard.apply_update(&conn, update)?;
-            }
-            if let Some(req) = desktop.space.get_mut(id).unwrap().take_paste_request()
-                && let Some((target_tab, text, and_go)) =
-                    x11_clipboard.request_paste(&conn, id, req)?
-                && let Some(app) = desktop.space.get_mut(target_tab)
-            {
-                app.complete_paste(&text, and_go);
-            }
-        }
+        desktop.queue_clipboard(&conn, &mut x11_clipboard)?;
+        desktop.deliver_paste(x11_clipboard.start_queued_paste(&conn)?);
         let ids = desktop.space.tabs().map(|(id, _)| id).collect::<Vec<_>>();
         for id in ids {
             if let Some(req) = desktop
@@ -2754,6 +2790,7 @@ pub fn run_with_data_dir(
             {
                 return Ok(());
             }
+            desktop.queue_clipboard(&conn, &mut x11_clipboard)?;
         }
         if let Some(message) = clear_notice {
             desktop.notify(message);

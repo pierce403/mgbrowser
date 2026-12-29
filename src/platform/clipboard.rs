@@ -51,6 +51,7 @@ pub struct X11Clipboard<T> {
     primary_text: Option<String>,
     owns_clipboard: bool,
     owns_primary: bool,
+    queued: Option<(T, PasteRequest, Timestamp)>,
     pending: Option<PendingPaste<T>>,
 }
 
@@ -108,6 +109,7 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
             primary_text: None,
             owns_clipboard: false,
             owns_primary: false,
+            queued: None,
             pending: None,
         })
     }
@@ -201,26 +203,56 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         target: T,
         req: PasteRequest,
     ) -> Result<Option<(T, String, bool)>, Box<dyn Error>> {
-        // Supersede an in-flight transfer even on a local hit or no owner.
+        if let Some(local) = self.queue_paste(conn, target, req)? {
+            return Ok(Some(local));
+        }
+        self.start_queued_paste(conn)
+    }
+
+    pub(crate) fn paste_target(&self) -> Option<T> {
+        self.queued
+            .map(|r| r.0)
+            .or_else(|| self.pending.as_ref().map(|p| p.target))
+    }
+
+    pub(crate) fn cancel_paste<C: Connection>(&mut self, conn: &C) -> Result<(), Box<dyn Error>> {
+        self.queued = None;
         self.finish_request(conn)?;
-        let (selection, owned_text) = match req.source {
-            PasteSource::Clipboard => (
-                self.clipboard,
-                self.owns_clipboard
-                    .then_some(self.clipboard_text.as_ref())
-                    .flatten(),
-            ),
-            PasteSource::Primary => (
-                self.primary,
-                self.owns_primary
-                    .then_some(self.primary_text.as_ref())
-                    .flatten(),
-            ),
+        Ok(())
+    }
+
+    // Resolve owned text while handling the native event. Defer the
+    // single external conversion until the event queue has drained.
+    pub(crate) fn queue_paste<C: Connection>(
+        &mut self,
+        conn: &C,
+        target: T,
+        req: PasteRequest,
+    ) -> Result<Option<(T, String, bool)>, Box<dyn Error>> {
+        self.cancel_paste(conn)?;
+        let local = match req.source {
+            PasteSource::Clipboard if self.owns_clipboard => self.clipboard_text.as_ref(),
+            PasteSource::Primary if self.owns_primary => self.primary_text.as_ref(),
+            _ => None,
         };
-        if let Some(text) = owned_text {
+        if let Some(text) = local {
             return Ok(Some((target, text.clone(), req.and_go)));
         }
+        self.queued = Some((target, req, self.last_timestamp));
+        Ok(None)
+    }
 
+    pub(crate) fn start_queued_paste<C: Connection>(
+        &mut self,
+        conn: &C,
+    ) -> Result<Option<(T, String, bool)>, Box<dyn Error>> {
+        let Some((target, req, time)) = self.queued.take() else {
+            return Ok(None);
+        };
+        let selection = match req.source {
+            PasteSource::Clipboard => self.clipboard,
+            PasteSource::Primary => self.primary,
+        };
         let owner = conn.get_selection_owner(selection)?.reply()?.owner;
         if owner == x11rb::NONE {
             return Ok(None);
@@ -236,17 +268,11 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         // Requests can share the same timestamp, selection and property.
         // Only the latest reply window stays live, including for INCR.
         let requestor = selection_window(conn, self.window)?;
-        conn.convert_selection(
-            requestor,
-            selection,
-            self.utf8_string,
-            self.data_prop,
-            self.last_timestamp,
-        )?;
+        conn.convert_selection(requestor, selection, self.utf8_string, self.data_prop, time)?;
         conn.flush()?;
         self.pending = Some(PendingPaste {
             requestor,
-            time: self.last_timestamp,
+            time,
             target,
             and_go: req.and_go,
             selection,

@@ -218,7 +218,9 @@ root child window, paired with mouse drag/double-click text selection, keyboard
 range editing, context-menu clipboard actions, and middle-click `PRIMARY` paste
 across DevTools Console logs/errors/REPL, all six DevTools panels and inputs, the
 Address bar, HTML `<input>` controls (blocking `Cut`/`Copy`/`PRIMARY` export on
-`<input type="password">`), and read-only web page prose. Plain text up to 256 KiB;
+`<input type="password">`), and read-only web page prose.
+The native host [orders local pastes and checks the destination of delayed replies](docs/RUNNING.md#clipboard-timing).
+Plain text up to 256 KiB;
 JavaScript `navigator.clipboard` / `ClipboardEvent` and rich MIME formats are not
 claimed. See [docs/RELEASE-v0.9.25.md](docs/RELEASE-v0.9.25.md).
 

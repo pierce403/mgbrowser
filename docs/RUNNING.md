@@ -22,8 +22,10 @@ The duplicate title row is removed. Alt+Left/Right navigates history;
 Ctrl+R or F5 refreshes the loaded page, ignoring unsubmitted address edits.
 Ctrl+D toggles a bookmark; Menu > Bookmarks or Ctrl+Shift+O opens the saved list.
 See [bookmarks](BOOKMARKS.md). URL selection highlights only the displayed text.
-Text editing initially supports typing, select-all, and Backspace;
-there is no clipboard or full cursor/selection editor yet.
+Use Left and Right to move the caret and hold Shift to extend a selection.
+Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes.
+Middle-click pastes the X11 primary selection into an editable field.
+See [clipboard timing](#clipboard-timing).
 
 v0.8.0 adds right-click **Inspect element**, **F12** and
 **Ctrl+Shift+I**. The native read-only Elements/Diagnostics panel shows painted
@@ -907,6 +909,14 @@ complete a newer paste or Paste and go. The browser keeps its
 selection owner window throughout. Check overlapping requests,
 timeouts and text fallback with
 `cargo test --locked -p mg-browser --test clipboard_requests`.
+
+### Clipboard timing
+
+The desktop applies text it already owns before the next keystroke.
+For an external paste, keep the same tab, document, field and selection
+while the other application supplies the text. Changing the destination
+or editing the field can cancel the transfer. Retry at the new position
+if needed. This also applies to Paste and go and to changes made with CDP.
 
 ```sh
 cargo fmt --all -- --check

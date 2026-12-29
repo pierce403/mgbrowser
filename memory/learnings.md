@@ -419,3 +419,6 @@
   A local copy of the default with no edit version can hide it.
 - Test replies held across a second paste and across expiry. Check
   both the receiving field and the lifetime of the reply window.
+- Check delayed transfers across both actual edits and keys that leave
+  the field alone. For X11 INCR wait for a property deletion before
+  writing another chunk, including when splitting a UTF-8 character.

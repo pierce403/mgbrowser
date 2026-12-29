@@ -214,3 +214,176 @@ fn an_expired_incremental_transfer_releases_its_reply_window() {
         .unwrap_err();
     assert!(matches!(err, ReplyError::X11Error(e) if e.error_kind==ErrorKind::Window));
 }
+
+#[cfg(target_os = "linux")]
+#[path = "support/paused_browser.rs"]
+mod paused_browser;
+
+#[cfg(target_os = "linux")]
+enum PasteBatch {
+    Cut,
+    DelayedEdit,
+    DelayedDelete,
+    DelayedShortcut,
+}
+
+#[cfg(target_os = "linux")]
+fn native_paste_batch(batch: PasteBatch) {
+    use x11rb::protocol::xproto::*;
+    let (_server, name) = clipboard_display();
+    let (conn, screen) = x11rb::connect(Some(&name)).unwrap();
+    let root = conn.setup().roots[screen].root;
+    let mut clip = X11Clipboard::<u8>::new(&conn, root).unwrap();
+    let (kind, expected) = match batch {
+        PasteBatch::Cut => ("queued-paste", "ab"),
+        PasteBatch::DelayedDelete => ("delayed-delete", "a"),
+        PasteBatch::DelayedEdit => ("delayed-paste", "ab"),
+        PasteBatch::DelayedShortcut => ("shortcut-paste", "alate"),
+    };
+    let mut browser = paused_browser::Instance::launch(kind, Some(&name));
+    let window: u32 = browser.wait_for(|output, pid| {
+        let (_, line) = output.split_once("WINDOW id=")?;
+        let (window, owner) = line.lines().next()?.split_once(" pid=")?;
+        (owner.parse::<u32>().ok()? == pid).then(|| window.parse().unwrap())
+    });
+    let first = conn.setup().min_keycode;
+    let map = conn
+        .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)
+        .unwrap()
+        .reply()
+        .unwrap();
+    let send = |key: u32, state| {
+        let index = map
+            .keysyms
+            .chunks(usize::from(map.keysyms_per_keycode))
+            .position(|row| row[0] == key)
+            .unwrap();
+        conn.send_event(
+            false,
+            window,
+            EventMask::KEY_PRESS,
+            KeyPressEvent {
+                response_type: KEY_PRESS_EVENT,
+                detail: first + index as u8,
+                root,
+                event: window,
+                state,
+                same_screen: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    };
+    let key = |key: u8, state| send(u32::from(key), state);
+    let ctrl = KeyButMask::CONTROL;
+    let none = KeyButMask::default();
+    let request = PasteRequest {
+        source: PasteSource::Clipboard,
+        and_go: false,
+    };
+    if !matches!(batch, PasteBatch::Cut) {
+        clip.apply_update(
+            &conn,
+            ClipboardUpdate {
+                clipboard: Some("late".into()),
+                primary: None,
+            },
+        )
+        .unwrap();
+        key(b'l', ctrl);
+        key(b'a', none);
+        if matches!(batch, PasteBatch::DelayedDelete) {
+            key(b'b', none);
+            send(0xff51, none); // Left
+        }
+        key(b'v', ctrl);
+        let pending = event(&conn, |e| match e {
+            Event::SelectionRequest(req) => Some(req),
+            _ => None,
+        });
+        // An edit supersedes the transfer. Ctrl+8 is ignored in a
+        // one-tab window, so it must leave the transfer intact.
+        browser.while_stopped(|| {
+            if matches!(batch, PasteBatch::DelayedDelete) {
+                send(0xffff, none); // Delete changes the text but leaves the caret still.
+            } else if matches!(batch, PasteBatch::DelayedEdit) {
+                key(b'b', none);
+            } else {
+                key(b'8', ctrl);
+            }
+            clip.handle_selection_request(&conn, pending).unwrap();
+            key(b'a', ctrl);
+            key(b'c', ctrl);
+        });
+        let clear = event(&conn, |e| match e {
+            Event::SelectionClear(sc) => Some(sc),
+            _ => None,
+        });
+        clip.handle_selection_clear(clear);
+    } else {
+        // Cut a, paste it, type b and copy the result within one native poll.
+        browser.while_stopped(|| {
+            key(b'l', ctrl);
+            key(b'a', none);
+            key(b'a', ctrl);
+            key(b'x', ctrl);
+            key(b'v', ctrl);
+            key(b'b', none);
+            key(b'a', ctrl);
+            key(b'c', ctrl);
+        });
+        let clipboard = conn
+            .intern_atom(false, b"CLIPBOARD")
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while conn
+            .get_selection_owner(clipboard)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner
+            == x11rb::NONE
+        {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert_eq!(clip.request_paste(&conn, 1, request).unwrap(), None);
+    let response = event(&conn, |e| match e {
+        Event::SelectionNotify(reply) => Some(reply),
+        _ => None,
+    });
+    assert_eq!(
+        clip.handle_selection_notify(&conn, response).unwrap(),
+        Some((1, expected.into(), false))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn owned_paste_precedes_the_next_key_in_a_single_native_batch() {
+    native_paste_batch(PasteBatch::Cut);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_late_external_reply_cannot_follow_a_new_edit() {
+    native_paste_batch(PasteBatch::DelayedEdit);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_ignored_shortcut_keeps_the_pending_paste() {
+    native_paste_batch(PasteBatch::DelayedShortcut);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_forward_delete_supersedes_the_pending_paste_without_moving_the_caret() {
+    native_paste_batch(PasteBatch::DelayedDelete);
+}
