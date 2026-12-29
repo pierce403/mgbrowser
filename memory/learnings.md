@@ -399,3 +399,6 @@
   the caller's two selection owners survive and test the no-display path.
 - Test explicit executable selection with another working build present.
   A missing path can otherwise produce a passing result on the wrong build.
+- Check automation test refactors by expanding request builders
+  and comparing owner, operation, arguments, group, world and
+  edits. Match whole JavaScript literals including callbacks.
