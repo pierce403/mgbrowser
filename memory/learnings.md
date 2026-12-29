@@ -371,3 +371,6 @@
 - When a descendant overflows, compare its rectangle and the parent
   background separately. The CDP flow model encloses both, while
   the CSS layout box and the visible pixels have different roles.
+- For shared session fixtures, reconstruct every field from the
+  defaults and overrides. An absent observer differs from a present
+  observer with the explicit disabled value.

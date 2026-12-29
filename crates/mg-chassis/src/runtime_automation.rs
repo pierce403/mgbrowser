@@ -208,7 +208,7 @@ impl Browser {
 mod tests {
     use super::*;
     use crate::scripts::{ScriptSession, SessionUpdate};
-    use mg_sparkle::page_session::{ArenaSnapshot, ControlAck, EventOutcome};
+    use mg_sparkle::page_session::{ArenaSnapshot, ControlAck};
     use std::{collections::VecDeque, sync::Mutex};
 
     #[derive(Default)]
@@ -341,24 +341,11 @@ mod tests {
                 snapshot: Some(ArenaSnapshot {
                     nodes: app.document.nodes.clone(),
                 }),
-                outcome: EventOutcome::default(),
-                default_action: DefaultAction::None,
-                navigation: None,
-                errors: vec![],
-                scripts_executed: 0,
-                allocations: None,
                 boa: Some(mg_butane::modern::Engine::new().unwrap().report()),
-                state: RealmState::Ready,
                 acknowledgements: edits,
-                task_wake: None,
                 lifecycle: app.lifecycle,
                 observer: Some(mg_sparkle::page_session::observer::ObserverReply::Disabled),
-                local_storage_ops: vec![],
-                session_storage_ops: vec![],
-                cookie_writes: vec![],
-                history_ops: vec![],
-                fetch_requests: vec![],
-                scroll_request: None,
+                ..crate::test_session_reply(RealmState::Ready)
             }),
         }
     }

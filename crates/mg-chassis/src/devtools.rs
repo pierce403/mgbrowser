@@ -7445,26 +7445,9 @@ mod tests {
     fn script_errors_worker_failures_and_network_timings_populate_console_and_network_tabs() {
         let mut app = fixture();
         let reply = SessionReply {
-            revision: 0,
-            snapshot: None,
-            outcome: Default::default(),
-            default_action: DefaultAction::None,
-            navigation: None,
             errors: vec!["TypeError: cannot read property of undefined".into()],
             scripts_executed: 1,
-            allocations: None,
-            boa: None,
-            state: RealmState::Closed,
-            acknowledgements: vec![],
-            task_wake: None,
-            lifecycle: None,
-            observer: None,
-            local_storage_ops: vec![],
-            session_storage_ops: vec![],
-            cookie_writes: vec![],
-            history_ops: vec![],
-            fetch_requests: vec![],
-            scroll_request: None,
+            ..crate::test_session_reply(RealmState::Closed)
         };
         app.script_summary(&reply);
         app.block_session("Session expired");
@@ -7758,26 +7741,9 @@ mod tests {
             cumulative_limit_bytes: mg_butane::modern::WORKER_CUMULATIVE_LIMIT,
         });
         let reply = SessionReply {
-            revision: 0,
-            snapshot: None,
-            outcome: Default::default(),
-            default_action: DefaultAction::None,
-            navigation: None,
-            errors: vec![],
             scripts_executed: 1,
-            allocations: None,
             boa: Some(report),
-            state: RealmState::Ready,
-            acknowledgements: vec![],
-            task_wake: None,
-            lifecycle: None,
-            observer: None,
-            local_storage_ops: vec![],
-            session_storage_ops: vec![],
-            cookie_writes: vec![],
-            history_ops: vec![],
-            fetch_requests: vec![],
-            scroll_request: None,
+            ..crate::test_session_reply(RealmState::Ready)
         };
         app.script_summary(&reply);
         assert!(app.performance_profile().worker_allocation_recorded);

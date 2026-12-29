@@ -1,7 +1,7 @@
 //! Independent parent coordination controls; no browser process or network.
 use super::*;
 use crate::scripts::{ScriptSession, SessionUpdate};
-use mg_sparkle::page_session::{ArenaSnapshot, ControlAck, EventOutcome};
+use mg_sparkle::page_session::{ArenaSnapshot, ControlAck};
 use std::{collections::VecDeque, sync::Mutex};
 
 #[derive(Default)]
@@ -99,24 +99,11 @@ fn reply(app: &Browser, wake: Option<TaskWake>) -> SessionReply {
         snapshot: Some(ArenaSnapshot {
             nodes: app.document.nodes.clone(),
         }),
-        outcome: EventOutcome::default(),
-        default_action: DefaultAction::None,
-        navigation: None,
-        errors: vec![],
-        scripts_executed: 0,
-        allocations: None,
         boa: Some(report),
-        state: RealmState::Ready,
-        acknowledgements: vec![],
         task_wake: wake,
         lifecycle: app.lifecycle,
         observer: Some(mg_sparkle::page_session::observer::ObserverReply::Disabled),
-        local_storage_ops: vec![],
-        session_storage_ops: vec![],
-        cookie_writes: vec![],
-        history_ops: vec![],
-        fetch_requests: vec![],
-        scroll_request: None,
+        ..crate::test_session_reply(RealmState::Ready)
     }
 }
 fn complete(app: &Browser, state: &Arc<Mutex<State>>, reply: SessionReply) {

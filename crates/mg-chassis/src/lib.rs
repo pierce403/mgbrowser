@@ -6655,32 +6655,14 @@ mod tests {
             Ok(ScriptLoad {
                 session: None,
                 reply: SessionReply {
-                    revision: 0,
-                    snapshot: None,
-                    outcome: Default::default(),
-                    default_action: DefaultAction::None,
-                    state: RealmState::Closed,
-                    acknowledgements: vec![],
                     navigation: Some("https://example.test/unwanted".into()),
                     errors: vec!["Rejected source".into()],
-                    scripts_executed: 0,
-                    allocations: None,
-                    boa: None,
-                    task_wake: None,
-                    lifecycle: None,
-                    observer: None,
-                    local_storage_ops: vec![],
-                    session_storage_ops: vec![],
-                    cookie_writes: vec![],
-                    history_ops: vec![],
-                    fetch_requests: vec![],
-                    scroll_request: None,
+                    ..crate::test_session_reply(RealmState::Closed)
                 },
             }),
             Ok(ScriptLoad {
                 session: None,
                 reply: SessionReply {
-                    revision: 0,
                     snapshot: Some(mg_sparkle::page_session::ArenaSnapshot {
                         nodes: document::parse(
                             "<p>Do not apply invalid diagnostics</p>",
@@ -6688,24 +6670,9 @@ mod tests {
                         )
                         .nodes,
                     }),
-                    outcome: Default::default(),
-                    default_action: DefaultAction::None,
-                    state: RealmState::Ready,
-                    acknowledgements: vec![],
                     navigation: Some("https://example.test/unwanted".into()),
-                    errors: vec![],
-                    scripts_executed: 0,
                     allocations: Some(invalid_report),
-                    boa: None,
-                    task_wake: None,
-                    lifecycle: None,
-                    observer: None,
-                    local_storage_ops: vec![],
-                    session_storage_ops: vec![],
-                    cookie_writes: vec![],
-                    history_ops: vec![],
-                    fetch_requests: vec![],
-                    scroll_request: None,
+                    ..crate::test_session_reply(RealmState::Ready)
                 },
             }),
             Err("Worker deadline".into()),
@@ -6786,31 +6753,18 @@ mod tests {
                 script: Some(Ok(ScriptLoad {
                     session: Some(Box::new(CancelProbe(state.clone()))),
                     reply: SessionReply {
-                        revision: 0,
                         snapshot: Some(mg_sparkle::page_session::ArenaSnapshot {
                             nodes: scripted_nodes,
                         }),
-                        outcome: Default::default(),
-                        default_action: DefaultAction::None,
-                        state: RealmState::Fatal,
-                        acknowledgements: vec![],
-                        navigation: None,
                         errors: vec!["EngineLimit: Boa engine runtime limit reached".into()],
                         scripts_executed: 1,
-                        allocations: None,
                         boa: Some(boa_report),
-                        task_wake: None,
                         lifecycle: Some(mg_sparkle::page_session::LifecycleProgress {
                             phase: LifecyclePhase::Initializing,
                             initial_failure: true,
                         }),
                         observer: Some(mg_sparkle::page_session::observer::ObserverReply::Disabled),
-                        local_storage_ops: vec![],
-                        session_storage_ops: vec![],
-                        cookie_writes: vec![],
-                        history_ops: vec![],
-                        fetch_requests: vec![],
-                        scroll_request: None,
+                        ..crate::test_session_reply(RealmState::Fatal)
                     },
                 })),
                 document: None,
@@ -6875,29 +6829,13 @@ mod tests {
                 script: Some(Ok(ScriptLoad {
                     session: None,
                     reply: SessionReply {
-                        revision: 0,
                         snapshot: Some(mg_sparkle::page_session::ArenaSnapshot {
                             nodes: document::parse("<title>Stale</title>", "https://example.test/")
                                 .nodes,
                         }),
-                        outcome: Default::default(),
-                        default_action: DefaultAction::None,
-                        state: RealmState::Ready,
-                        acknowledgements: vec![],
                         navigation: Some("https://example.test/unwanted".into()),
-                        errors: vec![],
                         scripts_executed: 1,
-                        allocations: None,
-                        boa: None,
-                        task_wake: None,
-                        lifecycle: None,
-                        observer: None,
-                        local_storage_ops: vec![],
-                        session_storage_ops: vec![],
-                        cookie_writes: vec![],
-                        history_ops: vec![],
-                        fetch_requests: vec![],
-                        scroll_request: None,
+                        ..crate::test_session_reply(RealmState::Ready)
                     },
                 })),
                 result: Ok(net::Response {
@@ -8302,6 +8240,32 @@ fn resample_bilinear_into(
                 >> 16;
             dst_pixels[row_dst + dx] = (r.min(255) << 16) | (g.min(255) << 8) | b.min(255);
         }
+    }
+}
+
+#[cfg(test)]
+fn test_session_reply(state: RealmState) -> SessionReply {
+    SessionReply {
+        revision: 0,
+        snapshot: None,
+        outcome: Default::default(),
+        default_action: DefaultAction::None,
+        navigation: None,
+        errors: vec![],
+        scripts_executed: 0,
+        allocations: None,
+        boa: None,
+        state,
+        acknowledgements: vec![],
+        task_wake: None,
+        lifecycle: None,
+        observer: None,
+        local_storage_ops: vec![],
+        session_storage_ops: vec![],
+        cookie_writes: vec![],
+        history_ops: vec![],
+        fetch_requests: vec![],
+        scroll_request: None,
     }
 }
 

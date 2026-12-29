@@ -5354,8 +5354,8 @@ mod tests {
             scripts::{ScriptRuntime, ScriptSession, SessionUpdate, SourceWireMode},
         };
         use mg_sparkle::page_session::{
-            ArenaSnapshot, DefaultAction, EventOutcome, LifecyclePhase, LifecycleProgress,
-            RealmState, SessionInput, SessionReply,
+            ArenaSnapshot, LifecyclePhase, LifecycleProgress, RealmState, SessionInput,
+            SessionReply,
         };
         use std::sync::{Arc, Mutex};
 
@@ -5455,32 +5455,19 @@ mod tests {
             Some(Ok(ScriptLoad {
                 session: Some(Box::new(Session(state.clone()))),
                 reply: SessionReply {
-                    revision: 0,
                     snapshot: Some(ArenaSnapshot {
                         nodes: document::parse(html, url).nodes,
                     }),
-                    outcome: EventOutcome::default(),
-                    default_action: DefaultAction::None,
-                    navigation: None,
                     errors: vec!["Owned fuel exhaustion".into()],
-                    scripts_executed: 0,
                     allocations,
                     boa,
-                    state: RealmState::Fatal,
-                    acknowledgements: Vec::new(),
-                    task_wake: None,
                     lifecycle: (!legacy).then_some(LifecycleProgress {
                         phase: LifecyclePhase::Initializing,
                         initial_failure: true,
                     }),
                     observer: (!legacy)
                         .then_some(mg_sparkle::page_session::observer::ObserverReply::Disabled),
-                    local_storage_ops: Vec::new(),
-                    session_storage_ops: Vec::new(),
-                    cookie_writes: Vec::new(),
-                    history_ops: Vec::new(),
-                    fetch_requests: Vec::new(),
-                    scroll_request: None,
+                    ..crate::test_session_reply(RealmState::Fatal)
                 },
             }))
         } else if case == "legacy-worker" {
