@@ -560,3 +560,6 @@
   replay. An update that fits the current map may cross an
   earlier removal or depend on space released later. Verify the
   original page, host replay and the next page.
+- For a keyboard reopen test, wait for the native title as well
+  as the tab count. A new blank tab and a restored page both
+  increase the count by one.
