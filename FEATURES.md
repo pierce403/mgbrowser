@@ -198,7 +198,8 @@ match counter, active/inactive highlights, and scroll-into-view; persistent
 user-local `history.json` in the [selected profile](docs/RUNNING.md#choosing-a-profile-directory)
 or the default configuration directory (`O_NOFOLLOW`, `0o600`,
 advisory `flock`, up to 512 distinct URLs, newest first, within 2 MiB
-of serialized history, `Ctrl+H`) and Clear Browsing Data
+of serialized [history](docs/RUNNING.md#browsing-history), `Ctrl+H`,
+prior titles retained on untitled revisits) and Clear Browsing Data
 ([`Ctrl+Shift+Delete`](docs/RUNNING.md#clearing-saved-browsing-data)
 with per-store failure reporting), pure-Rust file downloads (`Content-Disposition:
 attachment`, `<a download>`, `Save link as...`, [`Ctrl+S` Save Page](docs/RUNNING.md#downloads-in-multiple-tabs), `Ctrl+J`,

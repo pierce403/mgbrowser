@@ -15,6 +15,10 @@ pub struct HistoryEntry {
 
 impl HistoryEntry {
     pub fn new(url: &str, title: &str, timestamp_secs: u64, visits: u32) -> Result<Self, String> {
+        Ok(Self::validated(url, title, timestamp_secs, visits)?.with_previous(None))
+    }
+
+    fn validated(url: &str, title: &str, timestamp_secs: u64, visits: u32) -> Result<Self, String> {
         if url.len() > 8191 || url.chars().any(char::is_control) {
             return Err("History URL is too long or contains control characters".into());
         }
@@ -27,22 +31,27 @@ impl HistoryEntry {
         {
             return Err("History requires a credential-free HTTP(S) URL".into());
         }
-        let clean_title: String = title
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(128)
-            .collect();
-        let canonical = String::from(parsed);
         Ok(Self {
-            title: if clean_title.trim().is_empty() {
-                canonical.clone()
-            } else {
-                clean_title
-            },
-            url: canonical,
+            url: parsed.into(),
+            title: title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(128)
+                .collect(),
             timestamp_secs,
             visits: visits.max(1),
         })
+    }
+
+    fn with_previous(mut self, previous: Option<Self>) -> Self {
+        if let Some(prev) = &previous {
+            self.timestamp_secs = self.timestamp_secs.max(prev.timestamp_secs);
+            self.visits = prev.visits.saturating_add(1);
+        }
+        if self.title.trim().is_empty() {
+            self.title = previous.map_or_else(|| self.url.clone(), |prev| prev.title);
+        }
+        self
     }
 }
 
@@ -57,6 +66,21 @@ pub enum HistoryChange {
     ClearAll,
 }
 
+fn record(entries: &mut Vec<HistoryEntry>, url: &str, title: &str, timestamp: u64) -> bool {
+    let Ok(fresh) = HistoryEntry::validated(url, title, timestamp, 1) else {
+        return false;
+    };
+    let previous = entries
+        .iter()
+        .position(|e| e.url == fresh.url)
+        .map(|pos| entries.remove(pos));
+    if previous.is_none() {
+        entries.truncate(MAX_HISTORY - 1);
+    }
+    entries.insert(0, fresh.with_previous(previous));
+    true
+}
+
 /// Apply a `HistoryChange` to an in-memory most-recent-first history list.
 pub fn apply_in_memory(entries: &mut Vec<HistoryEntry>, change: &HistoryChange) {
     match change {
@@ -65,28 +89,7 @@ pub fn apply_in_memory(entries: &mut Vec<HistoryEntry>, change: &HistoryChange) 
             title,
             timestamp_secs,
         } => {
-            let Ok(fresh) = HistoryEntry::new(url, title, *timestamp_secs, 1) else {
-                return;
-            };
-            if let Some(pos) = entries.iter().position(|e| e.url == fresh.url) {
-                let prev = entries.remove(pos);
-                let updated = HistoryEntry {
-                    url: fresh.url,
-                    title: if title.trim().is_empty() {
-                        prev.title
-                    } else {
-                        fresh.title
-                    },
-                    timestamp_secs: (*timestamp_secs).max(prev.timestamp_secs),
-                    visits: prev.visits.saturating_add(1),
-                };
-                entries.insert(0, updated);
-            } else {
-                entries.insert(0, fresh);
-                if entries.len() > MAX_HISTORY {
-                    entries.truncate(MAX_HISTORY);
-                }
-            }
+            record(entries, url, title, *timestamp_secs);
         }
         HistoryChange::Remove(url) => {
             entries.retain(|e| &e.url != url);
@@ -135,19 +138,18 @@ impl crate::Browser {
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let change = HistoryChange::Record {
-            url: url.to_owned(),
-            title: title.to_owned(),
-            timestamp_secs: now_secs,
-        };
-        if HistoryEntry::new(url, title, now_secs, 1).is_ok() {
-            apply_in_memory(&mut self.browsing_history, &change);
-            if self.history_open {
-                self.list_changed();
-            }
-            if self.history_changes.len() < MAX_HISTORY {
-                self.history_changes.push(change);
-            }
+        if !record(&mut self.browsing_history, url, title, now_secs) {
+            return;
+        }
+        if self.history_open {
+            self.list_changed();
+        }
+        if self.history_changes.len() < MAX_HISTORY {
+            self.history_changes.push(HistoryChange::Record {
+                url: url.to_owned(),
+                title: title.to_owned(),
+                timestamp_secs: now_secs,
+            });
         }
     }
 }

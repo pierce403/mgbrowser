@@ -567,3 +567,6 @@
   action and field name as well as the label. An already
   open page and an open address suggestion can lag behind
   the saved preference even when a fresh page looks right.
+- A title can become blank after filtering controls or taking the
+  display prefix. Check the final title before falling back and
+  cover a real title whose text happens to equal the URL.

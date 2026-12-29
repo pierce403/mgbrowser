@@ -166,6 +166,14 @@ local storage errors. Keep a copy of any data you want to recover
 before clearing it. The next change to the open pages or local
 storage can be saved once the affected file is readable or removed.
 
+### Browsing history
+
+Press Ctrl+H or visit `chrome://history` to review saved visits.
+Revisiting an address moves it to the top and increments its
+visit count. History removes control characters from a title
+and keeps the first 128 characters. If only whitespace remains,
+it keeps the previous title or uses the address on a first visit.
+
 ### Clearing saved browsing data
 
 The History dialog's **Clear all** button requests the same profile
