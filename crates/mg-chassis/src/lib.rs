@@ -4657,6 +4657,28 @@ impl Browser {
         }
         Ok(())
     }
+    // Check before changing the selection. Only a range belonging to
+    // this field can reduce how many UTF-8 bytes the edit retains.
+    fn retained_input_bytes(&self, node: usize) -> Option<usize> {
+        let i = self.input_item(node)?;
+        let Item::Input { value, .. } = &self.document.items[i] else {
+            return None;
+        };
+        let text = self.values.get(&node).unwrap_or(value);
+        if self.select_all {
+            return Some(0);
+        }
+        if self.selection.input_node == Some(node)
+            && let Some((start, end)) = clipboard::normalized_range(
+                text,
+                self.selection.input_cursor,
+                self.selection.input_anchor,
+            )
+        {
+            return Some(text.len() - (end - start));
+        }
+        Some(text.len())
+    }
     pub fn type_text(&mut self, text: &str) {
         if self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none() {
             match self.focus {
@@ -4697,20 +4719,8 @@ impl Browser {
                 if self.next_edit == u64::MAX {
                     return;
                 }
-                let Some(val) = self.current_input_value(node) else {
+                let Some(retained) = self.retained_input_bytes(node) else {
                     return;
-                };
-                self.ensure_input_range_synced(node);
-                let (r0, r1) = clipboard::normalized_range(
-                    &val,
-                    self.selection.input_cursor,
-                    self.selection.input_anchor,
-                )
-                .unwrap_or((self.selection.input_cursor, self.selection.input_cursor));
-                let retained = if self.select_all {
-                    0
-                } else {
-                    val.len().saturating_sub(r1 - r0)
                 };
                 if retained.saturating_add(text.len()) > MAX_EDIT_BYTES {
                     return;

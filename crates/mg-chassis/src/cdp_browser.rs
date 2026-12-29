@@ -1,5 +1,5 @@
 //! CDP application semantics. Transport never mutates window state directly.
-use super::{App, Focus, Item};
+use super::{App, Focus};
 #[cfg(all(test, feature = "chrome"))]
 use super::{TOP, test_app};
 use crate::cdp::{Command, MAX_TARGETS, PageInfo, Server, target_number};
@@ -2546,18 +2546,10 @@ impl BrowserCdp {
                     keys(p, &["nodeId"])?;
                 }
                 let node = self.resolve_dom_node_index(app, target, route, p)?;
-                let item = app
-                    .document
-                    .item_nodes
-                    .iter()
-                    .enumerate()
-                    .find(|(i, n)| {
-                        **n == node && matches!(app.document.items[*i], Item::Input { .. })
-                    })
-                    .map(|(i, _)| i);
-                if let Some(item) = item {
-                    app.focus = Focus::Input(app.document.item_nodes[item]);
+                if app.input_item(node).is_some() {
+                    app.focus = Focus::Input(node);
                     app.select_all = false;
+                    app.ensure_input_range_synced(node);
                     app.dirty = true;
                     Ok(json!({}))
                 } else if auto_attached {
@@ -2960,16 +2952,8 @@ impl App {
         let Focus::Input(node) = self.focus else {
             return Err(failed("No editable page input has focus"));
         };
-        let Some(i) = self.input_item(node) else {
+        let Some(retained) = self.retained_input_bytes(node) else {
             return Err(failed("Focused input is stale"));
-        };
-        let Item::Input { value, .. } = &self.document.items[i] else {
-            unreachable!()
-        };
-        let retained = if self.select_all {
-            0
-        } else {
-            self.values.get(&node).unwrap_or(value).len()
         };
         if text.chars().any(char::is_control)
             || retained.saturating_add(text.len()) > super::MAX_EDIT_BYTES

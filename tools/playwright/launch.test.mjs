@@ -218,3 +218,92 @@ test('allowAndName reports cancellation when no download directory exists', { ti
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('keyboard replacement at the UTF-8 limit excludes only the selected bytes', { timeout: 30000 }, async () => {
+  const executablePath = await resolveExecutable();
+  const other = 'b'.repeat(8191);
+  let initial, submitted;
+  const server = createServer(async (req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    if (req.url === '/') {
+      res.end('<!doctype html><form method="post" action="/read">' +
+        '<input id="q" name="q" value="' + escapeHtml(initial) + '">' +
+        '<input id="other" name="other" value="' + other + '"><button>Send</button></form>');
+    } else if (req.method === 'POST' && req.url === '/read') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      submitted = new URLSearchParams(body);
+      res.end('<title>Received</title>');
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath, headless: true, timeout: 15000 });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    const url = 'http://127.0.0.1:' + server.address().port + '/';
+    async function submit(expected) {
+      submitted = undefined;
+      await Promise.all([
+        page.waitForURL(u => u.pathname === '/read'),
+        page.keyboard.press('Enter'),
+      ]);
+      assert.equal(submitted.get('q'), expected);
+      assert.equal(submitted.get('other'), other);
+    }
+    for (const [start, before, after] of [
+      [false, 'é', 'α'], [true, 'é', 'α'], [false, '🙂', '🙃'], [true, 'X', 'Y'],
+    ]) {
+      const rest = 'x'.repeat(8191 - Buffer.byteLength(before));
+      const value = text => start ? text + rest : rest + text;
+      initial = value(before);
+      await page.goto(url);
+      await page.keyboard.press('Tab');
+      await page.keyboard.press(start ? 'Home' : 'End');
+      await page.keyboard.press(start ? 'Shift+ArrowRight' : 'Shift+ArrowLeft');
+      // A rejected edit must also leave the selection untouched.
+      await assert.rejects(page.keyboard.insertText(after + '!'), /8191/);
+      await assert.rejects(page.keyboard.insertText('\x01'), /8191/);
+      await page.keyboard.insertText(after);
+      await submit(value(after));
+    }
+
+    // Moving focus to a second field discards the old range even if
+    // no new frame has been drawn. Focusing the same field keeps it.
+    const cdp = await page.context().newCDPSession(page);
+    initial = 'x'.repeat(8189) + 'é';
+    for (const action of ['switch', 'switch and repaint', 'stay']) {
+      await page.goto(url);
+      const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+      const query = selector => cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+      const first = await query('#q');
+      const second = await query('#other');
+      await cdp.send('DOM.focus', first);
+      await page.keyboard.press('End');
+      await page.keyboard.press('Shift+ArrowLeft');
+      if (action !== 'stay') {
+        await cdp.send('DOM.focus', second);
+        if (action === 'switch and repaint') await cdp.send('Page.captureScreenshot');
+        await assert.rejects(page.keyboard.insertText('α'), /8191/);
+      }
+      await cdp.send('DOM.focus', first);
+      if (action === 'stay') {
+        await page.keyboard.insertText('α');
+        await submit(initial.slice(0, -1) + 'α');
+      } else {
+        await assert.rejects(page.keyboard.insertText('α'), /8191/);
+        await submit(initial);
+      }
+    }
+    await cdp.detach();
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});

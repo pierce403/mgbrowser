@@ -456,3 +456,6 @@
   another blank tab. Include the default face, its bold sibling
   and a page with a downloaded font. Alternate trial order on
   each CPU and compare requests, native pixels and CDP views.
+- Verify a selection change with and without a paint between
+  focus commands. A range retained until paint can make the
+  same edit depend on whether the host requested a screenshot.
