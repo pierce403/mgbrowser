@@ -471,3 +471,6 @@
   scalars. U+FF08, U+FF09 and U+FF0D share numbers with X11
   Backspace, Tab and Return. Check submitted values as well as
   displayed glyphs and distinguish an explicit empty text field.
+- Check an X11 layout change with the browser still open. Use a
+  fresh private Xvfb, send the same keycode before and after,
+  and wait for the first key's effect before updating the map.

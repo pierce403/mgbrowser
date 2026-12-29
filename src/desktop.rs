@@ -2229,9 +2229,12 @@ pub fn run_with_data_dir(
     conn.map_window(window)?;
     conn.flush()?;
     let first = conn.setup().min_keycode;
-    let mapping = conn
-        .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)?
-        .reply()?;
+    let read_mapping = || -> Result<_, Box<dyn Error>> {
+        Ok(conn
+            .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)?
+            .reply()?)
+    };
+    let mut mapping = Some(read_mapping()?);
     eprintln!("WINDOW id={window} pid={}", std::process::id());
     if !no_startup_window || has_initial_url {
         app.navigate(initial, None, true);
@@ -2351,19 +2354,20 @@ pub fn run_with_data_dir(
                 Event::LeaveNotify(e) if e.mode == NotifyMode::NORMAL && desktop.drag.is_none() => {
                     desktop.clear_hover();
                 }
+                Event::MappingNotify(e) if e.request == Mapping::KEYBOARD => mapping = None,
                 Event::KeyPress(e) => {
                     x11_clipboard.note_timestamp(e.time);
                     if let Some(id) = desktop.window_id(e.event) {
                         let shift = e.state.contains(KeyButMask::SHIFT);
                         let ctrl = e.state.contains(KeyButMask::CONTROL);
                         let alt = e.state.contains(KeyButMask::MOD1);
-                        let base = e.detail.saturating_sub(first) as usize
-                            * mapping.keysyms_per_keycode as usize;
-                        let mut sym = *mapping.keysyms.get(base + usize::from(shift)).unwrap_or(&0);
-                        if sym == 0 {
-                            sym = *mapping.keysyms.get(base).unwrap_or(&0);
-                        }
-                        if let Some(key) = platform::translate_keysym(sym) {
+                        // Coalesce changes until the next key for a browser window.
+                        let map = match &mapping {
+                            Some(map) => map,
+                            None => mapping.insert(read_mapping()?),
+                        };
+                        if let Some(key) = platform::translate_keycode(map, first, e.detail, shift)
+                        {
                             clipboard_input = true;
                             desktop.key(
                                 id, key, ctrl, shift, alt, &conn, &bookmarks, &atoms, screen_num,

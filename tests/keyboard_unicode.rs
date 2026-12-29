@@ -60,3 +60,51 @@ fn explicit_characters_edit_the_console_and_its_filter() {
     app.handle_key(Key::Character('f'), true, false, false);
     check_editor(&mut app);
 }
+
+#[test]
+fn a_missing_shift_symbol_never_uses_the_next_key() {
+    use mg_browser::platform::translate_keycode;
+    use x11rb::protocol::xproto::GetKeyboardMappingReply;
+
+    let mut map = GetKeyboardMappingReply {
+        keysyms_per_keycode: 1,
+        keysyms: vec![97, 0xff0d],
+        ..Default::default()
+    };
+    assert_eq!(
+        translate_keycode(&map, 8, 8, true),
+        Some(Key::Character('a'))
+    );
+    assert_eq!(translate_keycode(&map, 8, 9, false), Some(Key::Enter));
+    assert_eq!(translate_keycode(&map, 8, 7, false), None);
+    assert_eq!(translate_keycode(&map, 8, 10, false), None);
+    map.keysyms_per_keycode = 2;
+    map.keysyms = vec![97, 0, 98, 66];
+    assert_eq!(
+        translate_keycode(&map, 8, 8, true),
+        Some(Key::Character('a'))
+    );
+    assert_eq!(
+        translate_keycode(&map, 8, 9, true),
+        Some(Key::Character('B'))
+    );
+    map.keysyms_per_keycode = 0;
+    assert_eq!(translate_keycode(&map, 8, 8, true), None);
+}
+
+#[test]
+fn dead_keys_and_iso_modifiers_do_not_insert_unicode() {
+    // ISO level switches, dead accents, accessibility and virtual screen keys.
+    for sym in [
+        0xfe03, 0xfe02, 0xfe50, 0xfe51, 0xfe53, 0xfe62, 0xfe70, 0xfed1,
+    ] {
+        assert_eq!(translate_keysym(sym), None);
+        let text = Key::Character(char::from_u32(sym).unwrap());
+        assert_eq!(translate_keysym(0x01000000 | sym), Some(text));
+    }
+    assert_eq!(translate_keysym(0xfe20), Some(Key::Tab));
+    assert_eq!(
+        translate_keysym(0x0100fe20),
+        Some(Key::Character('\u{fe20}'))
+    );
+}

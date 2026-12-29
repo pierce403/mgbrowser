@@ -176,6 +176,23 @@ impl ScriptSession for script_worker::Session {
     }
 }
 
+/// Use only this keycode's row, even on maps with no Shift column.
+pub fn translate_keycode(
+    map: &x11rb::protocol::xproto::GetKeyboardMappingReply,
+    first: u8,
+    keycode: u8,
+    shift: bool,
+) -> Option<Key> {
+    let i = usize::from(keycode.checked_sub(first)?);
+    let n = usize::from(map.keysyms_per_keycode);
+    let row = map.keysyms.get(i * n..(i + 1) * n)?;
+    let sym = row
+        .get(usize::from(shift))
+        .filter(|&&sym| sym != 0)
+        .or_else(|| row.first())?;
+    translate_keysym(*sym)
+}
+
 /// Convert X11's key symbols at the platform boundary.
 pub fn translate_keysym(sym: u32) -> Option<Key> {
     Some(match sym {
@@ -205,7 +222,8 @@ pub fn translate_keysym(sym: u32) -> Option<Key> {
                 sym
             };
             let ch = char::from_u32(code)?;
-            if ch.is_control() || (0xff00..=0xffff).contains(&sym) {
+            // ISO modifiers and dead keys occupy the 0xfe00 block.
+            if ch.is_control() || (0xfe00..=0xffff).contains(&sym) {
                 return None;
             }
             Key::Character(ch)

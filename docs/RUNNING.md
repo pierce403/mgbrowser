@@ -30,9 +30,12 @@ See [clipboard timing](#clipboard-timing).
 An explicit Unicode keysym in the X11 layout types its character
 even when the scalar shares a number with a control key. This
 includes fullwidth punctuation and supplementary characters.
-Glyph coverage depends on the chosen font. Compose sequences,
-input methods and dynamic keyboard layout updates remain outside
-this key mapping.
+Glyph coverage depends on the chosen font. The browser refreshes
+the core X11 keyboard map when the server reports a change.
+When Shift has no separate symbol it uses the same key's
+unshifted symbol. ISO level switches and dead keys do not insert
+characters on their own. XKB group selection, composition and
+input methods remain outside this mapping.
 
 Right-click and choose **Inspect element** or toggle DevTools with **F12**
 or **Ctrl+Shift+I**. Use **Ctrl+Shift+J** for Console, **Ctrl+Shift+E** for
