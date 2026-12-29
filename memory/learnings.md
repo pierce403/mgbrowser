@@ -436,3 +436,6 @@
 - Resize across the docking threshold with a browser dialog open.
   Compare its painted controls with Tab and Enter targets, then check
   the underlying editor after Escape or an Inspector shortcut.
+- When sharing navigation fixtures keep generation, URL and response
+  bytes at the call site, especially for a stale reply. Check enclosing
+  test names independently of any local mock methods.

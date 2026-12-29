@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "f8a4728e8cd756e514e5a47017554c49f62f64c6b341eddf5cc2fa6363aaa137",
+  "source_sha256": "bedfd0c751b486294ab4e9c56acb8ec36877eddaadd22dfc81d3881440706732",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

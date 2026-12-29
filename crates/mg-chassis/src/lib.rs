@@ -6482,6 +6482,27 @@ mod tests {
         assert!(!app.about_open && !app.menu_open);
     }
 
+    fn loaded_html(generation: u64, url: &str, body: Vec<u8>) -> Loaded {
+        Loaded {
+            generation,
+            script: None,
+            document: None,
+            result: Ok(net::Response {
+                resource_same_origin_chain: false,
+                url: url::Url::parse(url).unwrap(),
+                status: 200,
+                content_type: "text/html".into(),
+                content_disposition: None,
+                body,
+            }),
+            fetch_html_ms: 0.0,
+            parse_html_ms: 0.0,
+            resource_profile: Default::default(),
+            script_fetch_profile: Default::default(),
+            script_worker_ms: 0.0,
+        }
+    }
+
     #[test]
     fn http_warning_follows_loaded_url_not_location_edits() {
         let mut app = test_app();
@@ -6492,24 +6513,11 @@ mod tests {
             ("http://example.test/redirect-destination", true),
         ] {
             app.tx
-                .send(Loaded {
-                    generation: 1,
-                    script: None,
-                    document: None,
-                    result: Ok(net::Response {
-                        resource_same_origin_chain: false,
-                        url: url::Url::parse(url).unwrap(),
-                        status: 200,
-                        content_type: "text/html".into(),
-                        content_disposition: None,
-                        body: b"<title>Loaded page</title><p>Readable</p>".to_vec(),
-                    }),
-                    fetch_html_ms: 0.0,
-                    parse_html_ms: 0.0,
-                    resource_profile: Default::default(),
-                    script_fetch_profile: Default::default(),
-                    script_worker_ms: 0.0,
-                })
+                .send(loaded_html(
+                    1,
+                    url,
+                    b"<title>Loaded page</title><p>Readable</p>".to_vec(),
+                ))
                 .unwrap();
             app.poll();
             assert_eq!(app.is_http_page(), expected_http);
@@ -6626,24 +6634,11 @@ mod tests {
         app.focus = Focus::Input(900);
         app.generation = 1;
         app.tx
-            .send(Loaded {
-                generation: 1,
-                script: None,
-                document: None,
-                result: Ok(net::Response {
-                    resource_same_origin_chain: false,
-                    url: url::Url::parse("https://example.org/").unwrap(),
-                    status: 200,
-                    content_type: "text/html".into(),
-                    content_disposition: None,
-                    body: b"<p>new page</p>".to_vec(),
-                }),
-                fetch_html_ms: 0.0,
-                parse_html_ms: 0.0,
-                resource_profile: Default::default(),
-                script_fetch_profile: Default::default(),
-                script_worker_ms: 0.0,
-            })
+            .send(loaded_html(
+                1,
+                "https://example.org/",
+                b"<p>new page</p>".to_vec(),
+            ))
             .unwrap();
         app.poll();
         assert!(app.focus == Focus::Page);
@@ -6710,22 +6705,8 @@ mod tests {
             app.generation = 1;
             app.tx
                 .send(Loaded {
-                    generation: 1,
                     script: Some(script),
-                    document: None,
-                    result: Ok(net::Response {
-                        resource_same_origin_chain: false,
-                        url: url::Url::parse("https://example.test/").unwrap(),
-                        status: 200,
-                        content_type: "text/html".into(),
-                        content_disposition: None,
-                        body: html.as_bytes().to_vec(),
-                    }),
-                    fetch_html_ms: 0.0,
-                    parse_html_ms: 0.0,
-                    resource_profile: Default::default(),
-                    script_fetch_profile: Default::default(),
-                    script_worker_ms: 0.0,
+                    ..loaded_html(1, "https://example.test/", html.as_bytes().to_vec())
                 })
                 .unwrap();
             app.poll();
@@ -6778,7 +6759,6 @@ mod tests {
             document::parse_with_scripting(html, "https://example.test/search", true).nodes;
         app.tx
             .send(Loaded {
-                generation: 1,
                 script: Some(Ok(ScriptLoad {
                     session: Some(Box::new(CancelProbe(state.clone()))),
                     reply: SessionReply {
@@ -6796,20 +6776,7 @@ mod tests {
                         ..crate::test_session_reply(RealmState::Fatal)
                     },
                 })),
-                document: None,
-                result: Ok(net::Response {
-                    resource_same_origin_chain: false,
-                    url: url::Url::parse("https://example.test/search").unwrap(),
-                    status: 200,
-                    content_type: "text/html".into(),
-                    content_disposition: None,
-                    body: html.as_bytes().to_vec(),
-                }),
-                fetch_html_ms: 0.0,
-                parse_html_ms: 0.0,
-                resource_profile: Default::default(),
-                script_fetch_profile: Default::default(),
-                script_worker_ms: 0.0,
+                ..loaded_html(1, "https://example.test/search", html.as_bytes().to_vec())
             })
             .unwrap();
         app.poll();
@@ -6853,8 +6820,6 @@ mod tests {
         app.document = document::parse("<title>Current</title>", &app.address);
         app.tx
             .send(Loaded {
-                generation: 1,
-                document: None,
                 script: Some(Ok(ScriptLoad {
                     session: None,
                     reply: SessionReply {
@@ -6867,19 +6832,7 @@ mod tests {
                         ..crate::test_session_reply(RealmState::Ready)
                     },
                 })),
-                result: Ok(net::Response {
-                    resource_same_origin_chain: false,
-                    url: url::Url::parse("https://example.test/old").unwrap(),
-                    status: 200,
-                    content_type: "text/html".into(),
-                    content_disposition: None,
-                    body: vec![],
-                }),
-                fetch_html_ms: 0.0,
-                parse_html_ms: 0.0,
-                resource_profile: Default::default(),
-                script_fetch_profile: Default::default(),
-                script_worker_ms: 0.0,
+                ..loaded_html(1, "https://example.test/old", vec![])
             })
             .unwrap();
         app.poll();
