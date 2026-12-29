@@ -24,6 +24,13 @@ compile timestamp in GMT/UTC and source commit. The timestamp is generated durin
 the Cargo build, not at launch; `SOURCE_DATE_EPOCH` overrides it for reproducible
 builds. An updated open window continues showing its old build until restarted.
 
+The build watches the checkout's own Git HEAD and its current branch
+reference, including in linked worktrees. A commit on a topic branch
+refreshes About even when the source files stay the same. A source
+archive without its own Git metadata reports `unknown` for the revision.
+Check these cases with `python3 -B tools/test_build_identity.py` after
+the normal Rust dependencies are cached.
+
 Since v0.7.1, About displays actual received archive bytes and download progress.
 A known Content-Length gives a percentage; unknown/chunked lengths show an
 activity segment and byte count instead. Redirect bodies are not counted, and

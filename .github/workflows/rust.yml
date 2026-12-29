@@ -28,6 +28,8 @@ jobs:
           python3 tools/check-components.py
       - name: Run browser component and interaction tests
         run: cargo +1.91.1 test --locked --workspace --features legacy-test-engine --all-targets
+      - name: Verify About metadata across Git checkouts and rebuilds
+        run: python3 -B tools/test_build_identity.py -v
       - name: Verify four original Butane default-stack children directly
         run: |
           python3 -B tools/test_check_butane_stack.py

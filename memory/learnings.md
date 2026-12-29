@@ -429,3 +429,7 @@
   across core types. Equal resource limits can produce different
   outcomes on one machine. Check debug assertions and overflow
   settings in Cargo artifact messages for every tested profile.
+- Build metadata has two independent checks. With no source edits,
+  a repeated build should be fresh and a new commit on the same
+  branch should change About. Test linked worktrees separately
+  because their HEAD file lives in the per-worktree Git directory.
