@@ -454,12 +454,14 @@ Multi-target CDP must retain the named page across moves and reject closed
 targets; it must never follow whichever tab is active. Build workspace_cdp_smoke
 and run tools/workspace-cdp-smoke.sh on the supplied packaged/public binary to
 verify native creation/detachment/closure through actual protocol routes.
-Run the unmodified pinned
-client in tools/playwright before claiming Playwright compatibility: a passing
-Rust CDP journey or successful attachment is insufficient.
-Run its pure configuration regression separately. Record the actual browser
-arguments; the ordinary-client fixture must explicitly pass --disable-scripts,
-not assume an older default. Production scripting defaults on since v0.9.4.
+Run the unmodified pinned client in `tools/playwright` before claiming
+Playwright compatibility. A passing Rust CDP journey or successful
+attachment is insufficient. Run the configuration regression separately.
+Set `MGBROWSER_BIN` for the launch tests and pass the same executable
+to `acceptance.mjs`. Only an unset variable allows build discovery.
+Record the actual browser arguments. The ordinary-client fixture must
+explicitly pass `--disable-scripts`. Production scripting defaults on
+since v0.9.4.
 An outer output limit does not cover the probe's internal protocol/native logs;
 admit those artifacts separately. Its direct-child shutdown alone is not proof
 of descendant cleanup: use finite owned-group supervision when recording a

@@ -397,3 +397,5 @@
   verify that the client finishes waiting even if no file opens.
 - Use a dedicated virtual display for clipboard roundtrips. Verify that
   the caller's two selection owners survive and test the no-display path.
+- Test explicit executable selection with another working build present.
+  A missing path can otherwise produce a passing result on the wrong build.

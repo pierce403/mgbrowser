@@ -8,7 +8,7 @@ import { createWriteStream } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { browserConfiguration } from './configuration.mjs';
+import { browserConfiguration, clientOutcome } from './configuration.mjs';
 
 const self = fileURLToPath(import.meta.url);
 const repo = fileURLToPath(new URL('../../', import.meta.url));
@@ -181,7 +181,8 @@ async function run(binary) {
         if (probe.signalCode !== null) throw new Error(`${name} client terminated by ${probe.signalCode}`);
         return probe.exitCode !== null;
       }, `${name} acceptance`, 60000);
-      const result = JSON.parse(await readFile(join(output, 'result.json'), 'utf8'));
+      const report = JSON.parse(await readFile(join(output, 'result.json'), 'utf8'));
+      const result = clientOutcome(report, probe.exitCode);
       results.push(result);
       console.log(`${name}: ${result.passed ? 'PASS' : `FAIL at ${result.failedStage}: ${result.error.split('\n')[0]}`}`);
     }

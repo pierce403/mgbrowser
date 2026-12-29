@@ -104,6 +104,14 @@ jobs:
             --server-sha "$(sha256sum target/debug/examples/journey_server | cut -d ' ' -f 1)" \
             --font /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
             --font-sha "$(sha256sum /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf | cut -d ' ' -f 1)"
+      - name: Exercise the packaged browser with pinned Playwright
+        timeout-minutes: 5
+        run: |
+          npm --prefix tools/playwright ci --ignore-scripts --no-audit --no-fund
+          export MGBROWSER_BIN="$PWD/tmp/release/mgbrowser-linux-x86_64/mgbrowser"
+          export MGBROWSER_NO_AUTO_UPDATE=1
+          node --test tools/playwright/launch.test.mjs
+          node tools/playwright/acceptance.mjs "$MGBROWSER_BIN"
       - name: Check packaged worker Runtime, native tab moves and target mutations
         run: |
           for runtime_case in runtime runtime-moves target-lifecycle; do

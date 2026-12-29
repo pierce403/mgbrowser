@@ -51,9 +51,17 @@ That requires a separate engine-enabled acceptance path after real remote
 execution contexts exist. A 404 is a delivered HTTP response, not necessarily a
 `requestfailed` event.
 
-The command exits nonzero when any required step fails. CI runs the
-pure configuration regression separately. Run both client tests above
-against the packaged executable to verify browser behavior.
+The command exits nonzero when any required step fails. CI checks
+the configuration before the build. It then runs the pipe, HTTP and
+WebSocket tests against the same executable from the preview package.
+Both connection tests require a passing report and zero exit status.
+The summary records each exit code alongside the client result.
+
+When set, `MGBROWSER_BIN` must point to an executable file. An empty,
+missing or non-executable selection fails the pipe tests even if a
+different build is available. With the variable unset, the pipe tests
+look for the local preview package, then a release build, then a debug
+build. The HTTP and WebSocket checks require an explicit path.
 
 ## Desktop viewport regression
 

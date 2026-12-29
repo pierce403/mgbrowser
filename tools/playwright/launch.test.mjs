@@ -3,36 +3,14 @@
 // form submission, screenshots, `Browser.setDownloadBehavior` downloads, and `Browser.close`.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { access, readFile } from 'node:fs/promises';
-import { constants as fsConstants } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { resolveExecutable } from './configuration.mjs';
 import { chromium } from 'playwright-core';
 
-const repo = fileURLToPath(new URL('../../', import.meta.url));
 const clientVersion = '1.58.2';
 const query = 'playwright launch pipe café';
 const downloadPayload = 'mgbrowser launch download payload\n';
-
-async function resolveExecutable() {
-  const candidates = [
-    process.env.MGBROWSER_BIN,
-    join(repo, 'tmp/release/mgbrowser-linux-x86_64/mgbrowser'),
-    join(repo, 'target/release/mgbrowser'),
-    join(repo, 'target/debug/mgbrowser'),
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    const full = resolve(candidate);
-    try {
-      await access(full, fsConstants.X_OK);
-      return full;
-    } catch {
-      // Try next candidate.
-    }
-  }
-  throw new Error('Could not find an executable mgbrowser binary (set MGBROWSER_BIN or build release)');
-}
 
 function escapeHtml(text) {
   return text.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
