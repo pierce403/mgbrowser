@@ -80,8 +80,10 @@ HTTP warning retention and unchanged page/no-chrome pixels. Host tests cover
 bounded persistence, XDG paths, malformed files and save failures. The native
 `tools/theme-smoke.sh` acceptance test uses an isolated session bus and temporary
 configuration to exercise the packaged executable, explicit overrides, live
-system changes, restart persistence and the window-manager hint. It does not
-change the real desktop's preference.
+system changes, restart persistence and the window-manager hint. It waits for
+the Settings menu item and each theme button in a native frame before clicking,
+then checks that closing Settings restores the original page pixels. It leaves
+the real desktop preference unchanged.
 
 Display sizing adds bounded DPI/parser and preference-migration tests, physical
 text/image/composition checks, logical hit geometry and CDP screenshot checks.

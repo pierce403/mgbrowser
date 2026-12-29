@@ -422,3 +422,6 @@
 - Check delayed transfers across both actual edits and keys that leave
   the field alone. For X11 INCR wait for a property deletion before
   writing another chunk, including when splitting a UTF-8 character.
+- On a private X11 fixture, a flushed click can still be queued ahead
+  of the next menu paint. Check the target button before sending the
+  next input. Verify the saved setting separately from the native hint.

@@ -160,7 +160,6 @@ impl Browser {
             )?;
         }
         self.conn.flush()?;
-        thread::sleep(Duration::from_millis(100));
         Ok(())
     }
 
@@ -174,22 +173,41 @@ impl Browser {
         )
     }
 
+    // Wait for the next target before sending a click. The button's left
+    // margin should match the toolbar menu button and differ from the
+    // surrounding panel in the same native frame.
+    fn wait_button(&self, label: &str, left: i16, y: i16) -> Result<()> {
+        wait_until(label, || {
+            let frame = self.capture()?;
+            let button = self.pixel(&frame, usize::from(self.width) - 43, 17);
+            Ok(
+                self.pixel(&frame, (left + 3) as usize, y as usize) == button
+                    && self.pixel(&frame, (left - 4) as usize, y as usize) != button,
+            )
+        })
+    }
+
     fn open_settings(&self) -> Result<()> {
-        self.click(self.width as i16 - 28, 31)?;
-        self.click(self.width as i16 - 140, 142)
+        let width = self.width as i16;
+        self.click(width - 28, 31)?;
+        self.wait_button("Settings menu item", width - 226, 142)?;
+        self.click(width - 140, 142)
     }
 
     fn select(&self, index: i16) -> Result<()> {
         let (x, y, width) = self.settings_origin();
-        self.click(
-            x + 16 + index * (width + 8) + width / 2,
-            y + if self.height < 320 { 74 } else { 90 },
-        )
+        let left = x + 16 + index * (width + 8);
+        let row = y + if self.height < 320 { 74 } else { 90 };
+        self.wait_button("theme button", left, row)?;
+        self.click(left + width / 2, row)
     }
 
-    fn close_settings(&self) -> Result<()> {
+    fn close_settings(&self, page: &[u8]) -> Result<()> {
         let (x, y, _) = self.settings_origin();
-        self.click(x + 50, y + if self.height < 320 { 202 } else { 268 })
+        self.click(x + 50, y + if self.height < 320 { 202 } else { 268 })?;
+        wait_until("unchanged page after closing Settings", || {
+            Ok(self.page()? == page)
+        })
     }
 
     fn capture(&self) -> Result<Vec<u8>> {
@@ -398,7 +416,7 @@ fn main() -> Result<()> {
     browser.wait_appearance(true)?;
     preference(&scratch, "dark")?;
     browser.screenshot(&scratch.join("settings-dark.png"))?;
-    browser.close_settings()?;
+    browser.close_settings(&page)?;
     assert_eq!(page, browser.page()?, "explicit Dark recolored the page");
     set_portal(&scheme, &reads, 1)?;
     set_portal(&scheme, &reads, 2)?;
@@ -413,7 +431,7 @@ fn main() -> Result<()> {
     browser.wait_appearance(false)?;
     preference(&scratch, "light")?;
     browser.screenshot(&scratch.join("settings-light.png"))?;
-    browser.close_settings()?;
+    browser.close_settings(&page)?;
     assert_eq!(page, browser.page()?, "explicit Light recolored the page");
     set_portal(&scheme, &reads, 1)?;
     browser.wait_appearance(false)?;
@@ -426,7 +444,7 @@ fn main() -> Result<()> {
     browser.select(0)?;
     browser.wait_appearance(true)?;
     preference(&scratch, "system")?;
-    browser.close_settings()?;
+    browser.close_settings(&page)?;
     for value in [0, 99, 2] {
         set_portal(&scheme, &reads, value)?;
         browser.wait_appearance(false)?;
