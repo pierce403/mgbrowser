@@ -16,6 +16,11 @@ Console and filter fields unchanged. Wheel input leaves the Inspector at
 its current row. If resizing makes the dock switch to a compact overlay,
 the browser dialog stays on top until dismissed.
 
+While History or a context menu covers the Inspector, its toolbar
+keeps the selected button. After Escape, Enter activates that same
+button. The active tab stays underlined. The Console and filter
+show a caret only while they take keyboard input.
+
 ## Panels
 
 **Elements** shows the selected DOM node, ancestors, attributes, text

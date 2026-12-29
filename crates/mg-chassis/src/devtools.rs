@@ -183,6 +183,7 @@ pub(crate) struct NetworkEntry {
 pub(super) struct State {
     pub open: bool,
     pub tab: Tab,
+    pub button_focus: usize,
     pub dock: DockSide,
     pub custom_side_width: Option<u32>,
     pub custom_bottom_height: Option<u32>,
@@ -1526,7 +1527,7 @@ impl Browser {
         self.devtools.pick_mode = false;
         self.devtools.hovered_inspect_node = None;
         self.devtools.tab = Tab::Elements;
-        self.modal_focus = 0;
+        self.devtools.button_focus = 0;
         self.focus = Focus::DevTools;
         self.hits.clear();
         self.dirty = true;
@@ -1981,7 +1982,7 @@ impl Browser {
         self.devtools.context_link = None;
         self.devtools.row = 0;
         self.dismiss_browser_dialogs();
-        self.modal_focus = match tab {
+        self.devtools.button_focus = match tab {
             Tab::Elements => 0,
             Tab::Console => 1,
             Tab::Sources => 2,
@@ -4529,7 +4530,7 @@ impl Browser {
                     (x + 4, y + 4 + idx as i32 * 38, width - 8, 34),
                     label,
                     action,
-                    Some(idx),
+                    self.modal_focus == idx,
                     false,
                 );
             }
@@ -4543,6 +4544,11 @@ impl Browser {
 
     #[cfg(feature = "chrome")]
     fn paint_devtools_panel(&mut self, canvas: &mut Canvas, docked: bool) {
+        let focus = (self.tools_take_keys()
+            && (self.focus == Focus::DevTools
+                || (!docked
+                    && !matches!(self.focus, Focus::ConsoleInput | Focus::DevToolsField(_)))))
+        .then_some(self.devtools.button_focus);
         self.devtools.field_rects.clear();
         self.devtools.console_log_rect = None;
         self.devtools.console_repl_rect = None;
@@ -4589,7 +4595,7 @@ impl Browser {
             (x + 4, y + 4, 22, 28),
             "↖",
             Action::DevToolsTogglePicker,
-            Some(6),
+            focus == Some(6),
             self.devtools.pick_mode,
         );
         if self.devtools.pick_mode {
@@ -4634,7 +4640,7 @@ impl Browser {
                 (tx, y + 4, tab_w, 28),
                 label,
                 Action::DevToolsTab(tab),
-                Some(index),
+                focus == Some(index),
                 active,
             );
             if active {
@@ -4648,7 +4654,7 @@ impl Browser {
             (dock_x, y + 4, 20, 28),
             "",
             Action::DevToolsToggleDock,
-            Some(7),
+            focus == Some(7),
             false,
         );
         canvas.rect(dock_x + 4, y + 13, 12, 10, palette.ink);
@@ -4663,7 +4669,7 @@ impl Browser {
             (x + width as i32 - 30, y + 4, 26, 28),
             "×",
             Action::CloseMenu,
-            Some(8),
+            focus == Some(8),
             false,
         );
 
@@ -4728,7 +4734,7 @@ impl Browser {
             (x + 6, footer_y, 50, 24),
             "Prev",
             Action::InspectorScroll(false),
-            Some(9),
+            focus == Some(9),
             false,
         );
         self.inspector_button(
@@ -4736,7 +4742,7 @@ impl Browser {
             (x + 60, footer_y, 50, 24),
             "Next",
             Action::InspectorScroll(true),
-            Some(10),
+            focus == Some(10),
             false,
         );
         let summary = self.footer_summary();
@@ -5880,7 +5886,7 @@ impl Browser {
         }
 
         // Interactive JS REPL prompt bar at bottom of Console body
-        let focused = self.focus == Focus::ConsoleInput;
+        let focused = self.tools_take_keys() && self.focus == Focus::ConsoleInput;
         canvas.rect(
             x,
             repl_y,
@@ -6728,7 +6734,7 @@ impl Browser {
         }
         self.devtools.field_rects.push((kind, area));
         let palette = self.effective_theme().palette();
-        let focused = self.focus == Focus::DevToolsField(kind);
+        let focused = self.tools_take_keys() && self.focus == Focus::DevToolsField(kind);
         canvas.rect(
             x,
             y,
@@ -6904,12 +6910,12 @@ impl Browser {
         area: (i32, i32, u32, u32),
         label: &str,
         action: Action,
-        focus_index: Option<usize>,
+        focused: bool,
         active: bool,
     ) {
         let (x, y, width, height) = area;
         let palette = self.effective_theme().palette();
-        if focus_index.is_some_and(|idx| self.modal_focus == idx) {
+        if focused {
             canvas.rect(x - 1, y - 1, width + 2, height + 2, palette.accent);
         }
         canvas.rect(

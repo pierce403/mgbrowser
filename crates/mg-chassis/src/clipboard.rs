@@ -621,9 +621,7 @@ impl Browser {
     }
 
     pub(crate) fn focus_is_editable(&self) -> bool {
-        if self.devtools.open
-            && !self.browser_dialog_open()
-            && self.devtools.context.is_none()
+        if self.tools_take_keys()
             && matches!(self.focus, Focus::ConsoleInput | Focus::DevToolsField(_))
         {
             return true;
@@ -795,7 +793,7 @@ impl Browser {
 
     /// Select all content in the currently focused surface (`Ctrl+A`).
     pub fn select_all_active(&mut self) {
-        if self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none() {
+        if self.tools_take_keys() {
             match self.focus {
                 Focus::ConsoleInput => {
                     if !self.devtools.console_input.is_empty() {
@@ -983,7 +981,7 @@ impl Browser {
     /// Cut the active editable selection to `CLIPBOARD` (`Ctrl+X` / `Shift+Delete`).
     /// Never modifies read-only surfaces (`Page`, `Console` log, `Sources`, etc.) or password inputs.
     pub fn cut_selection(&mut self) -> Option<String> {
-        if self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none() {
+        if self.tools_take_keys() {
             match self.focus {
                 Focus::ConsoleInput => {
                     let cur = self.devtools.console_cursor;

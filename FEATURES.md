@@ -533,7 +533,9 @@ Right-click Inspect element and keyboard shortcuts open native DevTools.
 Elements supports inline style edits and shares the workspace with Console,
 Sources, Network, Performance and Application. Retain source details, diagnostics
 and explicit truncation. Dialogs take keyboard and wheel input away
-from the panel beneath them.
+from the panel beneath them. Keep the Inspector's keyboard selection
+when a dialog or context menu is dismissed. Suppress the editor caret
+and toolbar focus outline while the covering surface takes input.
 See [Inspector](docs/INSPECTOR.md) for diagnostic scope and native acceptance,
 and [desktop controls](docs/RUNNING.md) for dialog and picker focus.
 

@@ -664,6 +664,9 @@ impl Browser {
         self.history_open = false;
         self.downloads_open = false;
     }
+    fn tools_take_keys(&self) -> bool {
+        self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none()
+    }
     fn browser_dialog_open(&self) -> bool {
         self.menu_open
             || self.about_open
@@ -902,18 +905,26 @@ impl Browser {
     }
     fn modal_key(&mut self, sym: u32, shift: bool) {
         let actions = self.modal_actions();
+        // The context menu or browser dialog must not move the
+        // underlying Inspector's keyboard selection.
+        let focus = if self.tools_take_keys() {
+            &mut self.devtools.button_focus
+        } else {
+            &mut self.modal_focus
+        };
+        let index = *focus;
         match sym {
             0xff1b => self.activate(Action::CloseMenu),
             0xff09 | 0xff51..=0xff54 => {
                 let reverse = (sym == 0xff09 && shift) || sym == 0xff51 || sym == 0xff52;
-                self.modal_focus = if reverse {
-                    (self.modal_focus + actions.len() - 1) % actions.len()
+                *focus = if reverse {
+                    (index + actions.len() - 1) % actions.len()
                 } else {
-                    (self.modal_focus + 1) % actions.len()
+                    (index + 1) % actions.len()
                 };
                 self.dirty = true;
             }
-            0xff0d | 0x20 => self.activate(actions[self.modal_focus % actions.len()].clone()),
+            0xff0d | 0x20 => self.activate(actions[index % actions.len()].clone()),
             _ => {}
         }
     }
@@ -4680,7 +4691,7 @@ impl Browser {
         Some(text.len())
     }
     pub fn type_text(&mut self, text: &str) {
-        if self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none() {
+        if self.tools_take_keys() {
             match self.focus {
                 Focus::ConsoleInput => {
                     self.console_insert_text(text);

@@ -459,3 +459,6 @@
 - Verify a selection change with and without a paint between
   focus commands. A range retained until paint can make the
   same edit depend on whether the host requested a screenshot.
+- Test focus after dismissing a dialog by moving its selection,
+  pressing Escape, then activating the prior panel choice. A stable
+  text value alone does not check where the next Enter goes.

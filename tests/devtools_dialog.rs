@@ -102,3 +102,72 @@ fn context_menu_keeps_the_selected_element_in_place() {
     );
     assert_eq!(browser.scroll_position(), 0);
 }
+
+fn strip(browser: &mut Browser, x: usize, y: usize, width: usize, height: usize) -> Vec<u32> {
+    let frame = browser.paint();
+    frame
+        .pixels
+        .chunks_exact(frame.width as usize)
+        .skip(y)
+        .take(height)
+        .flat_map(|row| row[x..x + width].iter().copied())
+        .collect()
+}
+
+#[test]
+fn history_returns_keyboard_focus_to_the_same_inspector_button() {
+    for resize in [false, true] {
+        let mut browser = inspector();
+        browser.handle_key(Key::Character('e'), true, true, false); // Network
+        browser.handle_key(Key::Tab, false, false, false); // Performance
+        let before = strip(&mut browser, 618, 64, 480, 35);
+        click(&mut browser, 1074, 32); // Menu
+        click(&mut browser, 990, 246); // History
+        if resize {
+            browser.resize(640, 600);
+        }
+        browser.handle_key(Key::Escape, false, false, false);
+        if resize {
+            browser.resize(1100, 600);
+        }
+        assert!(
+            strip(&mut browser, 618, 64, 480, 35) == before,
+            "Inspector focus moved on return (resize {resize})"
+        );
+        browser.handle_key(Key::Enter, false, false, false);
+        let actual = strip(&mut browser, 618, 64, 480, 35);
+        let mut control = inspector();
+        control.toggle_performance_dashboard();
+        assert!(
+            actual == strip(&mut control, 618, 64, 480, 35),
+            "Enter did not activate Performance"
+        );
+    }
+}
+
+#[test]
+fn dialog_does_not_draw_a_second_inspector_focus_outline() {
+    let mut browser = inspector();
+    browser.resize(1100, 800);
+    browser.handle_key(Key::Character('j'), true, true, false);
+    browser.type_text("7");
+    let prompt = strip(&mut browser, 625, 717, 260, 50);
+    click(&mut browser, 1074, 32);
+    click(&mut browser, 990, 246);
+    let bar = strip(&mut browser, 618, 64, 480, 35);
+    let covered = strip(&mut browser, 625, 717, 260, 50);
+    assert!(
+        prompt != covered,
+        "Console still painted a caret behind History"
+    );
+    browser.handle_key(Key::Tab, false, false, false);
+    assert!(
+        strip(&mut browser, 618, 64, 480, 35) == bar,
+        "History tab moved the Inspector outline"
+    );
+    browser.handle_key(Key::Escape, false, false, false);
+    assert!(
+        strip(&mut browser, 625, 717, 260, 50) == prompt,
+        "Prompt did not regain focus"
+    );
+}
