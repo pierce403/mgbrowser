@@ -199,6 +199,14 @@ invocations (`FunctionEnvironment` static binding reservation, outer-scope
 deleted-binding lookup, and `GetNameOrUndefined` post-lookup global check) with
 zero dependency-graph, feature, unsafe-code, or MIT-license changes.
 
+Development and test builds compile only the `boa_engine` dependency at
+optimization level 1. The unoptimized engine can exhaust the one-second
+CPU limit on slower cores before an endless Promise chain reports its
+2,048-job failure. Debug assertions, overflow checks and debug symbols
+remain enabled. Stepping through the optimized dependency may skip source
+lines. Page and interactive worker limits and the release profile are
+unchanged.
+
 The isolated [source/feature/license review](jsplan/DEPENDENCY_AUDIT.md) records
 the pinned engine. The combined production lock graph is independently guarded
 by `tools/check-dependencies.rs` and `tools/check-components.py`; dependency

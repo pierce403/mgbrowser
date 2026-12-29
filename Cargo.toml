@@ -9,6 +9,11 @@ homepage.workspace = true
 publish = false
 description = "Mg browser executable and platform integration"
 
+# Keep debug assertions and overflow checks while running Promise jobs
+# inside the page worker's one CPU second limit on slower cores.
+[profile.dev.package.boa_engine]
+opt-level = 1
+
 [profile.release]
 # Keep the complete archive within already-installed updaters' 8 MiB download cap.
 # Preserve default panic/unwind and runtime limits; full LTO trims cross-crate bloat.

@@ -425,3 +425,7 @@
 - On a private X11 fixture, a flushed click can still be queued ahead
   of the next menu paint. Check the target button before sending the
   next input. Verify the saved setting separately from the native hint.
+- Compare elapsed and child CPU time for the actual worker request
+  across core types. Equal resource limits can produce different
+  outcomes on one machine. Check debug assertions and overflow
+  settings in Cargo artifact messages for every tested profile.
