@@ -2791,11 +2791,7 @@ pub fn run_with_data_dir(
                 .flat_map(|pane| pane.tabs())
                 .map(|&tab| {
                     let url = desktop.space.get(tab).unwrap().page_url();
-                    if url.starts_with("http://") || url.starts_with("https://") {
-                        url.to_string()
-                    } else {
-                        "https://example.com/".into()
-                    }
+                    crate::restart::committed_url(url).to_owned()
                 })
                 .collect::<Vec<_>>();
             match crate::restart::launch_in_profile(

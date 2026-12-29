@@ -82,8 +82,9 @@ Installed builds check on startup and daily; restart to run the installed update
 About shows received bytes and a progress bar while downloading: a percentage
 when the server supplies a size, otherwise an activity segment without a guessed
 percentage. Verification/installation is a separate stage. Once installed, About
-offers **Restart now**. It reopens loaded HTTP and HTTPS URLs in one pane
-of a new window. Other tabs, including blank tabs, reopen example.com.
+offers **Restart now**. It reopens the tabs in one pane of a new window.
+HTTP and HTTPS pages reload. Built-in pages such as History reopen
+locally. Blank tabs stay blank.
 Unsaved edits, cookies and each tab's Back and Forward lists are lost.
 Saved visits remain in the profile's History list. Restart is optional.
 `--no-auto-update` or `MGBROWSER_NO_AUTO_UPDATE=1` disables background checks.

@@ -150,13 +150,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             "--restore-tab" => {
                 i += 1;
-                let url = args.get(i).ok_or("--restore-tab requires an HTTP(S) URL")?;
-                if restore_tabs.len() >= 15
-                    || url.len() > 8191
-                    || !(url.starts_with("http://") || url.starts_with("https://"))
-                    || url.chars().any(char::is_control)
-                {
-                    return Err("Restore supports at most 16 tabs with bounded HTTP(S) URLs".into());
+                let url = args.get(i).ok_or("--restore-tab requires a URL")?;
+                if restore_tabs.len() >= 15 || !mg_browser::restart::valid_tab_url(url) {
+                    return Err(
+                        "Restore supports at most 16 tabs with bounded HTTP(S) or built-in URLs"
+                            .into(),
+                    );
                 }
                 restore_tabs.push(url.clone());
             }

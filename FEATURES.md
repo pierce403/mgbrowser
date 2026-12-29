@@ -662,8 +662,9 @@ hamburger menu. The redundant title row is removed; native window titles remain.
 The menu opens the same warning panel. Restart requires an explicit user action,
 launches the installation path rather than the running inode, then shuts down
 the old browser and workers. A spawn failure retains the old window for retry.
-Loaded web URLs and launch preferences carry over. Restart resets each
-tab's Back and Forward lists while keeping saved visits in History.
+Loaded web URLs and launch preferences carry over. Built-in pages reopen
+locally and blank tabs stay blank. Restart resets each tab's Back and
+Forward lists while keeping saved visits in History.
 An already-installed newer version is recognized before querying GitHub.
 See docs/UPDATES.md. No engine or whole-browser sandbox changes.
 

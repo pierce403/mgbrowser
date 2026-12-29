@@ -547,3 +547,6 @@
 - A profile writer can encounter a different file than the one
   seen at startup. Test a replacement after launch and recheck
   the current contents under the writer lock before publishing.
+- Check the actual arguments from the running browser when
+  testing an update. It chooses the tabs even when the new
+  executable already understands local pages.

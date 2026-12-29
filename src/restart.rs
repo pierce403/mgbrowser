@@ -33,6 +33,23 @@ pub(crate) fn launch_in_profile(
         .map_err(|e| format!("Restart failed; this window remains open: {e}"))
 }
 
+// Do not turn a local tab into a network request when restarting.
+pub(crate) fn committed_url(url: &str) -> &str {
+    use mg_chassis::omnibox::InternalPage;
+    if url.starts_with("http://") || url.starts_with("https://") {
+        url
+    } else {
+        InternalPage::parse(url)
+            .unwrap_or(InternalPage::Blank)
+            .canonical_url()
+    }
+}
+
+/// Admit only bounded web addresses and the exact built-in page names.
+pub fn valid_tab_url(url: &str) -> bool {
+    url.len() <= 8191 && !url.chars().any(char::is_control) && committed_url(url) == url
+}
+
 fn restart_command(
     target: &Path,
     urls: &[String],
@@ -46,13 +63,8 @@ fn restart_command(
     if urls.is_empty() || urls.len() > 16 {
         return Err("Restart requires between 1 and 16 committed pages".into());
     }
-    for url in urls {
-        if (!url.starts_with("https://") && !url.starts_with("http://"))
-            || url.chars().any(char::is_control)
-            || url.len() > 8191
-        {
-            return Err("Restart requires HTTP(S) URLs of at most 8191 bytes".into());
-        }
+    if !urls.iter().all(|url| valid_tab_url(url)) {
+        return Err("Restart requires HTTP(S) or built-in URLs of at most 8191 bytes".into());
     }
     let mut command = Command::new(target);
     command.arg(&urls[0]);
@@ -107,6 +119,8 @@ mod tests {
     fn preserves_all_tab_urls_and_policy_as_literal_arguments() {
         let urls = vec![
             "https://example.com/?q=a&x=1".into(),
+            "about:blank".into(),
+            "chrome://history".into(),
             "http://localhost:7878/search?q=Rust%20%26%20caf%C3%A9".into(),
             "https://example.com/quote'and;semicolon".into(),
         ];
@@ -124,6 +138,10 @@ mod tests {
                 urls[1].as_str(),
                 "--restore-tab",
                 urls[2].as_str(),
+                "--restore-tab",
+                urls[3].as_str(),
+                "--restore-tab",
+                urls[4].as_str(),
                 "--enable-scripts",
                 "--no-auto-update",
             ]
@@ -154,6 +172,9 @@ mod tests {
     fn rejects_invalid_tab_sets_before_spawning() {
         let target = Path::new("/tmp/mgbrowser");
         for urls in [
+            vec!["chrome://restore-session".into()],
+            vec!["about:blank?x".into()],
+            vec!["file:///tmp/test".into()],
             vec![],
             vec!["https://example.com/".into(); 17],
             vec!["https://example.com/".into(), "--script-worker".into()],

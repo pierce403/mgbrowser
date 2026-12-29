@@ -673,7 +673,8 @@ touchpad support or a guarantee of 60 fps on the software renderer.
 
 About shows download progress with received bytes and percentage when the server
 provides a total size. After an update installs, **Menu > About > Restart now** immediately launches the
-updated binary and reopens committed web URLs in one pane of a new window.
+updated binary and reopens your tabs in one pane of a new window.
+It reloads web pages, reopens built-in pages and keeps blank tabs blank.
 The browser keeps saved settings, bookmarks, browsing history and the scripting
 preference. You lose unsaved edits, cookies and the Back and Forward lists
 for each tab. You choose when to restart. [Update details](docs/UPDATES.md).

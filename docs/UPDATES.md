@@ -46,9 +46,15 @@ and a retryable button. A newer version already installed by another window or
 the public installer is recognized locally when checking, before contacting
 GitHub. No restart button appears for failed checks or an already-current build.
 
-Since v0.8.0, workspace restart reopens committed HTTP(S) tab URLs with
-fresh GETs in one pane of a new window. Blank and internal tabs reopen
-example.com. Earlier builds reopen only the loaded single-page URL.
+Workspace restart reopens up to 16 tabs in one pane of a new window.
+It reloads committed HTTP(S) addresses with fresh GETs. History,
+Bookmarks, Settings, Version, Downloads and New Tab reopen locally.
+Blank tabs and tabs without a recognized address open as `about:blank`.
+Additional tabs accept only HTTP(S) addresses and exact built-in page
+names. Each argument is limited to 8,191 bytes without control characters.
+This change applies once the running browser includes the new restart
+logic. An older browser still chooses the addresses on its first restart
+into a newer version.
 The browser discards unsubmitted address edits, form and POST state,
 in-memory cookies, scroll positions, JavaScript state and the Back and
 Forward lists for each tab. It also discards pane and window placement.
