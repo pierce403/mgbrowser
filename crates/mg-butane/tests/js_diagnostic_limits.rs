@@ -15,7 +15,7 @@ mod vocabulary;
 #[path = "support/allocation.rs"]
 pub mod allocation;
 
-use allocation::{LIMIT, report};
+use allocation::{LIMIT, clean_runtime_only as runtime_delta, leave as leave_budget, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use support::NoIo;
 
@@ -45,16 +45,6 @@ fn exact_report(runtime: &Runtime, accepted: u64, phases: [u64; 7]) {
     assert!(report.first_rejected.is_none());
 }
 
-fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
-    let mut expected = before.phases;
-    expected.runtime = after.phases.runtime;
-    assert_eq!(expected, after.phases);
-    assert!(before.first_rejected.is_none() && after.first_rejected.is_none());
-    let delta = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, delta);
-    delta
-}
-
 // Retain every old exact member block, source, phase and fuel assertion. The
 // adopted additive suffix has an independently specified immediate producer.
 fn annotated(error: &str, operation: &str, base: &str, key: &str, producer: &str) {
@@ -76,19 +66,6 @@ fn function(runtime: &mut Runtime, body: &str) -> Value {
 
 fn invoke(runtime: &mut Runtime, function: Value, args: Vec<Value>) -> Result<Value, String> {
     runtime.invoke(function, Value::Undefined, args, &mut NoIo)
-}
-
-fn leave_budget(runtime: &mut Runtime, remaining: u64) {
-    runtime.set_global("padding", Value::String(vec![]));
-    let available = LIMIT - report(runtime).accepted_bytes;
-    assert!(available > remaining + 2);
-    runtime.set_global(
-        "padding",
-        Value::String(vec![b'p' as u16; ((available - remaining) / 2) as usize]),
-    );
-    let report = report(runtime);
-    assert!(report.first_rejected.is_none());
-    assert!((remaining..=remaining + 1).contains(&(LIMIT - report.accepted_bytes)));
 }
 
 fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {

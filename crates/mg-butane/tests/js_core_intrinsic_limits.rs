@@ -6,8 +6,8 @@ pub mod stack;
 #[path = "support/allocation.rs"]
 pub mod allocation;
 
-use allocation::{LIMIT, leave, report};
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+use allocation::{LIMIT, leave, report, runtime_only as runtime_delta};
+use mg_butane::runtime::{AllocationPhase, Host, Runtime, Value};
 
 const EMPTY_CALL: u64 = 265;
 const OBJECT: u64 = 128;
@@ -49,16 +49,6 @@ impl Host for Probe {
     }
 }
 
-fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
-    let mut phases = before.phases;
-    phases.runtime = after.phases.runtime;
-    assert_eq!(phases, after.phases);
-    assert_eq!(
-        after.accepted_bytes - before.accepted_bytes,
-        after.phases.runtime - before.phases.runtime
-    );
-    after.phases.runtime - before.phases.runtime
-}
 fn invoke(runtime: &mut Runtime, target: Value, host: &mut Probe) -> Result<Value, String> {
     runtime.invoke(target, Value::Undefined, vec![], host)
 }

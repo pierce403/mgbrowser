@@ -5,9 +5,12 @@ mod support;
 
 #[path = "support/allocation.rs"]
 pub mod allocation;
+#[path = "support/exhaustion.rs"]
+pub mod exhaustion;
 
-use allocation::{LIMIT, report, runtime_only};
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+use allocation::{leave_with_slack as leave_budget, report, runtime_only};
+use exhaustion::allocation_failure;
+use mg_butane::runtime::{AllocationReport, Host, Runtime, Value};
 use support::NoIo;
 
 const FAMILIES: [&str; 6] = [
@@ -20,50 +23,7 @@ const FAMILIES: [&str; 6] = [
 ];
 
 fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
-    assert_eq!(
-        runtime
-            .execute("var forbidden_later=true;", &mut NoIo)
-            .unwrap_err(),
-        error
-    );
-    assert_eq!(runtime.get_global("forbidden_later"), Value::Undefined);
-    assert_eq!(
-        runtime
-            .invoke(
-                Value::Native("Error".into()),
-                Value::Undefined,
-                vec![],
-                &mut NoIo
-            )
-            .unwrap_err(),
-        error
-    );
-    runtime.set_global("forbidden_ingress", Value::text("not admitted"));
-    assert_eq!(runtime.get_global("forbidden_ingress"), Value::Undefined);
-    assert_eq!(report(runtime), first);
-}
-
-fn allocation_failure(runtime: &Runtime, error: &str, request: u64) -> AllocationReport {
-    assert!(error.contains("allocation budget exhausted"), "{error}");
-    let first = report(runtime);
-    let rejected = first.first_rejected.unwrap();
-    assert_eq!(rejected.phase, AllocationPhase::Runtime);
-    assert_eq!(rejected.requested_bytes, request);
-    assert_eq!(rejected.accepted_bytes, first.accepted_bytes);
-    assert!(rejected.requested_bytes > LIMIT - first.accepted_bytes);
-    first
-}
-
-fn leave_budget(runtime: &mut Runtime, desired: u64) {
-    // Ordinary public string ingress consumes the budget. Allow a KiB for its
-    // existing property admission rather than assuming an internal layout.
-    let remaining = LIMIT - report(runtime).accepted_bytes;
-    assert!(remaining > desired + 1024);
-    let units = ((remaining - desired - 1024) / 2) as usize;
-    runtime.set_global("padding", Value::String(vec![b'p' as u16; units]));
-    let after = report(runtime);
-    assert!(after.first_rejected.is_none());
-    assert!((desired..=desired + 1024).contains(&(LIMIT - after.accepted_bytes)));
+    exhaustion::latch_native(runtime, error, first, "Error");
 }
 
 fn construct(runtime: &mut Runtime, family: &str, args: Vec<Value>) -> Result<Value, String> {

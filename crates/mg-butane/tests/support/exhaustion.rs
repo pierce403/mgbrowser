@@ -6,6 +6,10 @@ use crate::{
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 
 pub fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
+    latch_native(runtime, error, first, "Number");
+}
+
+pub fn latch_native(runtime: &mut Runtime, error: &str, first: AllocationReport, name: &str) {
     assert_eq!(
         runtime
             .execute("var forbidden_later=true;", &mut NoIo)
@@ -16,7 +20,7 @@ pub fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
     assert_eq!(
         runtime
             .invoke(
-                Value::Native("Number".into()),
+                Value::Native(name.into()),
                 Value::Undefined,
                 vec![],
                 &mut NoIo

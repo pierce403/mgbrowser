@@ -6,8 +6,8 @@ pub mod stack;
 #[path = "support/allocation.rs"]
 pub mod allocation;
 
-use allocation::{leave, report};
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+use allocation::{clean_runtime_only as runtime_delta, leave, report};
+use mg_butane::runtime::{AllocationPhase, Host, Runtime, Value};
 
 const METHODS: [&str; 7] = [
     "forEach",
@@ -150,17 +150,6 @@ fn call(
 }
 fn callback() -> Value {
     Value::Native("host.callback".into())
-}
-fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
-    let mut p = before.phases;
-    p.runtime = after.phases.runtime;
-    assert_eq!(p, after.phases);
-    assert!(before.first_rejected.is_none() && after.first_rejected.is_none());
-    assert_eq!(
-        after.accepted_bytes - before.accepted_bytes,
-        after.phases.runtime - before.phases.runtime
-    );
-    after.accepted_bytes - before.accepted_bytes
 }
 fn latch(runtime: &mut Runtime, error: &str) {
     assert!(error.starts_with("JavaScript "), "{error}");

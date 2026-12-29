@@ -8,7 +8,7 @@ pub mod stack;
 #[path = "support/allocation.rs"]
 pub mod allocation;
 
-use allocation::{LIMIT, report};
+use allocation::{clean_runtime_only as runtime_delta, leave, report};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 use support::NoIo;
 
@@ -19,15 +19,6 @@ fn create(runtime: &mut Runtime, arguments: Vec<Value>) -> Result<Value, String>
         arguments,
         &mut NoIo,
     )
-}
-fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
-    let mut phases = before.phases;
-    phases.runtime = after.phases.runtime;
-    assert_eq!(phases, after.phases);
-    assert!(before.first_rejected.is_none() && after.first_rejected.is_none());
-    let result = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, result);
-    result
 }
 fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
     assert!(runtime.is_fatal());
@@ -40,17 +31,6 @@ fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
     assert_eq!(runtime.get_global("forbidden"), Value::Undefined);
     assert_eq!(report(runtime), first);
 }
-fn leave(runtime: &mut Runtime, remaining: u64) {
-    runtime.set_global("padding", Value::String(vec![]));
-    let available = LIMIT - report(runtime).accepted_bytes;
-    assert!(available > remaining + 2);
-    runtime.set_global(
-        "padding",
-        Value::String(vec![b'p' as u16; ((available - remaining) / 2) as usize]),
-    );
-    assert!((remaining..=remaining + 1).contains(&(LIMIT - report(runtime).accepted_bytes)));
-}
-
 #[test]
 fn bootstrap_and_legacy_omitted_or_undefined_map_costs_stay_unchanged() {
     for args in [vec![Value::Null], vec![Value::Null, Value::Undefined]] {

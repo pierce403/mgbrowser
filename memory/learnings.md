@@ -570,3 +570,6 @@
 - A title can become blank after filtering controls or taking the
   display prefix. Check the final title before falling back and
   cover a real title whose text happens to equal the URL.
+- Runtime-only cost comparisons can apply to a rejected call.
+  Retain separate clean-report checks where admission must
+  succeed. Count a child test repeat apart from its parent.

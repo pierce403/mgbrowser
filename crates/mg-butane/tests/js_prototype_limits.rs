@@ -6,7 +6,7 @@ mod support;
 #[path = "support/allocation.rs"]
 pub mod allocation;
 
-use allocation::{LIMIT, checked_report as report};
+use allocation::{LIMIT, checked_report as report, leave_with_slack as leave_budget};
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use support::NoIo;
 
@@ -67,19 +67,6 @@ fn prototype(runtime: &mut Runtime, object: Value) -> Result<Value, String> {
 fn warm_identity_helpers(runtime: &mut Runtime) {
     let object = create(runtime, Value::Null).unwrap();
     assert_eq!(prototype(runtime, object).unwrap(), Value::Null);
-}
-
-fn leave_budget(runtime: &mut Runtime, desired_remaining: u64) {
-    // Keep a full KiB of slack for the existing global property's metadata.
-    // This is an ordinary charged public string ingress, not a budget bypass.
-    let remaining = LIMIT - report(runtime).accepted_bytes;
-    assert!(remaining > desired_remaining + 1024);
-    let units = ((remaining - desired_remaining - 1024) / 2) as usize;
-    runtime.set_global("padding", Value::String(vec![b'p' as u16; units]));
-    let after = report(runtime);
-    assert!(after.first_rejected.is_none());
-    assert!(LIMIT - after.accepted_bytes >= desired_remaining);
-    assert!(LIMIT - after.accepted_bytes <= desired_remaining + 1024);
 }
 
 #[test]
