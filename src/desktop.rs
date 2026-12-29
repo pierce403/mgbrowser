@@ -601,6 +601,20 @@ impl Desktop {
         Ok(())
     }
 
+    fn session_tabs(&self) -> Vec<mg_chassis::SessionTab> {
+        self.space
+            .windows()
+            .flat_map(|(_, window)| window.panes())
+            .flat_map(|pane| pane.tabs())
+            .filter_map(|&tab| {
+                let page = self.space.get(tab)?;
+                // Keep the displayed page until a new document commits.
+                crate::session_store::sanitize_session_tab(page.page_url(), &page.visible_title())
+            })
+            .take(crate::session_store::MAX_SESSION_TABS)
+            .collect()
+    }
+
     // Only a tab that actually starts reopening consumes a saved entry.
     // Leave the suffix available in every window if we hit a tab limit.
     fn restore_session(
@@ -2605,20 +2619,7 @@ pub fn run_with_data_dir(
                 }
             }
         }
-        let current_session: Vec<mg_chassis::SessionTab> = desktop
-            .space
-            .windows()
-            .flat_map(|(_, window)| window.panes())
-            .flat_map(|pane| pane.tabs())
-            .filter_map(|&tab| {
-                let a = desktop.space.get(tab)?;
-                if a.is_loading() {
-                    return None;
-                }
-                crate::session_store::sanitize_session_tab(a.page_url(), &a.visible_title())
-            })
-            .take(crate::session_store::MAX_SESSION_TABS)
-            .collect();
+        let current_session = desktop.session_tabs();
         if current_session != last_saved_session {
             if clear_notice.is_some() {
                 last_saved_session = current_session;
@@ -2961,6 +2962,66 @@ mod display_coordinate_tests {
         assert_eq!(result, "Could not clear saved history");
         assert!(desktop.closed_tabs.is_empty());
         assert_eq!(desktop.space.tabs().count(), 2);
+    }
+
+    #[test]
+    fn pending_navigation_keeps_the_displayed_page_in_the_session() {
+        use std::io::{BufRead, BufReader, ErrorKind, Write};
+
+        let (mut desktop, first, _) = two_windows();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", server.local_addr().unwrap());
+        let url = format!("{origin}/shown");
+        let page = desktop.space.get_mut(first.tab).unwrap();
+        page.navigate(url.clone(), None, true);
+        let timeout = Duration::from_secs(5);
+        let deadline = Instant::now() + timeout;
+        let mut socket = loop {
+            match server.accept() {
+                Ok((socket, _)) => break socket,
+                Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(e) => panic!("session fixture: {e}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket.set_read_timeout(Some(timeout)).unwrap();
+        socket.set_write_timeout(Some(timeout)).unwrap();
+        let mut lines = BufReader::new(&socket).lines();
+        assert!(lines.next().unwrap().unwrap().starts_with("GET /shown "));
+        assert!(lines.any(|line| line.unwrap().is_empty()));
+        let body = "<title>Shown</title>";
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        drop(socket);
+        while page.is_loading() {
+            assert!(Instant::now() < deadline, "{}", page.status());
+            page.poll();
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(page.last_load_succeeded());
+        let shown = [mg_chassis::SessionTab {
+            url,
+            title: "HTTP: Not secure | Shown".into(),
+        }];
+        assert_eq!(desktop.session_tabs(), shown);
+
+        // Keep the second response pending and the other window on New Tab.
+        let page = desktop.space.get_mut(first.tab).unwrap();
+        page.navigate(format!("{origin}/next"), None, true);
+        assert!(page.is_loading());
+        assert_eq!(desktop.session_tabs(), shown);
+        let page = desktop.space.get_mut(first.tab).unwrap();
+        page.handle_key(mg_chassis::Key::Escape, false, false, false);
+        assert!(!page.is_loading());
+        assert_eq!(desktop.session_tabs(), shown);
     }
 
     #[test]

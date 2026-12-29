@@ -541,3 +541,6 @@
 - Check session restore at capacity, after a partial restore
   and again after freeing slots. Verify both the URLs opened
   and the previous-session list shown in each window.
+- A loading tab may still display its last document. Test the
+  saved session both before and after cancellation. Clearing
+  data in between can reveal a spurious write on Escape.

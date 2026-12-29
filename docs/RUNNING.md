@@ -196,6 +196,12 @@ waiting addresses in memory until you open them, clear browsing
 data or exit. The saved session file continues to track the
 current pages. A failed page load still uses its tab.
 
+While a tab waits for a new page, the saved session keeps the
+address and title of the page still on screen. Pressing Escape or
+receiving a download leaves that entry intact. A new document
+replaces it. If you clear browsing data during the wait, pressing
+Escape does not recreate the saved session.
+
 ### Downloads in multiple tabs
 
 Open `chrome://downloads` or press Ctrl+J to check saved files.
