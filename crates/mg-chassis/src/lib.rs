@@ -76,7 +76,7 @@ const HTTP_CHROME: u32 = 0x9f202b;
 const MAX_EDIT_BYTES: usize = 8191;
 
 #[allow(dead_code)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Action {
     Menu,
     About,
@@ -681,6 +681,42 @@ impl Browser {
     fn modal_open(&self) -> bool {
         self.popup_modal_open()
     }
+    fn clamp_dialog_page(&mut self) {
+        let rows = self.bookmark_rows();
+        let (page, len) = if self.bookmarks_open {
+            (&mut self.bookmark_page, self.bookmarks.len())
+        } else if self.history_open {
+            (&mut self.history_page, self.browsing_history.len())
+        } else if self.downloads_open {
+            (&mut self.download_page, self.downloads.len())
+        } else {
+            return;
+        };
+        *page = (*page).min(len.saturating_sub(1) / rows);
+    }
+    fn list_actions<const N: usize>(
+        &self,
+        page: usize,
+        len: usize,
+        row: fn(usize) -> [Action; N],
+        step: fn(bool) -> Action,
+        clear: Option<Action>,
+    ) -> Vec<Action> {
+        let rows = self.bookmark_rows();
+        let start = page * rows;
+        let mut actions: Vec<_> = (start..(start + rows).min(len)).flat_map(row).collect();
+        if page > 0 {
+            actions.push(step(false));
+        }
+        if start + rows < len {
+            actions.push(step(true));
+        }
+        if len > 0 && self.width >= 400 {
+            actions.extend(clear);
+        }
+        actions.push(Action::CloseMenu);
+        actions
+    }
     fn modal_actions(&self) -> Vec<Action> {
         if self.devtools.context.is_some() {
             self.context_menu_items()
@@ -688,56 +724,29 @@ impl Browser {
                 .map(|(_, action)| action)
                 .collect()
         } else if self.bookmarks_open {
-            let start = self.bookmark_page * self.bookmark_rows();
-            let mut actions = Vec::new();
-            for i in start..(start + self.bookmark_rows()).min(self.bookmarks.len()) {
-                actions.push(Action::OpenBookmark(i));
-                actions.push(Action::RemoveBookmark(i));
-            }
-            if self.bookmark_page > 0 {
-                actions.push(Action::BookmarkPage(false));
-            }
-            if start + self.bookmark_rows() < self.bookmarks.len() {
-                actions.push(Action::BookmarkPage(true));
-            }
-            actions.push(Action::CloseMenu);
-            actions
+            self.list_actions(
+                self.bookmark_page,
+                self.bookmarks.len(),
+                |i| [Action::OpenBookmark(i), Action::RemoveBookmark(i)],
+                Action::BookmarkPage,
+                None,
+            )
         } else if self.history_open {
-            let rows = self.bookmark_rows();
-            let start = self.history_page * rows;
-            let mut actions = Vec::new();
-            for i in start..(start + rows).min(self.browsing_history.len()) {
-                actions.push(Action::OpenHistory(i));
-                actions.push(Action::RemoveHistory(i));
-            }
-            if self.history_page > 0 {
-                actions.push(Action::HistoryPage(false));
-            }
-            if start + rows < self.browsing_history.len() {
-                actions.push(Action::HistoryPage(true));
-            }
-            let w = self.width.saturating_sub(40).min(760);
-            if !self.browsing_history.is_empty() && w >= 360 {
-                actions.push(Action::ClearBrowsingData);
-            }
-            actions.push(Action::CloseMenu);
-            actions
+            self.list_actions(
+                self.history_page,
+                self.browsing_history.len(),
+                |i| [Action::OpenHistory(i), Action::RemoveHistory(i)],
+                Action::HistoryPage,
+                Some(Action::ClearBrowsingData),
+            )
         } else if self.downloads_open {
-            let rows = self.bookmark_rows();
-            let start = self.download_page * rows;
-            let mut actions = Vec::new();
-            if self.download_page > 0 {
-                actions.push(Action::DownloadPage(false));
-            }
-            if start + rows < self.downloads.len() {
-                actions.push(Action::DownloadPage(true));
-            }
-            let w = self.width.saturating_sub(40).min(760);
-            if !self.downloads.is_empty() && w >= 360 {
-                actions.push(Action::ClearDownloads);
-            }
-            actions.push(Action::CloseMenu);
-            actions
+            self.list_actions(
+                self.download_page,
+                self.downloads.len(),
+                |_| [],
+                Action::DownloadPage,
+                Some(Action::ClearDownloads),
+            )
         } else if self.settings_open {
             let mut actions = vec![
                 Action::Theme(ThemePreference::System),
@@ -7214,8 +7223,23 @@ impl Browser {
             self.cdp_viewport_dirty = self.cdp_enabled && self.page_session.is_some();
         }
         if self.width != width || self.height != height {
+            // A list row or Close can move onto a destructive action's slot.
+            let focus = self.browser_dialog_open().then(|| {
+                self.modal_actions()
+                    .into_iter()
+                    .nth(self.modal_focus)
+                    .unwrap_or(Action::CloseMenu)
+            });
             self.width = width;
             self.height = height;
+            if let Some(action) = focus {
+                self.clamp_dialog_page();
+                let actions = self.modal_actions();
+                let index = |target| actions.iter().position(|a| *a == target);
+                self.modal_focus = index(action)
+                    .or_else(|| index(Action::CloseMenu))
+                    .unwrap_or(0);
+            }
             self.invalidate_scaled_geometry();
         }
         // A different physical extent may round to the same logical size.

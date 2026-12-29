@@ -439,3 +439,7 @@
 - When sharing navigation fixtures keep generation, URL and response
   bytes at the call site, especially for a stale reply. Check enclosing
   test names independently of any local mock methods.
+- When a dialog can gain or lose actions, test keyboard focus
+  before and after resizing across a one-pixel threshold. Press
+  Enter both with and without an intervening paint. In a disposable
+  profile, verify the actual store as well as the focus indicator.

@@ -134,6 +134,12 @@ Cookies stay in memory. Downloads keep their own destination. The separate
 
 ### Clearing saved browsing data
 
+The History dialog's **Clear all** button requests the same profile
+clear as Ctrl+Shift+Delete. Resizing a browser dialog keeps keyboard
+focus on the same action and row if still visible. If the control
+disappears, focus moves to **Close**. Check the focus ring before
+pressing Enter.
+
 Press Ctrl+Shift+Delete in a desktop window to clear the history,
 cookies, local storage, saved tab list and download list for the current
 profile. Bookmarks, settings and files already downloaded stay in place.

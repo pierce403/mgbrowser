@@ -401,6 +401,7 @@ impl Browser {
                 self.dialog_button(c, (x, y + 142), 212, "Close", Action::CloseMenu, 4);
             }
         }
+        self.clamp_dialog_page();
         if self.bookmarks_open {
             self.paint_bookmarks(c);
         }
@@ -664,9 +665,6 @@ impl Browser {
         let h = self.height.saturating_sub(40).min(540);
         let x = (self.width - w) as i32 / 2;
         let y = (self.height - h) as i32 / 2;
-        self.bookmark_page = self
-            .bookmark_page
-            .min(self.bookmarks.len().saturating_sub(1) / self.bookmark_rows());
         c.rect(x, y, w, h, p.border);
         c.rect(x + 2, y + 2, w - 4, h - 4, p.panel);
         c.text(
@@ -953,9 +951,6 @@ impl Browser {
         let x = (self.width - w) as i32 / 2;
         let y = (self.height - h) as i32 / 2;
         let rows = self.bookmark_rows();
-        self.history_page = self
-            .history_page
-            .min(self.browsing_history.len().saturating_sub(1) / rows);
         c.rect(x, y, w, h, p.border);
         c.rect(x + 2, y + 2, w - 4, h - 4, p.panel);
         c.text(
@@ -1074,9 +1069,6 @@ impl Browser {
         let x = (self.width - w) as i32 / 2;
         let y = (self.height - h) as i32 / 2;
         let rows = self.bookmark_rows();
-        self.download_page = self
-            .download_page
-            .min(self.downloads.len().saturating_sub(1) / rows);
         c.rect(x, y, w, h, p.border);
         c.rect(x + 2, y + 2, w - 4, h - 4, p.panel);
         c.text(
