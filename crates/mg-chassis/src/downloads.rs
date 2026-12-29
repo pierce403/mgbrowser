@@ -34,45 +34,89 @@ pub struct PendingDownload {
     pub body: Vec<u8>,
 }
 
-/// Parse an HTTP `Content-Disposition` header value, returning `(is_attachment, filename)`.
+/// Return the attachment flag and suggested filename before basename sanitization.
 pub fn parse_content_disposition(header: &str) -> (bool, Option<String>) {
-    let mut parts = header.split(';');
-    let disp_type = parts
+    // A semicolon inside a quoted value belongs to that value, even
+    // when it appears in a parameter we do not otherwise recognize.
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut parts = header.split(|ch| {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if ch == ';' && !quoted {
+            return true;
+        }
+        false
+    });
+    let attachment = parts
         .next()
-        .map(|s| s.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    let is_attachment = disp_type == "attachment";
-    let mut filename = None;
-    let mut filename_ext = None;
-    for raw_param in parts {
-        let Some((k, v)) = raw_param.split_once('=') else {
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("attachment"));
+    let mut plain = None;
+    let mut extended = None;
+    for part in parts {
+        let Some((key, value)) = part.split_once('=') else {
             continue;
         };
-        let key = k.trim().to_ascii_lowercase();
-        let val = v.trim();
-        if key == "filename*" {
-            // RFC 5987 / 8187: UTF-8''percent-encoded
-            let encoded = if let Some((_, after_lang)) = val.split_once("''") {
-                after_lang
-            } else {
-                val.trim_matches('"')
-            };
-            let decoded = percent_decode_utf8(encoded);
-            if !decoded.trim().is_empty() {
-                filename_ext = Some(decoded);
+        let value = value.trim();
+        if key.trim().eq_ignore_ascii_case("filename*") {
+            if let Some(name) = extended_name(value).filter(|s| !s.trim().is_empty()) {
+                extended = Some(name);
             }
-        } else if key == "filename" {
-            let unquoted = val
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .map(|s| s.replace("\\\"", "\"").replace("\\\\", "\\"))
-                .unwrap_or_else(|| val.to_owned());
-            if !unquoted.trim().is_empty() {
-                filename = Some(unquoted);
-            }
+        } else if key.trim().eq_ignore_ascii_case("filename")
+            && let Some(name) = plain_name(value).filter(|s| !s.trim().is_empty())
+        {
+            plain = Some(name);
         }
     }
-    (is_attachment, filename_ext.or(filename))
+    (attachment, extended.or(plain))
+}
+
+fn plain_name(value: &str) -> Option<String> {
+    let Some(rest) = value.strip_prefix('"') else {
+        return Some(value.to_owned());
+    };
+    let mut chars = rest.chars();
+    let mut name = String::with_capacity(rest.len());
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return chars.as_str().is_empty().then_some(name),
+            '\\' => name.push(chars.next()?),
+            _ => name.push(ch),
+        }
+    }
+    None
+}
+
+// Decode UTF-8 or legacy Latin-1 after the optional language tag.
+// Leave the plain filename available when this value cannot be decoded.
+fn extended_name(value: &str) -> Option<String> {
+    let (charset, rest) = value.split_once('\'')?;
+    let (_, encoded) = rest.split_once('\'')?;
+    let latin1 =
+        charset.eq_ignore_ascii_case("iso-8859-1") || charset.eq_ignore_ascii_case("latin1");
+    if !latin1 && !charset.eq_ignore_ascii_case("utf-8") {
+        return None;
+    }
+    let mut bytes = encoded.bytes();
+    let mut out = Vec::with_capacity(encoded.len());
+    while let Some(b) = bytes.next() {
+        out.push(if b == b'%' {
+            hex_nibble(bytes.next()?)? * 16 + hex_nibble(bytes.next()?)?
+        } else if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+            b
+        } else {
+            return None;
+        });
+    }
+    if latin1 {
+        Some(out.into_iter().map(char::from).collect())
+    } else {
+        String::from_utf8(out).ok()
+    }
 }
 
 fn percent_decode_utf8(input: &str) -> String {

@@ -265,6 +265,13 @@ While a link is loading, only its original tab shows it as pending.
 Opening another tab does not copy that temporary row. The result
 appears in the other tabs when the request finishes.
 
+When a server suggests a filename in `Content-Disposition`,
+quoted names can include semicolons. If the server supplies
+both `filename*` and `filename`, Mg prefers a valid UTF-8 or
+Latin-1 name from `filename*`. It falls back to `filename` if
+the extended value cannot be decoded. Directory components
+are discarded before saving.
+
 Downloads can be up to 8 MiB each. The desktop creates a new file
 and adds a number before the extension if the name is taken.
 It tries the original name and numbers 1 through 999. Automation
