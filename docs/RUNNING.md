@@ -13,6 +13,8 @@ Sans at common Linux locations. Set `MGBROWSER_FONT=/absolute/path/font.ttf` to
 choose another file; this reads font data and does not call a platform font API.
 The matching DejaVu/Liberation bold file is loaded when available. Set
 `MGBROWSER_FONT_BOLD` to supply a corresponding bold face for a custom font.
+Desktop and headless tabs reuse the regular and bold fonts loaded at
+startup. Restart the browser to pick up changes to those files.
 
 Use Ctrl+L to edit the URL, Enter to navigate, Tab to move between document input
 fields, Enter in a field to submit its form, and the mouse to activate links and

@@ -685,7 +685,7 @@ impl Desktop {
         blank: bool,
         debugging: bool,
     ) -> Result<App, String> {
-        let fonts = platform::load_fonts()?;
+        let fonts = self.fonts.for_new_page();
         let active = self
             .space
             .active_tab()
@@ -1924,6 +1924,7 @@ struct HeadlessRuntime {
 }
 
 struct HeadlessTabs {
+    fonts: Fonts,
     session: mg_chassis::net::Session,
     bookmarks: crate::bookmarks::BookmarkStore,
     history: crate::history::HistoryStore,
@@ -1934,8 +1935,8 @@ struct HeadlessTabs {
 }
 
 impl HeadlessTabs {
-    fn open(&self, blank: bool) -> Result<App, String> {
-        let fonts = platform::load_fonts()?;
+    fn open(&self, blank: bool) -> App {
+        let fonts = self.fonts.for_new_page();
         let mut page = tab_with_session(fonts, &self.session, self.interactive_scripts, blank);
         page.set_chrome(false);
         page.resize_surface(1280, 720);
@@ -1945,7 +1946,7 @@ impl HeadlessTabs {
         if let Some((settings, previous_session)) = &self.selected {
             load_preferences(&mut page, &self.history, settings, previous_session);
         }
-        Ok(page)
+        page
     }
 }
 
@@ -1965,7 +1966,7 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
         if pages.len() >= Limits::default().tabs {
             break;
         }
-        let mut page = rt.tabs.open(false)?;
+        let mut page = rt.tabs.open(false);
         page.navigate(url, None, true);
         let id = next_id;
         next_id += 1;
@@ -1980,8 +1981,8 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
             let new_tab = pages.get_mut(&id).and_then(App::take_new_tab_request_full);
             if let Some(req) = new_tab
                 && pages.len() < Limits::default().tabs
-                && let Ok(mut page) = rt.tabs.open(false)
             {
+                let mut page = rt.tabs.open(false);
                 page.navigate(req.url, None, true);
                 let new_id = next_id;
                 next_id += 1;
@@ -2037,20 +2038,16 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
                         if pages.len() >= Limits::default().tabs {
                             Err("Maximum16 tabs reached".into())
                         } else {
-                            match rt.tabs.open(true) {
-                                Ok(mut page) => {
-                                    let id = next_id;
-                                    next_id += 1;
-                                    if !url.is_empty() && url != "about:blank" {
-                                        page.navigate(url.clone(), None, true);
-                                    }
-                                    let name = format!("page-{id}");
-                                    eprintln!("TAB opened={id} pane=1");
-                                    pages.insert(id, page);
-                                    Ok(TargetOutcome::Created(name))
-                                }
-                                Err(err) => Err(err),
+                            let mut page = rt.tabs.open(true);
+                            let id = next_id;
+                            next_id += 1;
+                            if !url.is_empty() && url != "about:blank" {
+                                page.navigate(url.clone(), None, true);
                             }
+                            let name = format!("page-{id}");
+                            eprintln!("TAB opened={id} pane=1");
+                            pages.insert(id, page);
+                            Ok(TargetOutcome::Created(name))
                         }
                     }
                     TargetAction::Close { target } => {
@@ -2165,6 +2162,7 @@ pub fn run_with_data_dir(
         protocol.set_allow_zero_targets(true);
     }
     app.set_debugging(cdp.is_some());
+    let fonts = app.fonts_for_new_page();
     if headless {
         return run_headless(
             app,
@@ -2173,6 +2171,7 @@ pub fn run_with_data_dir(
                 has_initial_url,
                 restore_tabs,
                 tabs: HeadlessTabs {
+                    fonts,
                     session,
                     bookmarks,
                     history,
@@ -2349,7 +2348,7 @@ pub fn run_with_data_dir(
         initial_tab: opened.tab,
         strip: false,
         drag: None,
-        fonts: platform::load_fonts()?,
+        fonts,
         system_theme: ColorScheme::Light,
         system_scale,
         scripts: restart_scripts,
@@ -3134,6 +3133,7 @@ mod headless_tests {
             })
             .unwrap();
         let mut tabs = HeadlessTabs {
+            fonts: platform::load_fonts().unwrap(),
             session: mg_chassis::net::Session::new(),
             bookmarks: crate::bookmarks::BookmarkStore::at_path(dir.join("bookmarks.json")),
             history: crate::history::HistoryStore::at_path(dir.join("history.json")),
@@ -3151,12 +3151,12 @@ mod headless_tests {
             }])
             .unwrap();
         for blank in [true, false] {
-            let page = tabs.open(blank).unwrap();
+            let page = tabs.open(blank);
             assert_eq!(page.browsing_history(), &visits);
             assert_eq!(page.search_engine(), SearchEngine::Wikipedia);
         }
         tabs.selected = None;
-        let page = tabs.open(true).unwrap();
+        let page = tabs.open(true);
         assert!(page.browsing_history().is_empty());
         assert_ne!(page.search_engine(), SearchEngine::Wikipedia);
         std::fs::remove_dir_all(dir).unwrap();

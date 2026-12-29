@@ -814,12 +814,9 @@ impl Canvas {
             return;
         }
         let size = font_size(size);
-        let Some(ref font_face) = fonts.font else {
+        let Some(ascent) = fonts.ascent(size) else {
             return;
         };
-        let ascent = font_face
-            .horizontal_line_metrics(size)
-            .map_or(size, |metrics| metrics.ascent);
         let baseline = y as f32 + ascent;
         let has_rclip = self.has_rounded_clip();
         let mut pen = x as f32;
@@ -1397,12 +1394,9 @@ impl Canvas {
         blur_phys: f32,
     ) {
         let size = font_size(size);
-        let Some(ref font_face) = fonts.font else {
+        let Some(ascent) = fonts.ascent(size) else {
             return;
         };
-        let ascent = font_face
-            .horizontal_line_metrics(size)
-            .map_or(size, |metrics| metrics.ascent);
         let baseline = fy + ascent;
         let sigma = (blur_phys * 0.5).clamp(0.25, 16.0);
         let rad = (sigma * 2.5).ceil() as i64;
@@ -1789,9 +1783,13 @@ struct PositionedGlyph {
     y_offset: f32,
 }
 
-pub struct Fonts {
+struct ParsedFace {
     bytes: Vec<u8>,
-    font: Option<fontdue::Font>,
+    raster: fontdue::Font,
+}
+
+pub struct Fonts {
+    face: Option<Rc<ParsedFace>>,
     cache: HashMap<(u16, u32), (fontdue::Metrics, Vec<u8>)>,
     cached_bytes: usize,
     shape_cache: HashMap<(u64, u32), (Box<str>, f32, Rc<[PositionedGlyph]>)>,
@@ -1807,8 +1805,7 @@ impl Fonts {
     /// where no font bytes or filesystem access exist.
     pub(crate) fn fallback_metrics() -> Self {
         Self {
-            bytes: Vec::new(),
-            font: None,
+            face: None,
             cache: HashMap::new(),
             cached_bytes: 0,
             shape_cache: HashMap::new(),
@@ -1823,20 +1820,12 @@ impl Fonts {
     /// Parse caller-owned font data without selecting a platform font or doing I/O.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
         let bytes = crate::woff::decode_font_bytes(bytes)?;
-        let font = fontdue::Font::from_bytes(&*bytes, fontdue::FontSettings::default())
+        let raster = fontdue::Font::from_bytes(&*bytes, fontdue::FontSettings::default())
             .map_err(|error| format!("Cannot rasterize font: {error}"))?;
         rustybuzz::Face::from_slice(&bytes, 0).ok_or_else(|| "Cannot shape font".to_owned())?;
         Ok(Self {
-            bytes,
-            font: Some(font),
-            cache: HashMap::new(),
-            cached_bytes: 0,
-            shape_cache: HashMap::new(),
-            shape_cached_bytes: 0,
-            shaping_stats: Default::default(),
-            synthetic_styles: false,
-            bold: None,
-            families: HashMap::new(),
+            face: Some(Rc::new(ParsedFace { bytes, raster })),
+            ..Self::fallback_metrics()
         })
     }
 
@@ -1845,6 +1834,24 @@ impl Fonts {
         let mut fonts = Self::from_bytes(bytes)?;
         fonts.bold = bold.map(Self::from_bytes).transpose()?.map(Box::new);
         Ok(fonts)
+    }
+
+    /// Share only the immutable base faces. Page fonts, text and caches start empty.
+    pub fn for_new_page(&self) -> Self {
+        Self {
+            face: self.face.clone(),
+            bold: self.bold.as_ref().map(|face| Box::new(face.for_new_page())),
+            ..Self::fallback_metrics()
+        }
+    }
+
+    fn raster(&self) -> Option<&fontdue::Font> {
+        self.face.as_ref().map(|face| &face.raster)
+    }
+
+    fn ascent(&self, size: f32) -> Option<f32> {
+        let metrics = self.raster()?.horizontal_line_metrics(size);
+        Some(metrics.map_or(size, |m| m.ascent))
     }
 
     pub fn clear_families(&mut self) {
@@ -1920,7 +1927,7 @@ impl Fonts {
     /// Measure the same shaped advances that `Canvas::text` paints.
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
         let size = font_size(size);
-        if self.font.is_none() {
+        if self.face.is_none() {
             return (text.chars().count() as f32 * size * 0.6).max(0.0);
         }
         if text.len() <= 256 {
@@ -1943,8 +1950,7 @@ impl Fonts {
 
     pub fn line_height(&self, size: f32) -> i32 {
         let size = font_size(size);
-        self.font
-            .as_ref()
+        self.raster()
             .and_then(|f| f.horizontal_line_metrics(size))
             .map_or(size * 1.25, |metrics| metrics.new_line_size)
             .ceil() as i32
@@ -1970,8 +1976,7 @@ impl Fonts {
         }
         let size = font_size(size);
         self.weighted(bold)
-            .font
-            .as_ref()
+            .raster()
             .filter(|f| f.has_glyph('x'))
             .map(|f| f.metrics('x', size).bounds.height.round())
             .filter(|h| h.is_finite() && *h > 0.)
@@ -1981,8 +1986,7 @@ impl Fonts {
     pub(crate) fn css_line_metrics(&self, size: f32, bold: bool) -> (f32, f32) {
         let size = font_size(size);
         self.weighted(bold)
-            .font
-            .as_ref()
+            .raster()
             .and_then(|f| f.horizontal_line_metrics(size))
             .map_or((size, size * 1.2), |m| {
                 let ascent = m.ascent.round();
@@ -2007,7 +2011,8 @@ impl Fonts {
         };
         self.shaping_stats.misses = self.shaping_stats.misses.saturating_add(1);
         // The face was validated when the font was loaded and bytes are private.
-        let face = rustybuzz::Face::from_slice(&self.bytes, 0).expect("validated font face");
+        let bytes = &self.face.as_ref().expect("validated font face").bytes;
+        let face = rustybuzz::Face::from_slice(bytes, 0).expect("validated font face");
         let scale = size / face.units_per_em() as f32;
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(text);
@@ -2056,8 +2061,7 @@ impl Fonts {
         let key = (id, size.to_bits());
         if !self.cache.contains_key(&key) {
             let glyph = self
-                .font
-                .as_ref()
+                .raster()
                 .expect("validated font face")
                 .rasterize_indexed(id, size);
             if self.cached_bytes + glyph.1.len() > GLYPH_CACHE_BYTES
@@ -2086,6 +2090,26 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn pages_share_only_parsed_faces() {
+        let mut first = shaping_fonts();
+        first.bold = Some(Box::new(shaping_fonts()));
+        first.register_family("web", first.face.as_ref().unwrap().bytes.clone());
+        let width = first.width_weight("bold", 17., true);
+        Canvas::new(70, 40, 0).text(&mut first, 1, 2, "one", 16., 1);
+        assert!(!first.cache.is_empty());
+        assert_eq!(first.families.len(), 1);
+        let mut next = first.for_new_page();
+        for bold in [false, true] {
+            let face = |f: &Fonts| f.weighted(bold).face.clone().unwrap();
+            assert!(Rc::ptr_eq(&face(&first), &face(&next)));
+        }
+        assert!(next.cache.is_empty() && next.families.is_empty());
+        assert_eq!(next.shaping_cache_stats(), ShapingCacheStats::default());
+        drop(first);
+        assert_eq!(next.width_weight("bold", 17., true), width);
     }
 
     #[test]
@@ -2122,7 +2146,7 @@ mod tests {
     #[test]
     fn shaping_totals_survive_retired_downloaded_faces() {
         let mut fonts = shaping_fonts();
-        fonts.register_family("fixture", fonts.bytes.clone());
+        fonts.register_family("fixture", fonts.face.as_ref().unwrap().bytes.clone());
         fonts
             .select_family(&["fixture".into()])
             .width("fixture", 16.);
@@ -2454,7 +2478,7 @@ mod tests {
     #[test]
     fn synthetic_bold_and_italic_apply_only_to_downloaded_families() {
         let mut fonts = shaping_fonts();
-        fonts.register_family("WebMono", fonts.bytes.clone());
+        fonts.register_family("WebMono", fonts.face.as_ref().unwrap().bytes.clone());
 
         // System fonts without a bold face keep exact regular pixels.
         let mut sys_reg = Canvas::new(160, 40, 0xffffff);

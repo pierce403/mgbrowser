@@ -49,12 +49,13 @@ The manifest sets allowed features; Cargo.lock pins the resolved versions. The G
 
 ### Font loading in development builds
 
-Each desktop tab parses the default font and, when available,
-its bold companion. Development and test builds use optimization
-level 2 for `fontdue` and `ttf-parser` to reduce the time to the
-first frame and to open a new tab. Both retain debug assertions,
-overflow checks and debug symbols. Source stepping inside these
-two libraries may skip lines. For an unoptimized comparison,
+Desktop and headless sessions parse the default font and its optional
+bold companion at startup. New tabs reuse those immutable faces with
+their own text caches. Downloaded fonts remain local to each page.
+Development and test builds use optimization level 2 for `fontdue`
+and `ttf-parser` to reduce the time to the first frame. Both retain
+debug assertions, overflow checks and debug symbols. Source stepping
+inside these two libraries may skip lines. For an unoptimized comparison,
 pass `--config profile.dev.package.fontdue.opt-level=0` and
 `--config profile.dev.package.ttf-parser.opt-level=0` to Cargo.
 The release profile and the selected font files are unchanged.

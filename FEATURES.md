@@ -1579,6 +1579,10 @@ inside arbitrary elements remains open.
 
 Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF, WebP and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
 
+The desktop and headless browser share the startup font faces across
+tabs. Page text, downloaded families and glyph caches remain separate.
+See [font loading](docs/DEPENDENCIES.md#font-loading-in-development-builds).
+
 ### Test Criteria
 
 - [ ] All required versioned DOM/layout/pixel fixtures pass.

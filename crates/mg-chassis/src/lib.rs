@@ -1056,6 +1056,10 @@ impl Browser {
     pub fn new(fonts: Fonts, scripts: Arc<dyn scripts::ScriptRuntime>) -> Self {
         Self::new_with_session(fonts, scripts, net::Session::default())
     }
+    /// Fresh page fonts sharing only the host-supplied regular and bold faces.
+    pub fn fonts_for_new_page(&self) -> Fonts {
+        self.fonts.for_new_page()
+    }
     /// Compose a page with a host-selected HTTP/cookie session. Tabs may share
     /// a cloned network session, but each page still needs its own script service.
     pub fn new_with_session(

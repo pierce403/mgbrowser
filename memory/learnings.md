@@ -553,3 +553,6 @@
 - A file collision is retryable only when creating a numbered
   download. Test a short write separately and require the partial
   file to disappear without changing the existing download.
+- When sharing immutable faces, also test the next tab after
+  removing temporary font copies and after closing every page.
+  Compare local and downloaded text with a cold cache in each tab.
