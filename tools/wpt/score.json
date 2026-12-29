@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 255,
-    "PASS": 694,
+    "FAIL": 253,
+    "PASS": 696,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -3847,11 +3847,11 @@
       "test": "css/css-flexbox/select-element-zero-height-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/stretch-flex-item-checkbox-input.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/stretch-flex-item-radio-input.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "1ea329df9f21b05cab6447f771a742e79aac31819250d0eb32782ca0281805c0",
+  "source_sha256": "8c44708f141cdca49cfb9407e0e067f3b2213b721c7862a988b02d4ec52458e3",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

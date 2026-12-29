@@ -407,3 +407,6 @@
   store and after retry. A blank in-memory view cannot prove deletion.
 - For timed socket reads, test a process pause during a partial message.
   Verify both the original connection and the original timeout.
+- When changing a control’s sizing box, compare checked pixels at
+  and below twice the indicator inset. Test the last clickable pixel
+  and the adjacent miss independently of the layout rectangle.

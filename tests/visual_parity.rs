@@ -4916,3 +4916,76 @@ fn inline_flex_item_baseline_skips_an_empty_group_after_collapse() {
         );
     }
 }
+
+#[test]
+fn block_control_small_toggles_keep_their_marks_and_targets_beside_floats() {
+    let d = parse(
+        "<!doctype html><style>*{margin:0}input{display:block;width:8px;height:8px}#c,#d{width:6px;height:6px}</style>\
+    <div style='float:left;width:20px;height:40px'></div>\
+    <input id=a type=radio checked><input id=b type=radio>\
+    <input id=c type=checkbox checked><input id=d type=checkbox>",
+        "https://visual.example/",
+    );
+    for scale in [1., 1.25, 2.] {
+        let f = render_scaled(
+            &d,
+            &mut fonts(),
+            Viewport {
+                width: 80,
+                height: 48,
+                scroll: 0,
+            },
+            &Controls::default(),
+            scale,
+        );
+        assert!(f.diagnostics.entries.is_empty());
+        for (sel, y, n, ink) in [
+            ("#a", 0, 8, 0x277453),
+            ("#b", 8, 8, 0xffffff),
+            ("#c", 16, 6, 0x277453),
+            ("#d", 22, 6, 0xffffff),
+        ] {
+            let r = box_of(&d, &f, sel);
+            assert_eq!((r.x, r.y, r.width, r.height), (20, y, n, n));
+            let e = |x: i32| f.canvas.physical_edge(i64::from(x)) as u32;
+            let half = n as i32 / 2;
+            assert_eq!(
+                pixel(&f, e(20 + half), e(y + half)) & 0xffffff,
+                ink,
+                "{sel} at {scale}"
+            );
+            assert!(f.hits.iter().any(|h| (h.x, h.y, h.w, h.h) == (20, y, n, n)
+                && matches!(h.action, mg_sparkle::render::Action::Toggle(_))));
+        }
+    }
+}
+
+#[test]
+fn block_control_places_replaced_boxes_without_inline_leading_or_float_overlap() {
+    for element in [
+        "<input>",
+        "<select></select>",
+        "<textarea></textarea>",
+        "<button>OK</button>",
+        "<canvas></canvas>",
+        "<svg></svg>",
+    ] {
+        let first = element.replacen('>', " id=a>", 1);
+        let last = element.replacen('>', " id=b>", 1);
+        let (d, f) = render_html(
+            &format!(
+                "<style>main>*{{display:block;width:25%;height:20px;margin:0 auto;box-sizing:border-box}}</style>\
+        <div style='float:left;width:80px;height:15px'></div><main>{first}{last}</main><div id=end></div>"
+            ),
+            192,
+            80,
+        );
+        let a = box_of(&d, &f, "#a");
+        let b = box_of(&d, &f, "#b");
+        assert_eq!(
+            (a.x, a.y, a.width, b.x, b.y, box_of(&d, &f, "#end").y),
+            (112, 0, 48, 72, 20, 40),
+            "{element}"
+        );
+    }
+}

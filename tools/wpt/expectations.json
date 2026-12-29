@@ -1666,6 +1666,8 @@
     "css/css-flexbox/select-element-multiple.html",
     "css/css-flexbox/select-element-zero-height-001.html",
     "css/css-flexbox/select-element-zero-height-002.html",
+    "css/css-flexbox/stretch-flex-item-checkbox-input.html",
+    "css/css-flexbox/stretch-flex-item-radio-input.html",
     "css/css-flexbox/stretch-input-in-column.html",
     "css/css-flexbox/stretch-obeys-min-max-001.html",
     "css/css-flexbox/stretch-obeys-min-max-003.html",

@@ -1451,7 +1451,10 @@ pub(crate) fn render_scaled_profiled(
                             0xffffff,
                         );
                         if *checked {
-                            let pad = if is_radio { 4 } else { 3 };
+                            // Preserve a visible mark even when CSS makes the
+                            // control smaller than twice its usual inset.
+                            let inset = if is_radio { 4 } else { 3 };
+                            let pad = inset.min(rw.min(rh).saturating_sub(1) / 2);
                             let iw = rw.saturating_sub(pad * 2);
                             let ih = rh.saturating_sub(pad * 2);
                             if iw > 0 && ih > 0 {
@@ -4581,7 +4584,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             out.push(Token::Break(id));
         } else if s.layout.float != crate::style::FloatSide::None {
             out.push(Token::Float(id));
-        } else if matches!(node.tag.as_str(), "img" | "svg" | "canvas") && is_block(s.display) {
+        } else if self.is_replaced(id) && is_block(s.display) {
             out.push(Token::Block(id));
         } else if self.is_replaced(id)
             || matches!(
@@ -4973,15 +4976,14 @@ impl<'a, 'c> Layout<'a, 'c> {
                             self.last_float_top = self.last_float_top.max(top + m[0]);
                         }
                     }
-                    let image = self.document.nodes[child].tag == "img";
-                    if !image && !self.floats.is_empty() && self.establishes_bfc(child) {
+                    let replaced = self.is_replaced(child);
+                    if !replaced && !self.floats.is_empty() && self.establishes_bfc(child) {
                         let (m, p) = self.edges(child, width);
                         let cs = self.styles[child].clone();
                         let is_tbl = is_table(cs.display);
                         let is_auto_w = cs.width == Length::Auto
                             && cs.layout.width_intrinsic.is_none()
                             && !is_tbl
-                            && !self.is_replaced(child)
                             && !(cs.layout.aspect_ratio.is_some()
                                 && height_length(cs.height, containing_height).is_some());
                         let mut cy = top;
@@ -5076,7 +5078,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                         if parent.is_some() {
                             self.inline_baseline = Some((child, None));
                         }
-                        let (_, outer) = if image {
+                        let (_, outer) = if replaced {
                             if !self.spend(depth + 1) {
                                 break;
                             }
@@ -5808,7 +5810,7 @@ impl<'a, 'c> Layout<'a, 'c> {
     }
     // CSS 2 §10.3.4. Size against the full containing block first. Only
     // the placement of the border box depends on the space beside floats.
-    fn position_block_image(
+    fn position_replaced_block(
         &mut self,
         id: usize,
         parent: usize,
@@ -5866,7 +5868,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         y: f32,
         basis: f32,
         containing_height: Option<f32>,
-        image_block: Option<usize>,
+        block_parent: Option<usize>,
     ) -> (f32, f32) {
         let (w, h) = self.replaced_size(id, basis, containing_height);
         let (m, p) = self.edges(id, basis);
@@ -5891,9 +5893,9 @@ impl<'a, 'c> Layout<'a, 'c> {
             h: h + p[0] + p[2],
         };
         let mut advance = (r.w + m[1] + m[3], r.h + m[0] + m[2]);
-        if let Some(parent) = image_block {
+        if let Some(parent) = block_parent {
             let before = r.y;
-            if !self.position_block_image(id, parent, x, basis, m, &mut r) {
+            if !self.position_replaced_block(id, parent, x, basis, m, &mut r) {
                 return (0., 0.);
             }
             advance.1 += r.y - before;

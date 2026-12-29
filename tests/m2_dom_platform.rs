@@ -1401,3 +1401,32 @@ fn inline_flex_item_baseline_updates_across_reordered_and_reversed_lines() {
         "26,41|45,20|26,41|41,16|41,19|45,23"
     );
 }
+
+#[test]
+fn block_control_tracks_clicks_and_live_display_and_sizing_changes() {
+    let (mut realm, r) = start(
+        r#"<!doctype html>
+    <style>*{margin:0}main{width:120px}input{display:block;width:40px;height:20px;border:2px solid;vertical-align:top}</style>
+    <main><input id=a type=checkbox><input id=b type=radio></main><p id=out></p>
+    <script>
+    const a=document.getElementById('a'), b=document.getElementById('b');
+    function read(){
+        const r=b.getBoundingClientRect();
+        return [a.checked,r.x,r.y,r.width].join(',');
+    }
+    const log=[read()];
+    a.addEventListener('click',()=>{
+        a.style.display=b.style.display='inline-block';
+        log.push(read());
+        b.style.display='block'; b.style.boxSizing='content-box';
+        log.push(read());
+        document.getElementById('out').textContent=log.join('|');
+    });
+    </script>"#,
+    );
+    let r = click(&mut realm, node(&r, "#a"));
+    assert_eq!(
+        text_of(&r, "#out"),
+        "false,0,20,40|true,40,0,40|true,0,20,44"
+    );
+}

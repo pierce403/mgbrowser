@@ -114,6 +114,13 @@ per-origin `localStorage`, per-tab `sessionStorage`, `HttpOnly`-isolated
 and parent-brokered same-origin `fetch()` and `XMLHttpRequest`. See
 [docs/RELEASE-v0.9.28.md](docs/RELEASE-v0.9.28.md).
 
+Block form controls use their own line in ordinary flow. Replaced
+blocks including canvas and SVG account for nearby floats and
+automatic side margins. Radio buttons and checkboxes default to
+border-box sizing and retain a checked mark in smaller controls.
+The `block_control` tests check activation, scaled paint, live
+changes to display and box sizing, placement and hit rectangles.
+
 ### Test criteria
 
 - [x] Standalone and form-associated controls (`checkbox`, `radio`, `<select>`, `<button>`, `<textarea>`, `<label>`, `<details>`, `<dialog>`) and `<div onclick>` pass layout, rendering, hit-test, and activation suites (`m2_dom_platform`).
