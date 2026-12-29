@@ -223,6 +223,13 @@ While a link is loading, only its original tab shows it as pending.
 Opening another tab does not copy that temporary row. The result
 appears in the other tabs when the request finishes.
 
+Downloads can be up to 8 MiB each. The desktop creates a new file
+and adds a number before the extension if the name is taken.
+It tries the original name and numbers 1 through 999. Automation
+using `allowAndName` requests an exact identifier as the filename.
+If that name is taken the save fails. Neither mode overwrites an
+existing file.
+
 The manager keeps up to 64 entries, newest requests first.
 It drops a finished entry before a request still in progress.
 If a tab already has 64 requests waiting for a response or a

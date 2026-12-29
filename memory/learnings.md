@@ -550,3 +550,6 @@
 - Check the actual arguments from the running browser when
   testing an update. It chooses the tabs even when the new
   executable already understands local pages.
+- A file collision is retryable only when creating a numbered
+  download. Test a short write separately and require the partial
+  file to disappear without changing the existing download.
