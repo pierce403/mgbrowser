@@ -140,6 +140,12 @@ focus on the same action and row if still visible. If the control
 disappears, focus moves to **Close**. Check the focus ring before
 pressing Enter.
 
+When rows appear, disappear or change order in an open History,
+Bookmarks or Downloads list, focus moves to **Close** and the dialog
+drops pending clicks on the old list. After removing a visit or
+bookmark, use Tab or the arrow keys to select another entry.
+Pressing Enter a second time closes the dialog.
+
 Press Ctrl+Shift+Delete in a desktop window to clear the history,
 cookies, local storage, saved tab list and download list for the current
 profile. Bookmarks, settings and files already downloaded stay in place.

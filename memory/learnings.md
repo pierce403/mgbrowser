@@ -447,3 +447,7 @@
   longest label and the panel margin. For fractional scaling,
   verify which logical side of a breakpoint the physical size
   actually reaches after rounding.
+- Exercise list updates during a pointer press and between
+  consecutive Enter events. Check which entry was removed and
+  which URL was loaded. Include inactive lists reopened with
+  keyboard input queued before the next frame.

@@ -401,7 +401,7 @@ impl Browser {
                 self.dialog_button(c, (x, y + 142), 212, "Close", Action::CloseMenu, 4);
             }
         }
-        self.clamp_dialog_page();
+        self.move_dialog_page(0);
         if self.bookmarks_open {
             self.paint_bookmarks(c);
         }

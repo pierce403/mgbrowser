@@ -681,7 +681,7 @@ impl Browser {
     fn modal_open(&self) -> bool {
         self.popup_modal_open()
     }
-    fn clamp_dialog_page(&mut self) {
+    fn move_dialog_page(&mut self, delta: isize) {
         let rows = self.bookmark_rows();
         let (page, len) = if self.bookmarks_open {
             (&mut self.bookmark_page, self.bookmarks.len())
@@ -692,7 +692,16 @@ impl Browser {
         } else {
             return;
         };
-        *page = (*page).min(len.saturating_sub(1) / rows);
+        *page = page
+            .saturating_add_signed(delta)
+            .min(len.saturating_sub(1) / rows);
+    }
+    fn list_changed(&mut self) {
+        // A row index can now refer to a different entry. Close is last.
+        self.move_dialog_page(0);
+        self.modal_focus = self.modal_actions().len().saturating_sub(1);
+        self.hits.clear();
+        self.pointer_press = None;
     }
     fn list_actions<const N: usize>(
         &self,
@@ -990,17 +999,19 @@ impl Browser {
     }
     /// Supply bookmarks from a host store. Chassis never accesses user files.
     pub fn set_bookmarks(&mut self, entries: Vec<bookmarks::Bookmark>) {
-        self.bookmarks = entries
+        let entries = entries
             .into_iter()
             .take(bookmarks::MAX_BOOKMARKS)
             .filter_map(|b| bookmarks::Bookmark::new(&b.url, &b.title).ok())
             .collect();
-        self.bookmark_page = self
-            .bookmark_page
-            .min(self.bookmarks.len().saturating_sub(1) / self.bookmark_rows());
-        self.modal_focus = 0;
-        self.hits.clear();
-        self.pointer_press = None;
+        let changed = self.bookmarks_open && self.bookmarks != entries;
+        self.bookmarks = entries;
+        if changed {
+            self.list_changed();
+        } else {
+            self.hits.clear();
+            self.pointer_press = None;
+        }
         self.hovered_link = None;
         self.refresh_current_internal_page();
         self.dirty = true;
@@ -4208,6 +4219,7 @@ impl Browser {
                 self.about_open = false;
                 self.settings_open = false;
                 self.bookmark_refresh = true;
+                self.move_dialog_page(0);
                 self.modal_focus = 0;
             }
             Action::ToggleBookmark => {
@@ -4234,14 +4246,11 @@ impl Browser {
                         Some(bookmarks::BookmarkChange::Remove(bookmark.url.clone()));
                 }
             }
-            Action::BookmarkPage(next) => {
-                self.bookmarks_open = true;
-                let last = self.bookmarks.len().saturating_sub(1) / self.bookmark_rows();
-                self.bookmark_page = if next {
-                    (self.bookmark_page + 1).min(last)
-                } else {
-                    self.bookmark_page.saturating_sub(1)
-                };
+            Action::BookmarkPage(next) | Action::HistoryPage(next) | Action::DownloadPage(next) => {
+                self.bookmarks_open = matches!(action, Action::BookmarkPage(_));
+                self.history_open = matches!(action, Action::HistoryPage(_));
+                self.downloads_open = matches!(action, Action::DownloadPage(_));
+                self.move_dialog_page(if next { 1 } else { -1 });
                 self.modal_focus = 0;
             }
             Action::Menu => {
@@ -4457,6 +4466,7 @@ impl Browser {
                 self.close_undocked_devtools();
                 self.dismiss_browser_dialogs();
                 self.history_open = true;
+                self.move_dialog_page(0);
                 self.modal_focus = 0;
             }
             Action::OpenHistory(index) => {
@@ -4472,18 +4482,9 @@ impl Browser {
                     let change = history::HistoryChange::Remove(url);
                     history::apply_in_memory(&mut self.browsing_history, &change);
                     self.history_changes.push(change);
+                    self.list_changed();
                     self.refresh_current_internal_page();
                 }
-            }
-            Action::HistoryPage(next) => {
-                self.history_open = true;
-                let last = self.browsing_history.len().saturating_sub(1) / self.bookmark_rows();
-                self.history_page = if next {
-                    (self.history_page + 1).min(last)
-                } else {
-                    self.history_page.saturating_sub(1)
-                };
-                self.modal_focus = 0;
             }
             Action::ClearBrowsingData => {
                 self.menu_open = false;
@@ -4512,16 +4513,7 @@ impl Browser {
                 self.close_undocked_devtools();
                 self.dismiss_browser_dialogs();
                 self.downloads_open = true;
-                self.modal_focus = 0;
-            }
-            Action::DownloadPage(next) => {
-                self.downloads_open = true;
-                let last = self.downloads.len().saturating_sub(1) / self.bookmark_rows();
-                self.download_page = if next {
-                    (self.download_page + 1).min(last)
-                } else {
-                    self.download_page.saturating_sub(1)
-                };
+                self.move_dialog_page(0);
                 self.modal_focus = 0;
             }
             Action::ClearDownloads => {
@@ -7235,7 +7227,7 @@ impl Browser {
             self.width = width;
             self.height = height;
             if let Some(action) = focus {
-                self.clamp_dialog_page();
+                self.move_dialog_page(0);
                 let actions = self.modal_actions();
                 let index = |target| actions.iter().position(|a| *a == target);
                 self.modal_focus = index(action)

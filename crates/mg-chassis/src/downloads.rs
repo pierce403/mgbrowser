@@ -254,11 +254,14 @@ impl crate::Browser {
         &self.downloads
     }
 
-    pub fn set_downloads(&mut self, entries: Vec<DownloadEntry>) {
+    pub fn set_downloads(&mut self, mut entries: Vec<DownloadEntry>) {
+        if entries.len() > MAX_DOWNLOAD_HISTORY {
+            entries.drain(..entries.len() - MAX_DOWNLOAD_HISTORY);
+        }
+        let changed = self.downloads_open && self.downloads != entries;
         self.downloads = entries;
-        if self.downloads.len() > MAX_DOWNLOAD_HISTORY {
-            let drain = self.downloads.len() - MAX_DOWNLOAD_HISTORY;
-            self.downloads.drain(0..drain);
+        if changed {
+            self.list_changed();
         }
         self.refresh_current_internal_page();
         self.dirty = true;
@@ -494,6 +497,9 @@ impl crate::Browser {
             self.downloads.remove(0);
         }
         self.downloads.push(entry);
+        if self.downloads_open {
+            self.list_changed();
+        }
     }
 }
 

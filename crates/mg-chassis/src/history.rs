@@ -99,14 +99,16 @@ pub fn apply_in_memory(entries: &mut Vec<HistoryEntry>, change: &HistoryChange) 
 
 impl crate::Browser {
     pub fn set_browsing_history(&mut self, entries: Vec<HistoryEntry>) {
-        self.browsing_history = entries
+        let entries = entries
             .into_iter()
             .take(MAX_HISTORY)
             .filter_map(|e| HistoryEntry::new(&e.url, &e.title, e.timestamp_secs, e.visits).ok())
             .collect();
-        self.history_page = self
-            .history_page
-            .min(self.browsing_history.len().saturating_sub(1) / self.bookmark_rows());
+        let changed = self.history_open && self.browsing_history != entries;
+        self.browsing_history = entries;
+        if changed {
+            self.list_changed();
+        }
         self.refresh_current_internal_page();
         self.dirty = true;
     }
@@ -140,6 +142,9 @@ impl crate::Browser {
         };
         if HistoryEntry::new(url, title, now_secs, 1).is_ok() {
             apply_in_memory(&mut self.browsing_history, &change);
+            if self.history_open {
+                self.list_changed();
+            }
             if self.history_changes.len() < MAX_HISTORY {
                 self.history_changes.push(change);
             }

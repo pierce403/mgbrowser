@@ -1,7 +1,7 @@
-//! A change of dialog geometry must not turn Enter into a different action.
+//! Resizing or refreshing a dialog must preserve or cancel a pending action.
 use mg_chassis::{
     Browser, Key, ThemePreference,
-    bookmarks::Bookmark,
+    bookmarks::{Bookmark, BookmarkChange},
     downloads::{DownloadEntry, DownloadState},
     history::{HistoryChange, HistoryEntry},
     scripts::DisabledScripts,
@@ -76,10 +76,8 @@ fn history_close_survives_appearance_of_clear_all() {
     assert_eq!(app.browsing_history().len(), 2);
 }
 
-#[test]
-fn downloads_close_survives_appearance_of_clear_all() {
-    let mut app = browser(399, 600);
-    app.set_downloads(vec![DownloadEntry {
+fn download() -> DownloadEntry {
+    DownloadEntry {
         id: 1,
         url: FIRST.into(),
         filename: "fixture.txt".into(),
@@ -88,7 +86,13 @@ fn downloads_close_survives_appearance_of_clear_all() {
         bytes: 1,
         state: DownloadState::Completed,
         error: None,
-    }]);
+    }
+}
+
+#[test]
+fn downloads_close_survives_appearance_of_clear_all() {
+    let mut app = browser(399, 600);
+    app.set_downloads(vec![download()]);
     app.handle_key(Key::Character('j'), true, false, false);
     app.paint(); // Close is the only control.
     app.resize(400, 600);
@@ -196,4 +200,145 @@ fn row_removal_is_unchanged_when_the_count_of_pages_is_unchanged() {
         [HistoryChange::Remove(SECOND.into())]
     );
     assert_eq!(app.browsing_history()[0].url, FIRST);
+}
+
+#[test]
+fn refreshed_history_does_not_turn_close_into_remove() {
+    let mut app = history(640, 600);
+    let mut rows = app.browsing_history().to_vec();
+    app.handle_key(Key::Tab, false, true, false);
+    rows.insert(
+        0,
+        HistoryEntry::new("https://example.test/new", "new visit", 2, 1).unwrap(),
+    );
+    app.set_browsing_history(rows);
+    app.paint();
+    enter(&mut app);
+    assert!(app.take_history_changes().is_empty());
+    assert_eq!(app.browsing_history().len(), 3);
+}
+
+#[test]
+fn a_disappearing_visit_cannot_turn_enter_into_a_profile_clear() {
+    let mut app = history(640, 600);
+    tab(&mut app, 2);
+    app.set_browsing_history(app.browsing_history()[..1].to_vec());
+    enter(&mut app);
+    assert!(!app.take_clear_browsing_data());
+    assert_eq!(app.browsing_history().len(), 1);
+}
+
+#[test]
+fn removing_a_visit_does_not_arm_the_next_remove_button() {
+    let mut app = history(640, 600);
+    tab(&mut app, 1);
+    enter(&mut app);
+    app.paint();
+    assert_eq!(
+        app.take_history_changes(),
+        [HistoryChange::Remove(FIRST.into())]
+    );
+    enter(&mut app);
+    assert!(app.take_history_changes().is_empty());
+    assert_eq!(app.browsing_history()[0].url, SECOND);
+}
+
+#[test]
+fn history_refresh_cancels_a_pending_click_even_before_repaint() {
+    for paint in [false, true] {
+        let mut app = history(640, 600);
+        app.pointer_down(555, 112);
+        let mut rows = app.browsing_history().to_vec();
+        rows.reverse();
+        app.set_browsing_history(rows);
+        if paint {
+            app.paint();
+        }
+        app.pointer_up(555, 112);
+        assert!(app.take_history_changes().is_empty());
+        app.paint();
+        click(&mut app, 555, 112);
+        assert_eq!(
+            app.take_history_changes(),
+            [HistoryChange::Remove(SECOND.into())]
+        );
+    }
+}
+
+#[test]
+fn an_arriving_download_cannot_replace_close_with_clear() {
+    let mut app = browser(640, 600);
+    app.handle_key(Key::Character('j'), true, false, false);
+    app.paint();
+    app.set_downloads(vec![download()]);
+    app.paint();
+    enter(&mut app);
+    assert_eq!(app.downloads().len(), 1);
+}
+
+#[test]
+fn a_background_bookmark_update_cannot_select_a_different_theme() {
+    let mut app = browser(640, 600);
+    app.set_theme_preference(ThemePreference::Dark);
+    click(&mut app, 612, 31);
+    click(&mut app, 500, 142);
+    app.handle_key(Key::Tab, false, false, false); // System size
+    app.set_bookmarks(vec![Bookmark::new(FIRST, "Fixture").unwrap()]);
+    enter(&mut app);
+    assert_eq!(app.take_theme_change(), None);
+    assert!(app.take_scale_change().is_some());
+}
+
+#[test]
+fn unchanged_history_keeps_the_selected_visit() {
+    let mut app = history(640, 600);
+    tab(&mut app, 3);
+    app.set_browsing_history(app.browsing_history().to_vec());
+    app.paint();
+    enter(&mut app);
+    assert_eq!(
+        app.take_history_changes(),
+        [HistoryChange::Remove(SECOND.into())]
+    );
+}
+
+#[test]
+fn reopening_after_a_closed_history_list_shrinks_uses_the_first_page_before_paint() {
+    let mut app = history(640, 240);
+    tab(&mut app, 2);
+    enter(&mut app);
+    app.paint();
+    app.handle_key(Key::Escape, false, false, false);
+    app.set_browsing_history(app.browsing_history()[..1].to_vec());
+    app.handle_key(Key::Character('h'), true, false, false);
+    tab(&mut app, 1);
+    enter(&mut app);
+    assert!(!app.take_clear_browsing_data());
+    assert_eq!(
+        app.take_history_changes(),
+        [HistoryChange::Remove(FIRST.into())]
+    );
+}
+
+#[test]
+fn reopening_after_a_closed_bookmark_list_shrinks_uses_the_first_page_before_paint() {
+    let mut app = browser(640, 240);
+    let first = Bookmark::new(FIRST, "First").unwrap();
+    app.set_bookmarks(vec![
+        first.clone(),
+        Bookmark::new(SECOND, "Second").unwrap(),
+    ]);
+    app.handle_key(Key::Character('o'), true, true, false);
+    tab(&mut app, 2);
+    enter(&mut app);
+    app.paint();
+    app.handle_key(Key::Escape, false, false, false);
+    app.set_bookmarks(vec![first]);
+    app.handle_key(Key::Character('o'), true, true, false);
+    tab(&mut app, 1);
+    enter(&mut app);
+    assert!(matches!(
+        app.take_bookmark_change(),
+        Some(BookmarkChange::Remove(url)) if url == FIRST
+    ));
 }
