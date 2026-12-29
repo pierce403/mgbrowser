@@ -174,7 +174,8 @@ autocomplete dropdown (`Up`/`Down`/`Enter`/click across bookmarks, history, and
 `chrome://version` pages; Find in Page (`Ctrl+F` / `F3` / `Shift+F3`) with live
 match counter, active/inactive highlights, and scroll-into-view; persistent
 user-local `$XDG_CONFIG_HOME/mgbrowser/history.json` (`O_NOFOLLOW`, `0o600`,
-advisory `flock`, 512 entries, `Ctrl+H`) and Clear Browsing Data
+advisory `flock`, up to 512 distinct URLs, newest first, within 2 MiB
+of serialized history, `Ctrl+H`) and Clear Browsing Data
 (`Ctrl+Shift+Delete`); pure-Rust file downloads (`Content-Disposition:
 attachment`, `<a download>`, `Save link as...`, `Ctrl+S` Save Page, `Ctrl+J`,
 `~/Downloads` with `create_new(true)` + `(1)` collision numbering up to `8 MiB`);

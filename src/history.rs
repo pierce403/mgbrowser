@@ -47,6 +47,12 @@ struct Entry {
     visits: u32,
 }
 
+fn json_bytes(value: &impl serde::Serialize) -> Result<u64, String> {
+    serde_json::to_vec(value)
+        .map(|v| v.len() as u64)
+        .map_err(|e| format!("Cannot save history: {e}"))
+}
+
 impl HistoryStore {
     pub fn user() -> Self {
         Self {
@@ -92,18 +98,27 @@ impl HistoryStore {
         for change in changes {
             apply_in_memory(&mut entries, change);
         }
-        let stored = Stored {
+        // Keep the newest prefix that the next launch can read. Count
+        // escaped JSON bytes, commas and the terminating newline.
+        let mut stored = Stored {
             version: 1,
-            entries: entries
-                .iter()
-                .map(|h| Entry {
-                    url: h.url.clone(),
-                    title: h.title.clone(),
-                    timestamp_secs: h.timestamp_secs,
-                    visits: h.visits,
-                })
-                .collect(),
+            entries: Vec::new(),
         };
+        let mut bytes = json_bytes(&stored)? + 1;
+        for h in &entries {
+            let entry = Entry {
+                url: h.url.clone(),
+                title: h.title.clone(),
+                timestamp_secs: h.timestamp_secs,
+                visits: h.visits,
+            };
+            bytes += u64::from(!stored.entries.is_empty()) + json_bytes(&entry)?;
+            if bytes > MAX_BYTES {
+                break;
+            }
+            stored.entries.push(entry);
+        }
+        entries.truncate(stored.entries.len());
         let temporary = parent.join(format!(
             ".history-{}-{}.tmp",
             std::process::id(),
@@ -197,5 +212,58 @@ mod tests {
             || store.load(),
         );
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn visit(i: usize, padding: usize) -> HistoryChange {
+        HistoryChange::Record {
+            url: format!("https://history.example/{i:03}/{}", "x".repeat(padding)),
+            title: "🧭\\\"".repeat(30),
+            timestamp_secs: (1000 + i) as u64,
+        }
+    }
+
+    #[test]
+    fn history_byte_limit_keeps_the_newest_visits_and_allows_more_edits() {
+        let store = scratch_store();
+        let changes: Vec<_> = (0..MAX_HISTORY).map(|i| visit(i, 6800)).collect();
+        let saved = store.apply_batch(&changes).unwrap();
+        assert!(saved.len() < MAX_HISTORY);
+        assert_eq!(saved[0].timestamp_secs, (999 + MAX_HISTORY) as u64);
+        assert!(
+            saved
+                .windows(2)
+                .all(|w| w[0].timestamp_secs == w[1].timestamp_secs + 1)
+        );
+        assert_eq!(store.load().unwrap(), saved);
+        let again = store.apply_batch(&changes[MAX_HISTORY - 1..]).unwrap();
+        assert_eq!(again[0].visits, 2);
+        assert_eq!(store.load().unwrap(), again);
+        store.apply_batch(&[HistoryChange::ClearAll]).unwrap();
+        assert!(store.load().unwrap().is_empty());
+        fs::remove_dir_all(store.path.unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn history_byte_limit_counts_escapes_commas_and_the_final_newline() {
+        let store = scratch_store();
+        let path = store.path.as_ref().unwrap();
+        let size = || fs::metadata(path).unwrap().len() as usize;
+        store.apply_batch(&[HistoryChange::ClearAll]).unwrap();
+        let envelope = size();
+        store.apply_batch(&[visit(0, 0)]).unwrap();
+        // Each of 256 entries has the same encoded size. The first has no comma.
+        let padding = MAX_BYTES as usize / 256 - (size() - envelope) - 1;
+        for extra in [0, 1] {
+            let mut batch = vec![HistoryChange::ClearAll];
+            batch.push(visit(0, padding + 1 - envelope));
+            batch.extend((1..255).map(|i| visit(i, padding)));
+            batch.push(visit(255, padding + extra));
+            let saved = store.apply_batch(&batch).unwrap();
+            assert_eq!(size() == MAX_BYTES as usize, extra == 0);
+            assert_eq!(saved.len(), 256 - extra);
+            assert_eq!(saved.last().unwrap().timestamp_secs, 1000 + extra as u64);
+            assert_eq!(store.load().unwrap(), saved);
+        }
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

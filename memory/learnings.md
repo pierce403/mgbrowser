@@ -380,3 +380,6 @@
 - To distinguish a JSON size error from a parse error, pad an
   otherwise valid versioned file with spaces to the exact limit.
   Repeat with one more space and compare the saved bytes.
+- A history entry count alone cannot guarantee reload. Check the
+  serialized byte limit with escaped strings, commas and the final
+  newline, then visit a page and reopen the saved profile.
