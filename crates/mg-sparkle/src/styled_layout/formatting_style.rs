@@ -23,6 +23,8 @@ pub(super) struct Measurements {
     pub(super) min_height: Option<f32>,
     pub(super) max_height: Option<f32>,
     pub(super) row_basis: Option<f32>,
+    // Last group member. Replaced by the border-relative offset before paint.
+    pub(super) last_baseline: Option<f32>,
     pub(super) caption_height: f32,
     pub(super) image_content_width: Option<f32>,
 }
@@ -267,6 +269,14 @@ impl<'a> StyleView<'a> {
             })),
         }
     }
+    fn placed_alignment(self) -> mg::Alignment {
+        if self.measured.last_baseline.is_some() {
+            mg::Alignment::new(mg::AlignKeyword::FlexEnd)
+        } else {
+            self.style.layout.align_self
+        }
+    }
+
     /// Refuse lost or unimplemented semantics before giving Taffy any values.
     /// Outer-root positioning is deliberately not handled by this content view.
     pub(super) fn validate(self) -> Result<(), &'static str> {
@@ -310,7 +320,12 @@ impl<'a> StyleView<'a> {
         }
         content_alignment(l.align_content)?;
         self.content_justification()?;
-        for value in [l.align_items, l.justify_items, l.align_self, l.justify_self] {
+        for value in [
+            l.align_items,
+            l.justify_items,
+            self.placed_alignment(),
+            l.justify_self,
+        ] {
             item_alignment(value)?;
         }
         for length in l
@@ -948,7 +963,7 @@ impl FlexboxItemStyle for StyleView<'_> {
             if self.style.layout.align_self.keyword == mg::AlignKeyword::Normal {
                 Some(AlignSelf::STRETCH)
             } else {
-                self.flex_alignment(self.style.layout.align_self)
+                self.flex_alignment(self.placed_alignment())
             }
         } else {
             None

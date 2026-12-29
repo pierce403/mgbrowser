@@ -666,6 +666,7 @@ fn run_inner<const EMIT: bool>(
     });
     let row = adapter.view(0).container_is_row;
     let single_line = style.layout.flex_wrap == FlexWrap::NoWrap;
+    let mut has_last = false;
     let mut check_tables = false;
     for index in 1..adapter.slots.len() {
         let node = adapter.slots[index].node;
@@ -683,6 +684,33 @@ fn run_inner<const EMIT: bool>(
                 if size.width > 0. && size.height > 0. {
                     adapter.slots[index].ratio = Some(size.width / size.height);
                 }
+            }
+            let style = &adapter.layout.styles[node];
+            let item = &style.layout;
+            if item.align_self == Alignment::new(AlignKeyword::LastBaseline)
+                && flex
+                && row
+                && single_line
+                && height.is_some()
+                && !export_baseline
+                && style.display == Display::Block
+                && item.position == Position::Static
+                && item.overflow == [Overflow::Visible; 2]
+                && style.visibility == Visibility::Visible
+                && style.margin[0] != Length::Auto
+                && style.margin[2] != Length::Auto
+                && !adapter.layout.is_replaced(node)
+            {
+                let units = Adapter::last_line_work(adapter.layout, node, depth + 1)?;
+                let cost = units.checked_mul(4 * std::mem::size_of::<Token>() + 64)?;
+                if adapter.layout.format_scratch.checked_add(cost)? > MAX_SCRATCH {
+                    adapter
+                        .layout
+                        .fail(node, "last baseline scratch bound exceeded");
+                    return None;
+                }
+                adapter.slots[index].measured.last_baseline = Some(0.);
+                has_last = true;
             }
             let style = &adapter.layout.styles[node];
             let item = &style.layout;
@@ -974,8 +1002,16 @@ fn run_inner<const EMIT: bool>(
         if column_baseline {
             adapter.align_column_baseline(width.into_option())?;
         }
+        let group = if has_last {
+            adapter.align_last_baselines()?
+        } else {
+            0.
+        };
         // Validate every final allocation before the first paint operation.
-        for slot in &adapter.slots[1..] {
+        for slot in &mut adapter.slots[1..] {
+            if let Some(offset) = slot.measured.last_baseline {
+                slot.geometry.location.y = group - offset;
+            }
             if slot.invalid_geometry(x, y) {
                 adapter.layout.fail(
                     slot.node,
@@ -1182,6 +1218,98 @@ impl Adapter<'_, '_, '_> {
             max,
             ..Intrinsic::default()
         })
+    }
+
+    // Charge each text run, break and inline edge before tokenization.
+    // One temporary line is built at a time. Atomic descendants cannot
+    // start a nested formatting context during this probe.
+    fn last_line_work(layout: &mut Layout<'_, '_>, id: usize, depth: usize) -> Option<usize> {
+        if !layout.spend(depth) {
+            return None;
+        }
+        if layout.styles[id].display == Display::None {
+            return Some(0);
+        }
+        let node = &layout.document.nodes[id];
+        if matches!(node.tag.as_str(), "details" | "summary") {
+            layout.fail(id, "last baseline on a disclosure box is not implemented");
+            return None;
+        }
+        let mut n = node.text.len().checked_add(2)?;
+        for &child in &node.children {
+            let style = &layout.styles[child];
+            if !matches!(
+                style.display,
+                Display::None | Display::Inline | Display::Contents
+            ) && layout.document.nodes[child].tag != "#text"
+            {
+                layout.fail(child, "last baseline requires inline text");
+                return None;
+            }
+            n = n.checked_add(Self::last_line_work(layout, child, depth + 1)?)?;
+        }
+        Some(n)
+    }
+
+    // A definite-height, single-line row needs no cross-size feedback.
+    // Start each member at flex-end. The earliest last baseline is the
+    // furthest down the entire group can go without moving any end edge.
+    fn align_last_baselines(&mut self) -> Option<f32> {
+        let mut group = f32::INFINITY;
+        let layout = &mut self.layout;
+        for slot in &mut self.slots[1..] {
+            if !layout.spend(self.depth + 1) {
+                return None;
+            }
+            if slot.measured.last_baseline.is_none() {
+                continue;
+            }
+            if slot.invalid_geometry(0., 0.) {
+                return None;
+            }
+            let id = slot.node;
+            let g = slot.geometry;
+            let (p, b) = (g.padding, g.border);
+            let width = (g.size.width - p.left - b.left - p.right - b.right).max(0.);
+            let mut tokens = Vec::new();
+            for &child in &layout.document.nodes[id].children {
+                layout.tokens(child, &mut tokens, self.depth + 3);
+            }
+            if layout.exhausted
+                || tokens.len() >= super::MAX_OPS
+                || tokens.iter().any(|t| {
+                    !matches!(
+                        t,
+                        Token::Word { .. } | Token::Space { .. } | Token::Break(_) | Token::Gap(_)
+                    )
+                })
+            {
+                layout.fail(id, "last baseline requires inline text");
+                return None;
+            }
+            // Height-only caches do not identify the last line at the
+            // allocated width. Use the same inline formatting as paint.
+            let saved = layout.inline_baseline.replace((id, None));
+            let floats = std::mem::take(&mut layout.floats);
+            let h = layout.flow_tokens::<false>(id, 0., 0., width, None, tokens, self.depth + 2);
+            layout.floats = floats;
+            let last = std::mem::replace(&mut layout.inline_baseline, saved)?.1;
+            let offset = if last.is_none() && h > 0. {
+                let lh = layout.line_height(id);
+                let (leading, _, shift) = layout.text_fragment(id, lh, layout.font_baseline);
+                h - lh + layout.styles[id].font_size + leading
+                    - if layout.font_baseline { shift } else { 0. }
+            } else if let Some(offset) = last {
+                offset
+            } else {
+                layout.fail(id, "last baseline requires a text line");
+                return None;
+            };
+            let baseline = p.top + b.top + offset;
+            slot.measured.last_baseline = Some(baseline);
+            group = group.min(g.location.y + baseline);
+        }
+        (!layout.exhausted && group.is_finite()).then_some(group)
     }
 
     fn item_baseline(&mut self, index: usize, size: Size<f32>, export: bool) -> Option<f32> {

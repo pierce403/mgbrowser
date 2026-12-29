@@ -5422,6 +5422,227 @@ fn flex_row_ratio_sets_the_next_line_and_link_hit_after_wrapping() {
 }
 
 #[test]
+fn row_last_baseline_groups_do_not_move_first_baselines() {
+    for direction in ["row", "row-reverse"] {
+        for (content, height, top) in [
+            ("two<br>lines", 40, 28),
+            ("two lines", 40, 28),
+            ("two<br>or<br>three", 60, 8),
+            ("two", 20, 48),
+        ] {
+            let (doc, f)=render_html(&format!("<style>#row{{display:flex;flex-direction:{direction};font:16px/20px sans-serif;height:80px}}
+            #row>div{{width:60px;align-self:last baseline}}#row>#a,#row>#d{{align-self:baseline}}
+            #a{{margin-top:10px}}#b{{height:32px}}#c{{margin-bottom:5px}}</style>
+            <div id=row><div id=a>first</div><div id=b>one</div><div id=c>{content}</div><div id=d>other</div></div>
+            <div id=tail style='height:2px'></div>"),420,180);
+            for (s, y, h) in [
+                ("#row", 0, 80),
+                ("#a", 10, 20),
+                ("#b", 48, 32),
+                ("#c", top, height),
+                ("#d", 10, 20),
+                ("#tail", 80, 2),
+            ] {
+                let r = box_of(&doc, &f, s);
+                assert_eq!((r.y, r.height), (y, h), "{direction} {content} {s}");
+            }
+        }
+    }
+}
+
+#[test]
+fn row_last_baseline_uses_the_allocated_text_width_and_insets() {
+    for (ht, y) in [(80, 48), (30, -2)] {
+        let (doc, f) = render_html(
+            &format!(
+                "<style>#row{{display:flex;height:{ht}px;width:120px;font:16px/20px sans-serif}}
+        #row>div{{flex:1 1 120px;min-width:0;align-self:last baseline}}
+        #a{{padding:4px 0 6px;border:1px solid black}}#b{{margin-bottom:3px}}</style>
+        <div id=row><div id=a>one</div><div id=b>two lines</div></div>"
+            ),
+            180,
+            140,
+        );
+        for (sel, top, w, h) in [("#a", y, 61, 32), ("#b", y - 15, 59, 40)] {
+            let r = box_of(&doc, &f, sel);
+            assert_eq!((r.y, r.width, r.height), (top, w, h), "{ht} {sel}");
+        }
+    }
+}
+
+#[test]
+fn row_last_baseline_moves_paint_and_link_hits_before_emission() {
+    let doc = parse(
+        "<!doctype html><style>*{margin:0;padding:0;border:0}\
+        #row{display:flex;height:80px;font:16px/20px sans-serif}
+    #row>a{display:block;align-self:last baseline;width:60px;background:#304786;color:white}
+    #a{height:32px}#b{margin-bottom:5px}</style>
+    <div id=row><a id=a href='/one'>one</a><a id=b href='/two'>two<br>lines</a></div>",
+        "https://visual.example/",
+    );
+    let mut font = fonts();
+    for scale in [1., 1.25, 2.] {
+        let frame = render_scaled(
+            &doc,
+            &mut font,
+            Viewport {
+                width: 180,
+                height: 100,
+                scroll: 0,
+            },
+            &Controls::default(),
+            scale,
+        );
+        assert!(
+            frame.diagnostics.entries.is_empty(),
+            "{:?}",
+            frame.diagnostics.entries
+        );
+        for (s, x, y, h) in [("#a", 0, 48, 32), ("#b", 60, 28, 40)] {
+            let r = box_of(&doc, &frame, s);
+            assert_eq!((r.x, r.y, r.width, r.height), (x, y, 60, h));
+            assert!(
+                frame
+                    .hits
+                    .iter()
+                    .any(|q| (q.x, q.y, q.w, q.h) == (x, y, 60, h))
+            );
+            let px = frame.canvas.physical_edge(i64::from(x) + 57) as u32;
+            let start = frame.canvas.physical_edge(i64::from(y)) as u32;
+            let end = frame.canvas.physical_edge(i64::from(y) + i64::from(h)) as u32;
+            for (py, c) in [
+                (start - 1, 0xffffff),
+                (start, 0x304786),
+                (end - 1, 0x304786),
+                (end, 0xffffff),
+            ] {
+                assert_eq!(pixel(&frame, px, py) & 0xffffff, c, "{scale} {s} {py}");
+            }
+        }
+    }
+}
+
+#[test]
+fn row_last_baseline_rejects_unimplemented_contexts() {
+    let mut font = fonts();
+    for (parent, child) in [
+        ("height:auto", ""),
+        ("flex-wrap:wrap", ""),
+        ("flex-direction:column", ""),
+        ("display:grid", ""),
+        ("align-items:last baseline", ""),
+        ("", "margin-bottom:auto"),
+        ("", "overflow:hidden"),
+        ("", "display:flex"),
+    ] {
+        let doc = parse(
+            &format!(
+                "<!doctype html><style>#row{{display:flex;height:80px;{parent}}}\
+                #a{{align-self:last baseline;{child}}}</style>
+        <div id=row><div id=a>example</div></div>"
+            ),
+            "https://visual.example/",
+        );
+        let f = render_scaled(
+            &doc,
+            &mut font,
+            Viewport {
+                width: 220,
+                height: 160,
+                scroll: 0,
+            },
+            &Controls::default(),
+            1.,
+        );
+        assert!(!f.diagnostics.entries.is_empty(), "{parent} {child}");
+    }
+}
+
+#[test]
+fn row_last_baseline_counts_empty_lines_created_by_breaks() {
+    for (content, y, h) in [
+        ("A<br>", 80, 20),
+        ("A<br><br>", 60, 40),
+        ("A<br>  <br>", 60, 40),
+        ("A<br><span style=padding-left:1px><br></span>", 60, 40),
+        ("<span style=padding-left:1px></span>", 80, 20),
+        ("<br>A", 60, 40),
+        ("<br>", 80, 20),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>#row{{display:flex;height:100px;font:16px/20px sans-serif}}
+        #row>div{{width:100px;align-self:last baseline}}</style>
+        <div id=row><div id=a>{content}</div><div id=b>B</div></div>"
+            ),
+            240,
+            120,
+        );
+        let a = box_of(&d, &f, "#a");
+        assert_eq!(
+            (a.y, a.height, box_of(&d, &f, "#b").y),
+            (y, h, 80),
+            "{content}"
+        );
+    }
+}
+
+#[test]
+fn row_last_baseline_does_not_skip_disclosure_markers() {
+    let doc = parse(
+        "<!doctype html><style>*{margin:0;padding:0;border:0}
+    #row{display:flex;height:100px;font:16px/20px sans-serif}\
+        #row>*{width:1px;min-width:0;align-self:last baseline}</style>
+    <div id=row><details open>X</details><div id=b>B</div></div>",
+        "https://visual.example/",
+    );
+    let f = render_scaled(
+        &doc,
+        &mut fonts(),
+        Viewport {
+            width: 240,
+            height: 140,
+            scroll: 0,
+        },
+        &Controls::default(),
+        1.,
+    );
+    assert!(!f.diagnostics.entries.is_empty());
+}
+
+#[test]
+fn row_last_baseline_charges_nested_text_before_layout() {
+    let spans = format!("<span>{}</span>", "x ".repeat(8000)).repeat(9);
+    let doc = parse(
+        &format!(
+            "<!doctype html><style>#row{{display:flex;height:100px;font:16px/20px sans-serif}}
+    #a{{align-self:last baseline;white-space:pre}}</style>
+    <div id=row><div id=a>{spans}</div></div>"
+        ),
+        "https://visual.example/",
+    );
+    let f = render_scaled(
+        &doc,
+        &mut fonts(),
+        Viewport {
+            width: 240,
+            height: 140,
+            scroll: 0,
+        },
+        &Controls::default(),
+        1.,
+    );
+    assert!(
+        f.diagnostics
+            .entries
+            .iter()
+            .any(|e| e.message.contains("last baseline scratch")),
+        "{:?}",
+        f.diagnostics.entries
+    );
+}
+
+#[test]
 fn inline_boxes_around_breaks_set_the_line_height_without_adding_advance() {
     for (content, height) in [
         ("<br style='line-height:40px'>", 20),
@@ -5463,6 +5684,24 @@ fn inline_boxes_around_breaks_set_the_line_height_without_adding_advance() {
         assert_eq!(pixel(&f, 79, height) & 0xffffff, 0x008000);
         assert_eq!(pixel(&f, 79, height + 12) & 0xffffff, 0xffffff);
     }
+}
+
+#[test]
+fn row_last_baseline_includes_tall_blank_lines_with_or_without_padding() {
+    let (d, f) = render_html(
+        "<style>#row{display:flex;height:120px;font:16px/30px sans-serif}
+        #row>div{width:80px;align-self:last baseline}span{line-height:70px}</style>
+        <div id=row><div id=a>A<br><span><br></span></div>
+        <div id=b>A<br><span style='padding-left:1px'><br></span></div>
+        <div id=c>C</div></div>",
+        260,
+        140,
+    );
+    for selector in ["#a", "#b"] {
+        let r = box_of(&d, &f, selector);
+        assert_eq!((r.y, r.height), (20, 100), "{selector}");
+    }
+    assert_eq!(box_of(&d, &f, "#c").y, 70);
 }
 
 #[test]
@@ -5525,5 +5764,37 @@ fn wrap_at_spaces_before_text_that_includes_inline_edges() {
         let text = f.text_runs.iter().find(|r| r.text == "X").unwrap();
         assert_eq!(box_of(&d, &f, "#a").height, height, "{content}");
         assert!((y..y + 20).contains(&text.y), "{content}");
+    }
+}
+
+#[test]
+fn row_last_baseline_measures_the_line_that_is_actually_painted() {
+    for (lh, content, word, lines) in [
+        (
+            "normal",
+            "A<br><span style='padding-left:1px'><br></span>Z",
+            "Z",
+            3,
+        ),
+        ("20px", "A<br><br style='clear:both'>", "A", 2),
+        ("20px", "<span style='padding-right:60px'>X</span>", "X", 1),
+        ("20px", "<span style='padding-left:60px'>X</span>Z", "Z", 1),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>#row{{display:flex;height:100px;font:16px/{lh} sans-serif}}\
+                 #row>div{{width:60px;min-width:0;align-self:last baseline}}</style>\
+                 <div id=row><div id=a>{content}</div><div id=b>B</div></div>"
+            ),
+            240,
+            120,
+        );
+        let a = box_of(&d, &f, "#a");
+        let b = box_of(&d, &f, "#b");
+        let y = |label| f.text_runs.iter().find(|r| r.text == label).unwrap().y;
+        assert_eq!(a.height, lines * b.height, "{content}");
+        assert_eq!(b.y + b.height as i32, 100, "{content}");
+        let offset = if word == "A" { b.height as i32 } else { 0 };
+        assert_eq!(y(word) + offset, y("B"), "{content}");
     }
 }
