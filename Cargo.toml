@@ -14,6 +14,12 @@ description = "Mg browser executable and platform integration"
 [profile.dev.package.boa_engine]
 opt-level = 1
 
+[profile.dev.package.fontdue]
+opt-level = 2
+
+[profile.dev.package.ttf-parser]
+opt-level = 2
+
 [profile.release]
 # Keep the complete archive within already-installed updaters' 8 MiB download cap.
 # Preserve default panic/unwind and runtime limits; full LTO trims cross-crate bloat.

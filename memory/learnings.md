@@ -451,3 +451,8 @@
   consecutive Enter events. Check which entry was removed and
   which URL was loaded. Include inactive lists reopened with
   keyboard input queued before the next frame.
+- For tab startup measurements, check Cargo artifact profiles
+  and compare launch to visible content separately from opening
+  another blank tab. Include the default face, its bold sibling
+  and a page with a downloaded font. Alternate trial order on
+  each CPU and compare requests, native pixels and CDP views.

@@ -47,6 +47,18 @@ The manifest sets allowed features; Cargo.lock pins the resolved versions. The G
 
 ## Integration status
 
+### Font loading in development builds
+
+Each desktop tab parses the default font and, when available,
+its bold companion. Development and test builds use optimization
+level 2 for `fontdue` and `ttf-parser` to reduce the time to the
+first frame and to open a new tab. Both retain debug assertions,
+overflow checks and debug symbols. Source stepping inside these
+two libraries may skip lines. For an unoptimized comparison,
+pass `--config profile.dev.package.fontdue.opt-level=0` and
+`--config profile.dev.package.ttf-parser.opt-level=0` to Cargo.
+The release profile and the selected font files are unchanged.
+
 ### Pure-Rust WebP image decoding: v0.9.34
 
 `mg-sparkle` enables the `webp` feature on `image = 0.25.10` (`default-features =
@@ -199,7 +211,7 @@ invocations (`FunctionEnvironment` static binding reservation, outer-scope
 deleted-binding lookup, and `GetNameOrUndefined` post-lookup global check) with
 zero dependency-graph, feature, unsafe-code, or MIT-license changes.
 
-Development and test builds compile only the `boa_engine` dependency at
+Development and test builds compile the `boa_engine` dependency at
 optimization level 1. The unoptimized engine can exhaust the one-second
 CPU limit on slower cores before an endless Promise chain reports its
 2,048-job failure. Debug assertions, overflow checks and debug symbols
