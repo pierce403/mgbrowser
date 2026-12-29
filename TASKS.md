@@ -1,5 +1,11 @@
 # Work queue
 
+The [pinned Playwright journey](docs/PLAYWRIGHT.md) shipped in v0.9.29.
+Keep both connection paths and the headless launch tests running against
+the packaged browser. The initialization failures and proposed next steps
+in the v0.9.21 and earlier entries below are historical. Full CDP and
+real-site reading still have separate acceptance criteria.
+
 2026-10-26: **v0.9.21 is published** at
 `321e1e87e47e76102d5cc3a4d010acc24d3eff72`: the real native target mutation
 foundation in [docs/TARGET_LIFECYCLE.md](docs/TARGET_LIFECYCLE.md) creates,
@@ -293,9 +299,10 @@ following dependency order, updating evidence as each increment ships:
    The historical baseline is not a
    substitute for a current public Window report. Never invent passes from authored
    controls or change the current 1,011 cases/expectations. F-016/F-026/MVP stay open.
-3. Complete remaining CDP target lifecycle and DOM utilities, then the pinned
-   Playwright locator/navigation/multi-target journey
-   (F-011/F-024). Preserve cumulative worker admission and stale-target rejection.
+3. **Shipped in v0.9.29** for the [pinned Playwright client](docs/PLAYWRIGHT.md)
+   (F-024). Preserve cumulative worker admission and stale-target rejection
+   as broader CDP support evolves (F-011). The following notes describe the
+   v0.9.20 and v0.9.21 prerequisites and the original plan.
    The [synchronous main-world Runtime foundation](docs/RUNTIME_AUTOMATION.md)
    shipped as v0.9.20 at `28413873dc1c19cae537af9158899760c40dc7f7`.
    Full local Rust/JSPLAN, both reviewed score lanes, all eight required

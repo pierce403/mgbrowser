@@ -513,3 +513,6 @@
   pixel comparisons.
 - Preserve the first global property admission as well as the final
   padding in budget checks. Verify which phase each caller rejects.
+- Keep the executable path and Cargo profile with Playwright results.
+  An installed package, a local release and a debug build can have
+  different outcomes on the same fixture under the same CPU limit.

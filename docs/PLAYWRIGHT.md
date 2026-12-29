@@ -47,9 +47,8 @@ to unmodified `chromium.connectOverCDP`. A successful client must then assert:
 
 Console, page-error and request-failure events are retained when delivered, but
 this scripts-disabled fixture does **not** establish JavaScript error reporting.
-That requires a separate engine-enabled acceptance path after real remote
-execution contexts exist. A 404 is a delivered HTTP response, not necessarily a
-`requestfailed` event.
+Check that separately with page scripts enabled. A 404 is a delivered HTTP
+response. It need not trigger a `requestfailed` event.
 
 The command exits nonzero when any required step fails. CI checks
 the configuration before the build. It then runs the pipe, HTTP and
@@ -62,6 +61,36 @@ missing or non-executable selection fails the pipe tests even if a
 different build is available. With the variable unset, the pipe tests
 look for the local preview package, then a release build, then a debug
 build. The HTTP and WebSocket checks require an explicit path.
+
+## Development builds
+
+For a local comparison with the packaged browser, select an optimized
+build explicitly. Run these commands from the repository root after the
+dependency setup above.
+
+```sh
+(
+  set -e
+  cargo build --locked --release --bin mgbrowser
+  export MGBROWSER_BIN="$PWD/target/release/mgbrowser"
+  mkdir -p tmp
+  profile=$(mktemp -d "$PWD/tmp/playwright-local-XXXXXXXX")
+  export HOME="$profile" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+  export TMPDIR="$profile" XDG_DATA_HOME="$profile/data" XDG_STATE_HOME="$profile/state"
+  export MGBROWSER_NO_AUTO_UPDATE=1
+  unset XDG_DOWNLOAD_DIR MGBROWSER_DOWNLOAD_DIR
+  node --test tools/playwright/launch.test.mjs
+  node tools/playwright/acceptance.mjs "$MGBROWSER_BIN"
+)
+```
+
+The default debug build can run out of worker CPU time during
+locator setup. A local reproduction on the first pipe test reported a
+truncated script-session reply and a five-second Playwright timeout.
+Increasing the client timeout cannot restore a terminated worker.
+Use `DEBUG=pw:browser` on the fixture to inspect browser diagnostics.
+Record the executable, build profile and failing step with each result.
+Keep the worker limits and both client checks intact.
 
 ## Desktop viewport regression
 
@@ -235,7 +264,9 @@ this exact client/workflow before changing its status.
 
 ## Proposed implementation sequence
 
-This is a source-derived sequence, not completed client acceptance.
+The rest of this document preserves the original v0.9.20–v0.9.21
+implementation plan and its open questions at that time. For current
+acceptance use the [reproduction steps](#reproduce) above.
 v0.9.20 ships the [separately frozen Runtime contract](RUNTIME_AUTOMATION.md).
 Its focused typed-realm, parent/broker, actual child, native/CDP and local
 Rust/JSPLAN controls pass. Both complete score lanes, normal publication and

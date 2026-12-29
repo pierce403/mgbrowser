@@ -37,13 +37,14 @@ fails pending navigation replies, emits `Target.detachedFromTarget` for attached
 browser sessions, and closes its direct page sockets. A replacement tab gets a
 new ID. Inactive tabs remain addressable. `Target.getTargetInfo` without a target
 uses the direct/attached page; on an unattached browser socket it requires an
-explicit `targetId` when zero or multiple pages exist. No automatic attach or
-target-discovery event subscription is implemented: poll the real target list
-and attach explicitly.
+explicit `targetId` when zero or multiple pages exist. A browser connection
+can also use `Target.setDiscoverTargets` for target events or
+`Target.setAutoAttach` for automatic sessions. See the
+[pinned client checks](PLAYWRIGHT.md) for the tested configuration.
 
-The next source increment implements native-host-backed `Target.createTarget`,
+v0.9.21 introduced native-host-backed `Target.createTarget`,
 `Target.closeTarget` and `Target.activateTarget` under
-[TARGET_LIFECYCLE.md](TARGET_LIFECYCLE.md). Release acceptance is still pending.
+[TARGET_LIFECYCLE.md](TARGET_LIFECYCLE.md).
 These commands require the browser endpoint without `sessionId`. Creation accepts
 only `url`, at most16KiB: empty or `about:blank` creates a genuinely empty page,
 while HTTP(S) starts normal navigation after tab admission. It does not wait for
@@ -194,6 +195,11 @@ Playwright's `page.screenshot()` can still request a crop using its last
 
 ## Synchronous worker-backed Runtime
 
+This section describes the original v0.9.20 main-world contract.
+For the later isolated utility world, Promise awaiting and locator
+support tested with page scripts disabled, see
+[Playwright acceptance](PLAYWRIGHT.md).
+
 This subset operates only an existing accepted main world after LoadComplete,
 with debugging and scripting enabled. It cannot enable scripts, start a new
 worker, renew allowances or enter the trusted Window-observer/legacy lanes.
@@ -247,8 +253,8 @@ command-line helpers, side-effect analysis and REPL mode are unsupported. Their
 semantic flags accept only false; unknown parameters reject. There is no DOM
 resolveNode/requestNode bridge, Debugger domain or exception-event stream.
 Enabling Runtime acknowledges before reporting existing actual contexts; context
-destruction precedes replacement creation. Full Playwright remains a separate
-unmodified-client gate, including its still-failing attachment initialization.
+destruction precedes replacement creation. The pinned client's attachment
+initialization still failed in that release.
 
 Enabled Page sessions receive `frameStartedLoading`, `frameNavigated`, `domContentEventFired`, `loadEventFired`, and `frameStoppedLoading` as the corresponding navigation work occurs. Transport failures omit the two content/load completion events. DOM sessions receive `documentUpdated` when their node references become stale. Attach/detach events describe actual session changes. Navigation errors stay distinguishable from successful content delivery. Event timestamps use monotonic seconds; load events cannot establish that unsupported scripts or images completed.
 
@@ -302,9 +308,9 @@ with `python3 -B tools/test_target_lifecycle_smoke.py` separately; neither these
 controls nor the native fixture are WPT or ordinary-client compatibility.
 Current release/public verification remains in the dated work log.
 
-The last recorded ordinary Playwright 1.58.2 probe, on public v0.9.19, fails
-during attachment before any locator or page operation. See
-[the actual pinned baseline and acceptance command](PLAYWRIGHT.md).
+The public v0.9.19 and v0.9.21 client probes failed during attachment.
+v0.9.29 passed the [pinned Playwright 1.58.2 checks](PLAYWRIGHT.md)
+over HTTP, WebSocket and a headless pipe.
 The Rust client below is not a substitute for that independent-client gate.
 
 Reproduce the local journey in three terminals. Start the fixture service:
