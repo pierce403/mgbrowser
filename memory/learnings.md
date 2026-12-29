@@ -576,3 +576,6 @@
 - Round-trip titles with an empty name and a URL longer than
   the display limit. Check both the label and the full saved
   destination before and after reload.
+- Grouped worker timeouts need both parent polling gaps and
+  child progress. Keep diagnostic failure separate from the
+  deadline and verify reaping with a stalled local fixture.

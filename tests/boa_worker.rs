@@ -58,6 +58,51 @@ fn drain(reader: &mut impl Read, bytes: &mut Vec<u8>) {
     }
 }
 
+// Called only on timeout while the parent still owns the unreaped child.
+// Keep only counters. The comm field may itself contain spaces and ')'.
+fn child_work(stat: &str) -> Option<String> {
+    let (_, tail) = stat.rsplit_once(") ")?;
+    // proc_pid_stat(5) fields 3 through 15. Ignore waited-for children.
+    let fields: Vec<_> = tail.split_ascii_whitespace().take(13).collect();
+    let [state, _, _, _, _, _, _, minor, _, major, _, user, system] = fields.as_slice() else {
+        return None;
+    };
+    if state.len() != 1 || !state.as_bytes()[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let minor = minor.parse::<u64>().ok()?;
+    let major = major.parse::<u64>().ok()?;
+    let user = user.parse::<u64>().ok()?;
+    let system = system.parse::<u64>().ok()?;
+    Some(format!(
+        "child {state}, CPU ticks {user} user {system} system, page faults {minor} minor {major} major"
+    ))
+}
+
+fn timeout_progress(child: &Child) -> String {
+    std::fs::read_to_string(format!("/proc/{}/stat", child.id()))
+        .ok()
+        .and_then(|stat| child_work(&stat))
+        .unwrap_or_else(|| "child counters unavailable".into())
+}
+
+#[test]
+fn timeout_counters_skip_child_name_and_descendant_totals() {
+    let stat = "42 (a ) name) S 2 3 4 5 6 7 8 9 10 11 12 13 14 15\n";
+    assert_eq!(
+        child_work(stat).as_deref(),
+        Some("child S, CPU ticks 12 user 13 system, page faults 8 minor 10 major")
+    );
+    for bad in [
+        "",
+        "42 (test) R 1",
+        &stat.replace(" S ", " data "),
+        &stat.replace(" 12 ", " ? "),
+    ] {
+        assert_eq!(child_work(bad), None);
+    }
+}
+
 fn run(args: &[&str], input: &[u8]) -> (ExitStatus, String, String) {
     // Admission happens before spawn. The request fits below PIPE_BUF; output
     // is drained while waiting so a full pipe cannot masquerade as a CPU hang.
@@ -80,7 +125,11 @@ fn run(args: &[&str], input: &[u8]) -> (ExitStatus, String, String) {
     nonblocking(stderr.as_raw_fd());
     stdin.write_all(input).expect("write tiny test request");
     drop(stdin);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(3);
+    let mut last_check = start;
+    let mut longest_gap = Duration::ZERO;
+    let mut checks = 0;
     let mut output = Vec::new();
     let mut errors = Vec::new();
     let status = loop {
@@ -92,9 +141,18 @@ fn run(args: &[&str], input: &[u8]) -> (ExitStatus, String, String) {
             drain(&mut stderr, &mut errors);
             break status;
         }
+        let now = Instant::now();
+        checks += 1;
+        longest_gap = longest_gap.max(now.duration_since(last_check));
+        last_check = now;
         assert!(
-            Instant::now() < deadline,
-            "owned Boa worker exceeded test deadline"
+            now < deadline,
+            "owned Boa worker exceeded test deadline after {:?}, {checks} checks, \
+             longest gap {longest_gap:?}, {}, stdout {} bytes, stderr {} bytes",
+            now.duration_since(start),
+            timeout_progress(&owned.child),
+            output.len(),
+            errors.len(),
         );
         std::thread::sleep(Duration::from_millis(5));
     };
