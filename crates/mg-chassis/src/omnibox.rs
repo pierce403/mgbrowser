@@ -288,6 +288,20 @@ fn html_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+fn saved_page_card(url: &str, title: &str, visits: Option<u32>) -> String {
+    let url = html_escape(url);
+    let title = html_escape(title);
+    let count = match visits {
+        Some(1) => "1 visit · ".to_owned(),
+        Some(n) => format!("{n} visits · "),
+        None => String::new(),
+    };
+    format!(
+        "<div class=\"card saved\"><div><a href=\"{url}\">{title}</a></div>\
+         <div class=\"muted\">{count}{url}</div></div>"
+    )
+}
+
 /// Generate clean, styled HTML for internal `chrome://` and `about:` pages.
 #[allow(clippy::too_many_arguments)]
 pub fn render_internal_html(
@@ -341,6 +355,8 @@ pub fn render_internal_html_with_session(
         .nav a { margin-right: 16px; color: #1d5c2e; text-decoration: none; font-weight: bold; font-size: 13px; }
         .card { background: #ffffff; border: 1px solid #d8e0d5; padding: 12px 16px; margin-bottom: 10px; }
         .muted { color: #5c6b60; font-size: 13px; }
+        .saved > div { overflow: hidden; }
+        .saved .muted { white-space: nowrap; }
         .badge { display: inline-block; padding: 2px 8px; background: #e5efe6; color: #1f5129; font-size: 12px; font-weight: bold; }
         input { padding: 6px 10px; font-size: 15px; border: 1px solid #b5c2b7; width: 340px; }
         button { padding: 6px 14px; font-size: 14px; background: #2c5e34; color: #ffffff; border: none; }
@@ -394,25 +410,13 @@ pub fn render_internal_html_with_session(
             if !bookmarks.is_empty() {
                 body.push_str("<h2>Saved Bookmarks</h2>");
                 for bm in bookmarks.iter().take(12) {
-                    body.push_str(&format!(
-                        "<div class=\"card\"><a href=\"{}\">{}</a> <span class=\"muted\">{}</span></div>",
-                        html_escape(&bm.url),
-                        html_escape(&bm.title),
-                        html_escape(&bm.url)
-                    ));
+                    body.push_str(&saved_page_card(&bm.url, &bm.title, None));
                 }
             }
             if !history.is_empty() {
                 body.push_str("<h2>Recent History</h2>");
                 for h in history.iter().take(8) {
-                    body.push_str(&format!(
-                        "<div class=\"card\"><a href=\"{}\">{}</a> <span class=\"muted\">— {} ({} visit{})</span></div>",
-                        html_escape(&h.url),
-                        html_escape(&h.title),
-                        html_escape(&h.url),
-                        h.visits,
-                        if h.visits == 1 { "" } else { "s" }
-                    ));
+                    body.push_str(&saved_page_card(&h.url, &h.title, Some(h.visits)));
                 }
             }
             body.push_str("</body>");
@@ -429,13 +433,10 @@ pub fn render_internal_html_with_session(
                 body.push_str("<div class=\"card\">No browsing history recorded yet.</div>");
             } else {
                 for entry in history.iter().take(120) {
-                    body.push_str(&format!(
-                        "<div class=\"card\"><a href=\"{}\">{}</a><div class=\"muted\">{} · {} visit{}</div></div>",
-                        html_escape(&entry.url),
-                        html_escape(&entry.title),
-                        html_escape(&entry.url),
-                        entry.visits,
-                        if entry.visits == 1 { "" } else { "s" }
+                    body.push_str(&saved_page_card(
+                        &entry.url,
+                        &entry.title,
+                        Some(entry.visits),
                     ));
                 }
             }
@@ -453,12 +454,7 @@ pub fn render_internal_html_with_session(
                 body.push_str("<div class=\"card\">No bookmarks saved yet.</div>");
             } else {
                 for bm in bookmarks {
-                    body.push_str(&format!(
-                        "<div class=\"card\"><a href=\"{}\">{}</a><div class=\"muted\">{}</div></div>",
-                        html_escape(&bm.url),
-                        html_escape(&bm.title),
-                        html_escape(&bm.url)
-                    ));
+                    body.push_str(&saved_page_card(&bm.url, &bm.title, None));
                 }
             }
             body.push_str("</body>");

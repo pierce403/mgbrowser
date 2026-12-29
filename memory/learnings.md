@@ -579,3 +579,7 @@
 - Grouped worker timeouts need both parent polling gaps and
   child progress. Keep diagnostic failure separate from the
   deadline and verify reaping with a stalled local fixture.
+- Check Find and Select All when changing the way a long
+  address is displayed. Sparkle's ellipsis shortens the text
+  runs that both commands use. Clipping alone preserves the
+  full text of a partially visible run.

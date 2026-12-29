@@ -176,6 +176,12 @@ it keeps the previous title. On a first visit it uses up to 128
 characters from the address. Both History and Bookmarks retain
 the full destination even when the displayed title is shorter.
 
+On the History, Bookmarks and New Tab pages, each saved page
+has a title link with its address below. The visit count comes
+before the address in History and Recent History. Long lines
+are clipped at the card edge. Find and Select All still include
+the clipped text. Find does not scroll sideways to reveal it.
+
 ### Clearing saved browsing data
 
 The History dialog's **Clear all** button requests the same profile
