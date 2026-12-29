@@ -342,3 +342,35 @@ fn reopening_after_a_closed_bookmark_list_shrinks_uses_the_first_page_before_pai
         Some(BookmarkChange::Remove(url)) if url == FIRST
     ));
 }
+
+fn check_toggle(key: char, other: char) {
+    let mut app = browser(640, 600);
+    app.navigate("chrome://downloads".into(), None, false);
+    let press = |app: &mut Browser, ch| app.handle_key(Key::Character(ch), true, false, false);
+    for ch in [key, key.to_ascii_uppercase()] {
+        press(&mut app, ch);
+        app.paint();
+        press(&mut app, other); // A different dialog cannot replace this one.
+        app.handle_key(Key::Character(ch), true, false, true);
+        press(&mut app, 's');
+        assert!(app.take_pending_downloads().is_empty());
+        press(&mut app, ch);
+        press(&mut app, 's');
+        let saves = app.take_pending_downloads();
+        assert_eq!(saves.len(), 1);
+        assert_eq!(saves[0].url, "chrome://downloads");
+        app.complete_download(saves[0].id, Ok("saved.html".into()));
+    }
+    assert_eq!(app.downloads().len(), 2);
+    assert!(!app.take_clear_browsing_data());
+}
+
+#[test]
+fn history_shortcut_toggles_only_its_own_dialog() {
+    check_toggle('h', 'j');
+}
+
+#[test]
+fn downloads_shortcut_toggles_only_its_own_dialog() {
+    check_toggle('j', 'h');
+}

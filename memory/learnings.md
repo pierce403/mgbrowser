@@ -485,3 +485,6 @@
   Clear the list from one tab, finish the request, then verify
   both tabs and the saved file. A new button must not take the
   next Enter from Close.
+- For a dialog advertised as a keyboard toggle, verify that the
+  second press returns input to the page. Keep a different
+  dialog's shortcut from closing or replacing the active one.

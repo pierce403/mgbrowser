@@ -4989,15 +4989,22 @@ impl Browser {
             let _ = self.copy_selection();
             return;
         }
+        let shortcut = self.chrome && ctrl && !alt && !shift;
+        let history = shortcut && matches!(sym, 0x68 | 0x48);
+        let downloads = shortcut && matches!(sym, 0x6a | 0x4a);
         if self.modal_open() {
-            self.modal_key(sym, shift);
+            if (history && self.history_open) || (downloads && self.downloads_open) {
+                self.activate(Action::CloseMenu);
+            } else {
+                self.modal_key(sym, shift);
+            }
             return;
         }
         if self.chrome && ctrl && (sym == b'l' as u32 || sym == b'L' as u32) {
             self.activate(Action::Address);
             return;
         }
-        if self.chrome && ctrl && !alt && !shift && (sym == b'd' as u32 || sym == b'D' as u32) {
+        if shortcut && (sym == b'd' as u32 || sym == b'D' as u32) {
             self.activate(Action::ToggleBookmark);
             return;
         }
@@ -5013,23 +5020,23 @@ impl Browser {
             self.activate(Action::ClearBrowsingData);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b'h' as u32 || sym == b'H' as u32) {
+        if history {
             self.activate(Action::History);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b'j' as u32 || sym == b'J' as u32) {
+        if downloads {
             self.activate(Action::Downloads);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b's' as u32 || sym == b'S' as u32) {
+        if shortcut && (sym == b's' as u32 || sym == b'S' as u32) {
             self.activate(Action::SavePage);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b'u' as u32 || sym == b'U' as u32) {
+        if shortcut && (sym == b'u' as u32 || sym == b'U' as u32) {
             self.activate(Action::ViewPageSource);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b'f' as u32 || sym == b'F' as u32) {
+        if shortcut && (sym == b'f' as u32 || sym == b'F' as u32) {
             self.open_find_bar();
             return;
         }

@@ -167,6 +167,10 @@ repeat Ctrl+Shift+Delete to retry. An open page can create new data.
 ### Downloads in multiple tabs
 
 Open `chrome://downloads` or press Ctrl+J to check saved files.
+Press Ctrl+J again to close the Downloads dialog. Ctrl+H
+opens and closes History. Each shortcut closes only its own
+dialog.
+
 Desktop tabs in the same session share saved paths and failures.
 While a link is loading, only its original tab shows it as pending.
 Opening another tab does not copy that temporary row. The result
