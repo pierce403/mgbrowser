@@ -563,3 +563,7 @@
 - For a keyboard reopen test, wait for the native title as well
   as the tab count. A new blank tab and a restored page both
   increase the count by one.
+- Check a selected search engine against the parsed form
+  action and field name as well as the label. An already
+  open page and an open address suggestion can lag behind
+  the saved preference even when a fresh page looks right.

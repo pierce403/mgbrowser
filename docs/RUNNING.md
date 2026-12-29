@@ -29,6 +29,12 @@ Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes.
 Middle-click pastes the X11 primary selection into an editable field.
 See [clipboard timing](#clipboard-timing).
 
+Use Menu > Settings > Search engine to cycle through DuckDuckGo,
+Google and Wikipedia. The address bar and the search form on
+`chrome://newtab` both use that choice. The label and destination
+update on open New Tab pages too. Typing a provider's full URL
+in the address bar opens that address directly.
+
 Use Ctrl+F to search the page, F3 for the next match,
 Shift+F3 for the previous one and Escape to close Find.
 After a page change or zoom, Find and Select All use the

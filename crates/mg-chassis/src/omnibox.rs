@@ -23,14 +23,19 @@ impl SearchEngine {
         }
     }
 
+    fn search_form(self) -> (&'static str, &'static str) {
+        match self {
+            Self::DuckDuckGo => ("https://html.duckduckgo.com/html/", "q"),
+            Self::Google => ("https://www.google.com/search", "q"),
+            Self::Wikipedia => ("https://en.wikipedia.org/w/index.php", "search"),
+        }
+    }
+
     pub fn search_url(self, query: &str) -> String {
+        let (action, field) = self.search_form();
         let encoded: String =
             url::form_urlencoded::byte_serialize(query.trim().as_bytes()).collect();
-        match self {
-            Self::DuckDuckGo => format!("https://html.duckduckgo.com/html/?q={encoded}"),
-            Self::Google => format!("https://www.google.com/search?q={encoded}"),
-            Self::Wikipedia => format!("https://en.wikipedia.org/w/index.php?search={encoded}"),
-        }
+        format!("{action}?{field}={encoded}")
     }
 }
 
@@ -88,6 +93,14 @@ pub fn resolve_omnibox_input(raw: &str, engine: SearchEngine) -> Option<OmniboxR
     if trimmed.is_empty() {
         return None;
     }
+    Some(
+        direct_target(trimmed)
+            .unwrap_or_else(|| OmniboxResolution::Url(engine.search_url(trimmed))),
+    )
+}
+
+// Keep the distinction between a typed address and a generated search URL.
+fn direct_target(trimmed: &str) -> Option<OmniboxResolution> {
     if let Some(page) = InternalPage::parse(trimmed) {
         return Some(OmniboxResolution::Internal(page));
     }
@@ -96,7 +109,7 @@ pub fn resolve_omnibox_input(raw: &str, engine: SearchEngine) -> Option<OmniboxR
     }
     // Any whitespace means search query.
     if trimmed.chars().any(char::is_whitespace) {
-        return Some(OmniboxResolution::Url(engine.search_url(trimmed)));
+        return None;
     }
     // Check host[:port][/path] shapes.
     let host_port = trimmed.split(['/', '?', '#']).next().unwrap_or(trimmed);
@@ -106,7 +119,7 @@ pub fn resolve_omnibox_input(raw: &str, engine: SearchEngine) -> Option<OmniboxR
     if looks_like_domain_or_ip(host_port) {
         return Some(OmniboxResolution::Url(format!("https://{trimmed}")));
     }
-    Some(OmniboxResolution::Url(engine.search_url(trimmed)))
+    None
 }
 
 fn is_local_host_port(host_port: &str) -> bool {
@@ -189,36 +202,26 @@ pub fn build_suggestions(
     let q_low = q.to_ascii_lowercase();
     let mut out = Vec::with_capacity(MAX_OMNIBOX_SUGGESTIONS);
 
-    if let Some(res) = resolve_omnibox_input(q, engine) {
-        match res {
-            OmniboxResolution::Internal(page) => {
-                let url = page.canonical_url().to_owned();
-                out.push(OmniboxSuggestion {
-                    kind: SuggestionKind::Internal,
-                    label: format!("Open {url}"),
-                    target: url,
-                });
-            }
-            OmniboxResolution::Url(url) => {
-                let is_search = url.starts_with("https://html.duckduckgo.com/")
-                    || url.starts_with("https://www.google.com/search?")
-                    || url.starts_with("https://en.wikipedia.org/w/index.php?search=");
-                out.push(OmniboxSuggestion {
-                    kind: if is_search {
-                        SuggestionKind::Search
-                    } else {
-                        SuggestionKind::Navigate
-                    },
-                    label: if is_search {
-                        format!("Search {} for \"{q}\"", engine.label())
-                    } else {
-                        url.clone()
-                    },
-                    target: url,
-                });
+    out.push(match direct_target(q) {
+        Some(OmniboxResolution::Internal(page)) => {
+            let url = page.canonical_url();
+            OmniboxSuggestion {
+                kind: SuggestionKind::Internal,
+                label: format!("Open {url}"),
+                target: url.into(),
             }
         }
-    }
+        Some(OmniboxResolution::Url(url)) => OmniboxSuggestion {
+            kind: SuggestionKind::Navigate,
+            label: url.clone(),
+            target: url,
+        },
+        None => OmniboxSuggestion {
+            kind: SuggestionKind::Search,
+            label: format!("Search {} for \"{q}\"", engine.label()),
+            target: engine.search_url(q),
+        },
+    });
 
     if q_low.starts_with("chrome") || q_low.starts_with("about:") || q_low.starts_with("mg:") {
         for page in [
@@ -354,12 +357,13 @@ pub fn render_internal_html_with_session(
     match page {
         InternalPage::Blank => String::new(),
         InternalPage::NewTab => {
+            let (action, field) = engine.search_form();
             let mut body = format!(
                 "<!doctype html><title>New Tab</title>{style}<body>{nav}\
                 <h1>mgbrowser</h1>\
                 <p class=\"sub\">Pure-Rust desktop browser · Search with {} or enter any URL in the address bar.</p>\
-                <form action=\"https://html.duckduckgo.com/html/\" method=\"get\">\
-                  <input name=\"q\" placeholder=\"Search the web...\">\
+                <form action=\"{action}\" method=\"get\">\
+                  <input name=\"{field}\" placeholder=\"Search the web...\">\
                   <button type=\"submit\">Search</button>\
                 </form>",
                 html_escape(engine.label())
@@ -538,6 +542,20 @@ impl crate::Browser {
     pub fn set_search_engine(&mut self, engine: SearchEngine) {
         if self.search_engine != engine {
             self.search_engine = engine;
+            if self.page_url == "chrome://newtab" {
+                self.refresh_current_internal_page();
+            }
+            if self.omnibox.open {
+                let old = std::mem::take(&mut self.omnibox.suggestions);
+                let selected = self.omnibox.selected.and_then(|i| old.get(i));
+                self.refresh_omnibox_suggestions();
+                if let Some(prev) = selected {
+                    self.omnibox.selected = self.omnibox.suggestions.iter().position(|s| {
+                        s.target == prev.target
+                            || s.kind == SuggestionKind::Search && s.kind == prev.kind
+                    });
+                }
+            }
             self.dirty = true;
         }
     }
