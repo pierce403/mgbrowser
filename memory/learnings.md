@@ -443,3 +443,7 @@
   before and after resizing across a one-pixel threshold. Press
   Enter both with and without an intervening paint. In a disposable
   profile, verify the actual store as well as the focus indicator.
+- At the first width that shows optional controls, check both the
+  longest label and the panel margin. For fractional scaling,
+  verify which logical side of a breakpoint the physical size
+  actually reaches after rounding.

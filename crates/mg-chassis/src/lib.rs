@@ -717,6 +717,9 @@ impl Browser {
         actions.push(Action::CloseMenu);
         actions
     }
+    fn settings_choices_visible(&self) -> bool {
+        self.width >= 600 && self.height >= 320
+    }
     fn modal_actions(&self) -> Vec<Action> {
         if self.devtools.context.is_some() {
             self.context_menu_items()
@@ -757,8 +760,7 @@ impl Browser {
                 Action::ScaleUp,
                 Action::CloseMenu,
             ];
-            let w = self.width.saturating_sub(40).min(600);
-            if self.height >= 320 && w >= 560 {
+            if self.settings_choices_visible() {
                 actions.push(Action::CycleSearchEngine);
                 actions.push(Action::ToggleBookmarksBar);
             }

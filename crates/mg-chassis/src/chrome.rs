@@ -599,26 +599,36 @@ impl Browser {
                 palette.ink,
             );
             self.dialog_button(c, (x + 248, y + size_y), 34, "+", Action::ScaleUp, 5);
-            if !compact && w >= 560 {
-                let search_label = format!("Search: {}", self.search_engine.label());
+            if self.settings_choices_visible() {
+                let search_x = x + 290;
+                let bar_x = x + w as i32 - 130;
+                for (left, title) in [(search_x, "Search engine"), (bar_x, "Bookmarks bar")] {
+                    c.text(
+                        &mut self.fonts,
+                        left,
+                        y + size_y - 22,
+                        title,
+                        13.,
+                        palette.muted,
+                    );
+                }
                 self.dialog_button(
                     c,
-                    (x + 296, y + size_y),
-                    152,
-                    &search_label,
+                    (search_x, y + size_y),
+                    (bar_x - search_x - 8) as u32,
+                    self.search_engine.label(),
                     Action::CycleSearchEngine,
                     7,
                 );
-                let bar_label = if self.bookmarks_bar {
-                    "Bar: Shown"
-                } else {
-                    "Bar: Hidden"
-                };
                 self.dialog_button(
                     c,
-                    (x + 456, y + size_y),
-                    128,
-                    bar_label,
+                    (bar_x, y + size_y),
+                    114,
+                    if self.bookmarks_bar {
+                        "Shown"
+                    } else {
+                        "Hidden"
+                    },
                     Action::ToggleBookmarksBar,
                     8,
                 );

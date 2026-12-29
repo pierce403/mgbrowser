@@ -40,6 +40,13 @@ minimum sizes. Desktop title bars remain controlled by the window manager.
 
 ## Saved preferences
 
+At a window size of at least 600 by 320 logical pixels, Settings
+shows **Search engine** and **Bookmarks bar** beside the size
+controls. Click the engine name to cycle through DuckDuckGo, Google
+and Wikipedia. Click **Hidden** or **Shown** to toggle the bar.
+The same choices work with Tab and Enter. Smaller windows keep
+their existing preferences.
+
 The small JSON file is `$XDG_CONFIG_HOME/mgbrowser/settings.json`, or
 `~/.config/mgbrowser/settings.json` when XDG_CONFIG_HOME is unset or relative:
 
