@@ -374,3 +374,6 @@
 - For shared session fixtures, reconstruct every field from the
   defaults and overrides. An absent observer differs from a present
   observer with the explicit disabled value.
+- Before using an inline flex item to set the line font metrics,
+  check replaced controls, collapsed items and empty groups beside
+  other boxes. Verify the following block even if the flex box fits.

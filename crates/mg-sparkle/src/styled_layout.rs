@@ -620,6 +620,19 @@ fn line_leading(ascent: f32, height: f32) -> f32 {
     (height - ascent).max(0.) * 0.1
 }
 
+// In a reversed row the first item in flex order may be on the
+// opposite end of the physical line. Preserve the existing fallback.
+fn flex_item_metrics(s: &ComputedStyle) -> bool {
+    s.display == Display::InlineFlex
+        && s.vertical_align == VerticalAlign::Baseline
+        && s.layout.overflow == [crate::style::Overflow::Visible; 2]
+        && match s.layout.flex_direction {
+            FlexDirection::Row => s.layout.flex_wrap != FlexWrap::NoWrap,
+            FlexDirection::RowReverse => false,
+            FlexDirection::Column | FlexDirection::ColumnReverse => true,
+        }
+}
+
 fn on_line_edge(s: &ComputedStyle) -> bool {
     matches!(s.vertical_align, VerticalAlign::Top | VerticalAlign::Bottom)
 }
@@ -5361,6 +5374,46 @@ impl<'a, 'c> Layout<'a, 'c> {
         (m.height, m.ascent)
     }
 
+    fn use_font_baselines(&mut self, id: usize, tokens: &[Token], depth: usize) -> bool {
+        if self.font_baseline {
+            return true;
+        }
+        let height = self.styles[id].line_height;
+        let mut words = false;
+        let mut flex = false;
+        for token in tokens {
+            match token {
+                Token::Word { node, .. } => {
+                    let s = &self.styles[*node];
+                    words |= s.display != Display::Inline || !on_line_edge(s);
+                }
+                Token::Box(n) => {
+                    let s = &self.styles[*n];
+                    if s.vertical_align == VerticalAlign::Middle {
+                        return true;
+                    }
+                    flex |= flex_item_metrics(s);
+                }
+                _ => {}
+            }
+        }
+        if !flex || height == Some(0.) || (words && height.is_none()) {
+            return false;
+        }
+        // With surrounding text, keep the existing normal line height.
+        // A wrapping item can also need a strut on a line without words.
+        tokens.iter().any(|token| {
+            let Token::Box(n) = token else {
+                return false;
+            };
+            let s = &self.styles[*n];
+            flex_item_metrics(s)
+                && self.is_atomic_inline(*n)
+                && (words || s.layout.flex_wrap != FlexWrap::NoWrap)
+                && formatting::has_baseline_item(self, *n, depth + 1)
+        })
+    }
+
     fn measure_line(
         &mut self,
         id: usize,
@@ -5369,10 +5422,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         tokens: &[Token],
         depth: usize,
     ) -> LineMetrics {
-        let middle = tokens.iter().any(|token| {
-            matches!(token, Token::Box(n) if self.styles[*n].vertical_align == VerticalAlign::Middle)
-        });
-        let physical = self.font_baseline || middle;
+        let physical = self.use_font_baselines(id, tokens, depth);
         let mut text_height = if physical && self.styles[id].font_size > 0. {
             self.line_height(id)
         } else {

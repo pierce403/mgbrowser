@@ -492,6 +492,26 @@ fn participants(
     true
 }
 
+// A collapsed, positioned or whitespace-only child cannot supply an
+// inline flex baseline. Reuse the budgeted display:contents traversal.
+pub(super) fn has_baseline_item(layout: &mut Layout<'_, '_>, id: usize, depth: usize) -> bool {
+    let styles = layout.styles.clone();
+    let nodes = &layout.document.nodes;
+    let mut found = false;
+    let mut count = 0;
+    participants(layout, id, depth, &mut |child, positioned, _| {
+        count += usize::from(!positioned);
+        if !found && !positioned {
+            found = if nodes[child].tag == "#text" {
+                nodes[child].text.chars().any(|ch| !is_css_space(ch))
+            } else {
+                styles[child].visibility != Visibility::Collapse
+            };
+        }
+        count <= MAX_ITEMS
+    }) && found
+}
+
 /// Compute this formatting root's content box. The caller owns its outer box,
 /// positioning and overflow. Nested contexts reenter via Mg's measurement APIs.
 pub(super) fn run<const EMIT: bool>(
@@ -993,7 +1013,13 @@ fn run_inner<const EMIT: bool>(
         let offset = output
             .baselines
             .first
-            .filter(|_| adapter.has_item_baseline)
+            .filter(|_| {
+                let style = &adapter.layout.styles[id];
+                adapter.has_item_baseline
+                    || (super::flex_item_metrics(style)
+                        && (style.layout.flex_wrap != FlexWrap::NoWrap
+                            || adapter.layout.font_baseline))
+            })
             .map(|baseline| y + baseline);
         adapter.layout.inline_baseline = Some((id, offset));
     }
@@ -2300,6 +2326,31 @@ mod tests {
         let mut layout =
             super::super::tests::measurement_layout(&document, &mut fonts, &controls, styles);
         check(&mut layout, root);
+    }
+
+    #[test]
+    fn inline_flex_item_baseline_scan_is_charged_before_emission() {
+        with_layout(
+            "<div id=root style='display:inline-flex;flex-wrap:wrap'> \
+             <span style='display:contents'><b style='position:absolute'></b>\
+             <i style='visibility:collapse'></i></span></div>",
+            |layout, id| {
+                assert!(!has_baseline_item(layout, id, 1));
+                assert!(!layout.exhausted);
+                layout.budget = 1;
+                assert!(!has_baseline_item(layout, id, 1));
+                assert!(layout.exhausted);
+                assert_eq!(
+                    layout.failure.unwrap().1,
+                    "formatting participant work budget exhausted"
+                );
+                assert_eq!(layout.budget, 0);
+                assert_eq!(layout.format_scratch, 0);
+                assert_eq!(layout.scene.paints.capacity(), 0);
+                assert_eq!(layout.scene.boxes.capacity(), 0);
+                assert_eq!(layout.scene.hits.capacity(), 0);
+            },
+        );
     }
 
     #[test]

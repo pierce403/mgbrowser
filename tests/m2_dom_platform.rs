@@ -1373,3 +1373,31 @@ fn flex_gap_limits_update_after_percentage_basis_and_wrap_edits() {
         "100,50,50|150,50,65|105,50,55|95,50,-10|150,50,45"
     );
 }
+
+#[test]
+fn inline_flex_item_baseline_updates_across_reordered_and_reversed_lines() {
+    // getBoundingClientRect uses fallback metrics in the worker. Its
+    // 16px strut ascent is one pixel larger than the DejaVu render.
+    let (_, reply) = start(
+        r#"<!doctype html><style>*{margin:0;padding:0;border:0}
+    body{font:16px/20px 'DejaVu Sans'}main{padding-top:20px}
+    #box{display:inline-flex;width:100px;height:55px;gap:5px;flex-wrap:wrap;align-content:flex-start}
+    a{display:block;flex:none;width:60px}#first{height:10px}#peer{height:20px}
+    </style><main><div id=box><a id=first></a><a id=peer></a></div><span id=spacer style='display:inline-block;width:1px;height:0'></span></main><p id=out></p>
+    <script>
+    const box=document.getElementById('box'),a=document.getElementById('first'),b=document.getElementById('peer');
+    function read(){return [a.getBoundingClientRect().y,b.getBoundingClientRect().y].join(',');}
+    const seen=[read()];
+    b.style.order='-1'; seen.push(read());
+    box.style.height='28px';box.style.flexWrap='wrap-reverse';seen.push(read());
+    b.style.order='0';seen.push(read());
+    b.style.position='relative';b.style.top='3px';seen.push(read());
+    document.getElementById('spacer').style.height='20px';seen.push(read());
+    document.getElementById('out').textContent=seen.join('|');
+    </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "26,41|45,20|26,41|41,16|41,19|45,23"
+    );
+}

@@ -4761,3 +4761,158 @@ fn flex_gap_limits_zero_minimum_keeps_the_reverse_overflow_fallback() {
         assert_eq!((a.y, b.y), positions, "{min} {align}");
     }
 }
+
+#[test]
+fn inline_flex_item_baseline_uses_the_first_wrapped_border_edge() {
+    // DejaVu Sans 16px/20px puts the strut baseline 15px down.
+    // The first 10px item starts 5px lower. With a reversed 28px
+    // wrapper the upper line ends at 28 - 10 - 5 = 13, so shift by 2.
+    for (flow, height, rule, x, start, end, tail) in [
+        ("row wrap", 55, "", 0, 25, 40, 80),
+        ("row wrap", 55, "order:-1", 0, 45, 20, 75),
+        ("row wrap-reverse", 28, "", 0, 40, 15, 50),
+        (
+            "row wrap-reverse",
+            28,
+            "position:relative;top:3px",
+            0,
+            40,
+            18,
+            50,
+        ),
+        ("row wrap-reverse", 28, "margin-bottom:4px", 0, 44, 15, 54),
+        ("column wrap", 55, "", 0, 25, 40, 80),
+        ("column-reverse wrap-reverse", 55, "", 40, 65, 40, 75),
+    ] {
+        let d = parse(
+            &format!(
+                "<!doctype html><style>*{{margin:0;padding:0;border:0}}\
+        body{{font:16px/20px 'DejaVu Sans'}}main{{padding-top:20px}}\
+        #box{{display:inline-flex;width:100px;height:{height}px;gap:5px;flex-flow:{flow};align-content:flex-start}}\
+        a{{display:block;flex:none;width:60px}}#first{{height:10px;background:#13824c}}\
+        #peer{{height:20px;background:#304786;{rule}}}#tail{{height:3px}}</style>\
+        <main><div id=box><a id=first href='/one'></a><a id=peer href='/two'></a></div></main><div id=tail></div>"
+            ),
+            "https://visual.example/",
+        );
+        let mut family = fonts();
+        for scale in [1., 1.25, 2.] {
+            let f = render_scaled(
+                &d,
+                &mut family,
+                Viewport {
+                    width: 180,
+                    height: 100,
+                    scroll: 0,
+                },
+                &Controls::default(),
+                scale,
+            );
+            assert!(f.diagnostics.entries.is_empty(), "{:?}", f.diagnostics);
+            assert_eq!(box_of(&d, &f, "#tail").y, tail, "{flow} {rule}");
+            for (id, y, h, ink) in [
+                ("#first", start, 10, 0x13824c),
+                ("#peer", end, 20, 0x304786),
+            ] {
+                let b = box_of(&d, &f, id);
+                assert_eq!(
+                    (b.x, b.y, b.width, b.height),
+                    (x, y, 60, h),
+                    "{id} {flow} {rule}"
+                );
+                assert!(
+                    f.hits
+                        .iter()
+                        .any(|hit| (hit.x, hit.y, hit.w, hit.h) == (x, y, 60, h))
+                );
+                let edge = |p: i32| f.canvas.physical_edge(i64::from(p)) as u32;
+                assert_eq!(pixel(&f, edge(x), edge(y)), ink);
+                assert_eq!(pixel(&f, edge(x + 60) - 1, edge(y + h as i32) - 1), ink);
+            }
+        }
+    }
+}
+
+#[test]
+fn inline_flex_item_baseline_uses_font_ascent_in_a_column_next_to_text() {
+    // With negative leading, the 20px line's baseline is 17px
+    // from the top and the 10px line's is 8px from the top.
+    for (font, mode, rule, first, peer, end) in [
+        ("20px/20px", "column", "", 9, 21, 37),
+        ("16px/16px", "column", "", 5, 17, 33),
+        ("20px/28px", "column", "", 13, 25, 41),
+        ("20px/20px", "column", "order:-1", 20, 4, 32),
+        ("16px/20px", "column-reverse", "", 18, 2, 30),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>body{{font:{font} 'DejaVu Sans'}}\
+        #box{{display:inline-flex;width:144px;flex-direction:{mode};align-items:start}}\
+        a{{display:block;flex:none;width:64px}}\
+        #first{{height:12px;font:10px/10px 'DejaVu Sans'}}\
+        #peer{{height:16px;font:16px/16px 'DejaVu Sans';{rule}}}#tail{{height:3px}}</style>\
+        <main><div id=box><a id=first href='/one'>a</a><a id=peer href='/two'>b</a></div>X</main><div id=tail></div>"
+            ),
+            190,
+            80,
+        );
+        let y = |id| box_of(&d, &f, id).y;
+        assert_eq!(
+            (y("#first"), y("#peer"), y("#tail")),
+            (first, peer, end),
+            "{font} {mode} {rule}"
+        );
+    }
+}
+
+#[test]
+fn inline_flex_item_baseline_ignores_replaced_controls() {
+    for flow in ["nowrap", "wrap", "wrap-reverse"] {
+        let (d, f) = render_html(
+            &format!(
+                "<div style='font-size:0;line-height:40px'>\
+            <input type=checkbox id=check style='width:16px;height:16px;display:inline-flex;\
+            flex-wrap:{flow};overflow:visible;vertical-align:baseline'></div>\
+            <div id=after style='height:3px'></div>"
+            ),
+            100,
+            80,
+        );
+        let r = box_of(&d, &f, "#check");
+        assert_eq!(
+            (r.x, r.y, r.width, r.height, box_of(&d, &f, "#after").y),
+            (0, 24, 16, 16, 40),
+            "{flow}"
+        );
+        assert!(
+            f.hits
+                .iter()
+                .any(|h| (h.x, h.y, h.w, h.h) == (0, 24, 16, 16)),
+            "{flow}"
+        );
+    }
+}
+
+#[test]
+fn inline_flex_item_baseline_skips_an_empty_group_after_collapse() {
+    for flow in ["row wrap", "row wrap-reverse", "column wrap"] {
+        let (d, f) = render_html(
+            &format!(
+                "<div style='font:16px/16px DejaVu Sans'>\
+            <span style='display:inline-block;font:11px/11px DejaVu Sans'>a</span>\
+            <div id=box style='display:inline-flex;flex-flow:{flow};width:100px;height:24px;\
+            padding:2px;border:2px solid;border-bottom:4px solid;margin:2px'>\
+            <div style='height:10px;width:22px;visibility:collapse'></div></div></div>\
+            <div id=after style='height:3px'></div>"
+            ),
+            230,
+            80,
+        );
+        let b = box_of(&d, &f, "#box");
+        assert_eq!(
+            (b.y, b.height, box_of(&d, &f, "#after").y),
+            (2, 34, 38),
+            "{flow}"
+        );
+    }
+}

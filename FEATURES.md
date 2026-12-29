@@ -1450,6 +1450,16 @@ live overflow and order changes, relative offsets, nested rows and
 clickable labels. Grid, table, vertical writing and full font baseline
 metrics remain separate work.
 
+For an inline-flex column or a wrapping forward row, an item
+without text can supply a baseline from its allocated border edge.
+The surrounding line uses font ascent for participating text with
+a positive explicit line height, or a wrapping box without direct
+text. A collapsed, out-of-flow or empty group cannot supply an item
+baseline. The `inline_flex_item_baseline` tests cover reversed
+wrapping, live order changes, scaled links and replaced controls.
+Worker geometry uses its own fallback font metrics. Reversed rows
+and general baseline synthesis remain separate work.
+
 In an ordinary horizontal fieldset, a leading in-flow block legend
 takes up space before the first content baseline. A flex peer aligns
 to that first line. An inline-block fieldset can align by its last
