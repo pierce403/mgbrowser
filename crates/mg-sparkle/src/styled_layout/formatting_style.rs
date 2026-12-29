@@ -519,6 +519,19 @@ impl<'a> StyleView<'a> {
             .then_some(self.style.layout.grid.as_deref())
             .flatten()
     }
+    fn flex_alignment(self, value: mg::Alignment) -> Option<AlignItems> {
+        // Seed column baselines at the real cross-start. Taffy omits the
+        // RTL reversal for baseline in wrapped columns. Mg groups the
+        // synthesized left edges after layout, using the original styles.
+        if self.container_is_flex
+            && !self.container_is_row
+            && value.keyword == mg::AlignKeyword::Baseline
+        {
+            Some(AlignItems::FLEX_START)
+        } else {
+            item_alignment(value).ok().flatten()
+        }
+    }
     fn gap_value(self) -> Size<LengthPercentage> {
         if self.formatting() {
             // A cyclic flex gap resolves against zero even in final layout.
@@ -923,7 +936,7 @@ impl FlexboxContainerStyle for StyleView<'_> {
     }
     fn align_items(&self) -> Option<AlignItems> {
         if self.formatting() {
-            item_alignment(self.style.layout.align_items).ok().flatten()
+            self.flex_alignment(self.style.layout.align_items)
         } else {
             None
         }
@@ -980,7 +993,7 @@ impl FlexboxItemStyle for StyleView<'_> {
             if self.style.layout.align_self.keyword == mg::AlignKeyword::Normal {
                 Some(AlignSelf::STRETCH)
             } else {
-                item_alignment(self.style.layout.align_self).ok().flatten()
+                self.flex_alignment(self.style.layout.align_self)
             }
         } else {
             None

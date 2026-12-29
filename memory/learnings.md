@@ -595,3 +595,9 @@
   At 125%, logical row 129 starts at device pixel 161.
   Dividing that pixel by 1.25 and rounding down selects
   the preceding row.
+- For a column baseline test, vary direction independently
+  of column order and wrapping. In horizontal writing modes
+  the synthesized baseline stays on the left border when
+  cross-start moves to the right. Measure offsets from the
+  containing block and probe link hits after relative
+  positioning.

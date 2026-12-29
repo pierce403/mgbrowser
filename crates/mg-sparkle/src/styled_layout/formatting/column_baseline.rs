@@ -1,9 +1,9 @@
-//! Synthesized first baselines for the admitted horizontal-LTR column case.
+//! Synthesized first baselines for horizontal column flex items.
 //!
 //! Taffy 0.14 substitutes individual flex-start alignment for column baselines.
 //! CSS Flexbox 1 section 8.3 instead aligns the items' synthesized border-box
 //! baselines as a group. CSS Align 3 section 9.1 assumes vertical-lr for these
-//! horizontal-LTR items, putting that synthetic baseline on the left border.
+//! horizontal items, putting that synthetic baseline on the left border.
 //! https://www.w3.org/TR/css-flexbox-1/#valdef-align-items-baseline
 //! https://www.w3.org/TR/css-align-3/#baseline-export
 //!
@@ -14,7 +14,9 @@
 //! allocation, or descendant relayout is added here.
 
 use super::{Adapter, Kind, MAX_EXTENT};
-use crate::style::{AlignKeyword, Display, FlexDirection, FlexWrap, Length, Position};
+use crate::style::{
+    AlignKeyword, Display, FlexDirection, FlexWrap, Length, Position, TextDirection,
+};
 
 impl Adapter<'_, '_, '_> {
     fn column_baseline_margin(&self, index: usize) -> Option<Length> {
@@ -115,15 +117,22 @@ impl Adapter<'_, '_, '_> {
             Length::Calc { .. } => width.and_then(|width| value.resolve(width)),
             Length::Auto => None,
         };
-        resolve(style.layout.inset[3])
-            .or_else(|| resolve(style.layout.inset[1]).map(|value| -value))
-            .unwrap_or(0.0)
+        let left = resolve(style.layout.inset[3]);
+        let right = resolve(style.layout.inset[1]).map(|value| -value);
+        if self.layout.styles[self.slots[0].node].direction == TextDirection::Rtl {
+            right.or(left)
+        } else {
+            left.or(right)
+        }
+        .unwrap_or(0.0)
     }
 
     pub(super) fn align_column_baseline(&mut self, width: Option<f32>) -> Option<()> {
         self.column_baseline_work(2)?;
-        let reverse =
-            self.layout.styles[self.slots[0].node].layout.flex_wrap == FlexWrap::WrapReverse;
+        // Use the innermost left edge when cross-start is on the right.
+        let root = &self.layout.styles[self.slots[0].node];
+        let from_right = (root.direction == TextDirection::Rtl)
+            ^ (root.layout.flex_wrap == FlexWrap::WrapReverse);
         let mut baseline: Option<f32> = None;
         for index in 1..self.slots.len() {
             if self.column_baseline_margin(index).is_some() {
@@ -141,7 +150,7 @@ impl Adapter<'_, '_, '_> {
                     return None;
                 }
                 baseline = Some(baseline.map_or(x, |previous| {
-                    if reverse {
+                    if from_right {
                         previous.min(x)
                     } else {
                         previous.max(x)
