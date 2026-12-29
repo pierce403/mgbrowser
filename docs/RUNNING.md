@@ -882,6 +882,14 @@ Selftests cover real restricted children and manager cleanup; simulated elapsed
 validation charges test cumulative accounting, not two seconds of real CPU work.
 No new CDP commands or Runtime evaluation are exposed.
 
+The Linux workspace tests require `Xvfb` on `PATH` for the two-client
+X11 clipboard roundtrip. The test starts a temporary server with TCP
+disabled and connects both clients to the display number it receives.
+It runs even when `DISPLAY` is unset and leaves the desktop's clipboard
+and primary selection alone. A missing server fails the test.
+To run just this check, use
+`cargo test --locked -p mg-browser --lib x11_clipboard_and_primary_roundtrip_between_two_clients`.
+
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --workspace --features legacy-test-engine --all-targets

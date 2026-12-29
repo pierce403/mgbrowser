@@ -395,3 +395,5 @@
 - Check download completion when neither an explicit path nor a
   fallback exists. Use a real attachment, count both events and
   verify that the client finishes waiting even if no file opens.
+- Use a dedicated virtual display for clipboard roundtrips. Verify that
+  the caller's two selection owners survive and test the no-display path.
