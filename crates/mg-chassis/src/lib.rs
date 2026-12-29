@@ -68,6 +68,7 @@ pub use theme::{ColorScheme, ThemePreference};
 mod task_tests;
 
 const TOP: i32 = 64;
+const SUGGESTION_TOP: i32 = 52;
 const BG: u32 = 0xfafbf8;
 /// Persistent page snapshot payload per Browser; oversized frames still render.
 /// Includes retained vector capacities, link strings and diagnostics, not RSS.
@@ -456,6 +457,7 @@ pub struct Browser {
     checked: HashMap<usize, bool>,
     open_select: Option<usize>,
     hits: Vec<Hit>,
+    overlay_pending: bool,
     pointer_press: Option<(i32, i32)>,
     pointer_press_ctrl: bool,
     pointer_position: Option<(i32, i32)>,
@@ -1023,6 +1025,7 @@ impl Browser {
             .collect();
         let changed = self.bookmarks_open && self.bookmarks != entries;
         self.bookmarks = entries;
+        self.refresh_open_omnibox();
         if changed {
             self.list_changed();
         } else {
@@ -1212,6 +1215,7 @@ impl Browser {
             edit_versions: HashMap::new(),
             next_edit: 0,
             hits: Vec::new(),
+            overlay_pending: false,
             pointer_press: None,
             pointer_press_ctrl: false,
             pointer_position: None,
@@ -1272,8 +1276,7 @@ impl Browser {
         force_no_cache: bool,
     ) {
         self.stop_scroll();
-        self.omnibox.open = false;
-        self.omnibox.selected = None;
+        self.dismiss_omnibox();
         if body.is_none() && !automatic {
             let trimmed = target.trim().trim_end_matches('/');
             if trimmed.eq_ignore_ascii_case("chrome://restore-session")
@@ -3948,8 +3951,7 @@ impl Browser {
                 self.history_open = false;
                 self.downloads_open = false;
             }
-            self.omnibox.open = false;
-            self.omnibox.selected = None;
+            self.dismiss_omnibox();
         }
         match action {
             Action::ClipboardCut => {
@@ -4649,8 +4651,16 @@ impl Browser {
     fn topmost_hit(&self, x: i32, y: i32) -> Option<usize> {
         self.hits.iter().rposition(|hit| hit.contains(x, y))
     }
+    fn invalidate_overlay(&mut self) {
+        // Toolbar controls above the dropdown remain usable between frames.
+        self.overlay_pending = true;
+        self.pointer_press = None;
+    }
     fn click_checked(&mut self, x: i32, y: i32) -> Result<(), String> {
         self.stop_scroll();
+        if self.overlay_pending && y >= SUGGESTION_TOP {
+            return Ok(());
+        }
         if self.devtools.open
             && self.devtools.pick_mode
             && !self.popup_modal_open()
@@ -4672,8 +4682,7 @@ impl Browser {
             self.activate_checked(hit.action.clone())?;
         } else if !self.modal_open() {
             let was_select_open = self.open_select.take().is_some();
-            self.omnibox.open = false;
-            self.omnibox.selected = None;
+            self.dismiss_omnibox();
             self.focus = Focus::Page;
             self.dirty = true;
             if !was_select_open && self.point_in_page_viewport(x, y) {
@@ -5069,8 +5078,7 @@ impl Browser {
         if self.focus == Focus::Address && !ctrl && !alt {
             if sym == 0xff1b {
                 if self.omnibox.open {
-                    self.omnibox.open = false;
-                    self.omnibox.selected = None;
+                    self.dismiss_omnibox();
                 } else {
                     self.focus = Focus::Page;
                     self.select_all = false;
@@ -5197,6 +5205,9 @@ impl Browser {
                     })
                     .collect();
                 if !fields.is_empty() {
+                    if self.focus == Focus::Address {
+                        self.dismiss_omnibox();
+                    }
                     let current = if let Focus::Input(i) = self.focus {
                         fields.iter().position(|v| *v == i)
                     } else {
@@ -5306,6 +5317,7 @@ impl Browser {
         let started = Instant::now();
         let reflow = std::mem::take(&mut self.scroll_reflow_pending);
         let (canvas, mut timings) = self.paint_with_scroll_clamp(reflow);
+        self.overlay_pending = false;
         self.devtools.performance.frame_cache_payload_bytes = self
             .frame_cache
             .as_ref()
@@ -7571,8 +7583,7 @@ impl Browser {
         self.bookmarks_bar_change = None;
         self.history_open = false;
         self.downloads_open = false;
-        self.omnibox.open = false;
-        self.omnibox.selected = None;
+        self.dismiss_omnibox();
         self.find.open = false;
         self.find.input_rect = None;
         self.hits.clear();
@@ -7767,6 +7778,29 @@ impl Browser {
     pub fn pointer_down_with_modifiers(&mut self, x: i32, y: i32, ctrl: bool) {
         self.stop_scroll();
         self.selection.active_drag = None;
+        // A painted browser always has toolbar hits. A press in the gap
+        // after invalidation cannot be matched to the next frame.
+        if self.chrome && (self.hits.is_empty() || self.overlay_pending && y >= SUGGESTION_TOP) {
+            self.pointer_press = None;
+            return;
+        }
+        let index = self.topmost_hit(x, y);
+        let hit = index.map(|i| &self.hits[i].action);
+        // Floating controls own the press, including over selectable text.
+        if matches!(
+            hit,
+            Some(
+                Action::OmniboxSelect(_)
+                    | Action::FindBar
+                    | Action::FindStep(_)
+                    | Action::FindClose
+            )
+        ) {
+            self.selection.last_click = None;
+            self.pointer_press = Some((x, y));
+            self.pointer_press_ctrl = ctrl;
+            return;
+        }
         if self.devtools.open
             && self.devtools_is_docked()
             && !self.popup_modal_open()
@@ -7793,9 +7827,7 @@ impl Browser {
                 && x < ax + aw as i32
                 && y >= ay
                 && y < ay + ah as i32
-                && self
-                    .topmost_hit(x, y)
-                    .is_some_and(|i| matches!(self.hits[i].action, Action::Address))
+                && matches!(hit, Some(Action::Address))
             {
                 let first_focus = self.focus != Focus::Address;
                 self.focus = Focus::Address;
@@ -7892,10 +7924,8 @@ impl Browser {
                         && y >= ly
                         && y < ly + lh as i32
                     {
-                        let hit_action =
-                            self.topmost_hit(x, y).map(|i| self.hits[i].action.clone());
                         if !matches!(
-                            hit_action,
+                            hit,
                             Some(
                                 Action::DevToolsSelectConsoleNode(_)
                                     | Action::DevToolsConsoleToggleGroup(_)
@@ -7932,9 +7962,8 @@ impl Browser {
             }
 
             if !self.popup_modal_open() && !(self.devtools.open && self.devtools.pick_mode) {
-                if let Some(hidx) = self.topmost_hit(x, y)
-                    && let Action::Input(node) = self.hits[hidx].action
-                {
+                let hit = index.map(|i| &self.hits[i].action);
+                if let Some(&Action::Input(node)) = hit {
                     self.selection.page_sel = None;
                     self.ensure_input_range_synced(node);
                     if is_double_click {
@@ -7969,7 +7998,7 @@ impl Browser {
                     && y >= self.page_top()
                     && y < self.page_top() + self.viewport_height() as i32
                     && !matches!(
-                        self.topmost_hit(x, y).map(|i| &self.hits[i].action),
+                        hit,
                         Some(
                             Action::Submit(_)
                                 | Action::PageClick(_)
@@ -7980,10 +8009,7 @@ impl Browser {
                         )
                     )
                 {
-                    let on_link = matches!(
-                        self.topmost_hit(x, y).map(|i| &self.hits[i].action),
-                        Some(Action::Link { .. })
-                    );
+                    let on_link = matches!(hit, Some(Action::Link { .. }));
                     if is_double_click && !on_link {
                         if let Some(pos) = self.hit_page_text_pos(x, y)
                             && let Some(run) = self.selection.page_runs.get(pos.run)

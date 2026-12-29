@@ -546,17 +546,7 @@ impl crate::Browser {
             if self.page_url == "chrome://newtab" {
                 self.refresh_current_internal_page();
             }
-            if self.omnibox.open {
-                let old = std::mem::take(&mut self.omnibox.suggestions);
-                let selected = self.omnibox.selected.and_then(|i| old.get(i));
-                self.refresh_omnibox_suggestions();
-                if let Some(prev) = selected {
-                    self.omnibox.selected = self.omnibox.suggestions.iter().position(|s| {
-                        s.target == prev.target
-                            || s.kind == SuggestionKind::Search && s.kind == prev.kind
-                    });
-                }
-            }
+            self.refresh_open_omnibox();
             self.dirty = true;
         }
     }
@@ -584,26 +574,57 @@ impl crate::Browser {
         self.bookmarks_bar_change.take()
     }
 
+    // A host update can move a saved destination to a different row.
+    pub(crate) fn refresh_open_omnibox(&mut self) {
+        if self.omnibox.open {
+            self.rebuild_omnibox(self.omnibox.selected);
+        }
+    }
+
     pub(crate) fn refresh_omnibox_suggestions(&mut self) {
+        self.rebuild_omnibox(None);
+    }
+
+    fn rebuild_omnibox(&mut self, keep: Option<usize>) {
         if !self.chrome || self.focus != crate::Focus::Address {
-            self.omnibox.open = false;
-            self.omnibox.selected = None;
-            self.omnibox.suggestions.clear();
+            self.dismiss_omnibox();
             return;
         }
-        self.omnibox.suggestions = build_suggestions(
+        let suggestions = build_suggestions(
             &self.address,
             self.search_engine,
             &self.bookmarks,
             &self.browsing_history,
         );
-        self.omnibox.open = !self.omnibox.suggestions.is_empty();
-        self.omnibox.selected = None;
+        let selected = keep
+            .and_then(|i| self.omnibox.suggestions.get(i))
+            .and_then(|prev| {
+                suggestions.iter().position(|s| {
+                    s.target == prev.target
+                        || s.kind == SuggestionKind::Search && s.kind == prev.kind
+                })
+            });
+        self.set_omnibox(OmniboxState {
+            open: !suggestions.is_empty(),
+            selected,
+            suggestions,
+        });
+    }
+
+    pub(crate) fn dismiss_omnibox(&mut self) {
+        self.set_omnibox(OmniboxState::default());
+    }
+
+    fn set_omnibox(&mut self, next: OmniboxState) {
+        // A pending release must not reach a replacement row or the page behind it.
+        if self.omnibox.suggestions != next.suggestions {
+            self.invalidate_overlay();
+        }
+        self.omnibox = next;
     }
 
     pub(crate) fn submit_omnibox(&mut self, raw: &str) {
-        self.omnibox.open = false;
-        self.omnibox.selected = None;
+        self.dismiss_omnibox();
         let Some(resolution) = resolve_omnibox_input(raw, self.search_engine) else {
             return;
         };
@@ -615,8 +636,7 @@ impl crate::Browser {
 
     pub(crate) fn load_internal_page(&mut self, page: InternalPage, add_history: bool) {
         self.stop_scroll();
-        self.omnibox.open = false;
-        self.omnibox.selected = None;
+        self.dismiss_omnibox();
         if self.loading {
             self.finish_initial_load(Some("net::ERR_ABORTED: superseded navigation".into()));
         }

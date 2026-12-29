@@ -117,7 +117,10 @@ impl Browser {
         if !self.chrome {
             return;
         }
-        self.omnibox.open = false;
+        self.dismiss_omnibox();
+        if !self.find.open {
+            self.invalidate_overlay();
+        }
         self.find.open = true;
         self.focus = Focus::FindInput;
         if !self.find.query.is_empty() {
@@ -134,6 +137,9 @@ impl Browser {
     }
 
     pub(crate) fn close_find_bar(&mut self) {
+        if self.find.open {
+            self.invalidate_overlay();
+        }
         self.find.open = false;
         self.find.input_rect = None;
         if self.focus == Focus::FindInput {

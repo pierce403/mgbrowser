@@ -586,3 +586,7 @@
 - At a narrow viewport, check both the original input box
   and its visible hit region. A field can extend past the
   right edge while its clipped hit region still fits.
+- To check a cross-tab history clear, leave the suggestion
+  list visible in the first tab and compare its rows with the
+  same input typed afresh. A cleared profile file or updated
+  document alone cannot verify the native menu.

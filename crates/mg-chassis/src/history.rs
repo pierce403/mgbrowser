@@ -107,6 +107,7 @@ impl crate::Browser {
             .collect();
         let changed = self.history_open && self.browsing_history != entries;
         self.browsing_history = entries;
+        self.refresh_open_omnibox();
         if changed {
             self.list_changed();
         }

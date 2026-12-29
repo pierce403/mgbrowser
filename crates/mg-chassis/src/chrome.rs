@@ -806,7 +806,7 @@ impl Browser {
         if count == 0 {
             return;
         }
-        let y = 52;
+        let y = SUGGESTION_TOP;
         let h = count as u32 * row_h as u32 + 4;
         c.rect(x, y, w, h, p.border);
         c.rect(x + 1, y + 1, w - 2, h - 2, p.panel);
