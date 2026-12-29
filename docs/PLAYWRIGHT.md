@@ -67,6 +67,16 @@ supported parameters and screenshot clipping. The launch test uses the
 ordinary pipe defaults. The separate HTTP and WebSocket fixture above
 keeps page scripts disabled.
 
+## Download cancellation
+
+The pipe launch suite also opens an isolated profile with no download
+directory and asks for `allowAndName` with events enabled, omitting
+`downloadPath`. It navigates to a loopback attachment. The auto-attached
+client receives `Browser.downloadWillBegin` and `Browser.downloadProgress`
+with the same GUID, zero received bytes and state `canceled`. Playwright
+reports the suggested filename and resolves `download.failure()` with
+`canceled`. The separate positive test still reads the saved file.
+
 ## Verified v0.9.29 compatibility: 2026-10-31
 
 `v0.9.29` implements real target auto-attachment (`Target.setAutoAttach` with

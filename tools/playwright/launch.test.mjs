@@ -191,3 +191,52 @@ test('desktop viewport overrides keep the first surface until an explicit clear'
     await browser.close();
   }
 });
+
+test('allowAndName reports cancellation when no download directory exists', { timeout: 30000 }, async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, {
+      'content-type': 'text/plain',
+      'content-disposition': 'attachment; filename="sample.txt"',
+    });
+    res.end(downloadPayload);
+  });
+  let browser;
+  let timer;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    browser = await chromium.launch({
+      executablePath: await resolveExecutable(),
+      headless: true,
+      timeout: 15000,
+      // Omit HOME, XDG_DOWNLOAD_DIR and MGBROWSER_DOWNLOAD_DIR.
+      env: { PATH: process.env.PATH, MGBROWSER_NO_AUTO_UPDATE: '1' },
+    });
+    // A missing terminal event can leave download.failure() pending.
+    // Bound the whole exchange so the browser and server still close.
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Download cancellation timed out')), 10000);
+    });
+    async function checkCancellation() {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5000);
+      const session = await browser.newBrowserCDPSession();
+      await session.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', eventsEnabled: true });
+      const target = await page.context().newCDPSession(page);
+      const url = `http://127.0.0.1:${server.address().port}/file`;
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        target.send('Page.navigate', { url }),
+      ]);
+      assert.equal(download.suggestedFilename(), 'sample.txt');
+      assert.equal(await download.failure(), 'canceled');
+    }
+    await Promise.race([checkCancellation(), deadline]);
+  } finally {
+    clearTimeout(timer);
+    await browser?.close().catch(() => {});
+    await new Promise(resolve => server.close(resolve));
+  }
+});

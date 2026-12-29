@@ -392,3 +392,6 @@
 - For explicit profile selection, seed two separate directories
   with different markers and check both reads and writes. Include
   the first target of a headless launch with no startup window.
+- Check download completion when neither an explicit path nor a
+  fallback exists. Use a real attachment, count both events and
+  verify that the client finishes waiting even if no file opens.

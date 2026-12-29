@@ -1671,62 +1671,23 @@ fn save_cdp_or_user_download(
 ) -> Result<PathBuf, String> {
     let seq = NEXT_DOWNLOAD_GUID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let guid = format!("{:08x}-0000-4000-8000-{seq:012x}", std::process::id());
-    if let Some(protocol) = cdp
-        && let Some(cfg) = protocol.download_behavior()
-    {
-        match cfg.behavior.as_str() {
-            "deny" => {
-                protocol.emit_download_events(
-                    frame_id,
-                    &guid,
-                    &pending.url,
-                    &pending.suggested_filename,
-                    "canceled",
-                    pending.body.len(),
-                );
-                return Err("Download denied by Browser.setDownloadBehavior".into());
-            }
-            "allowAndName" => {
-                let dir = cfg
-                    .download_path
-                    .as_deref()
-                    .map(std::path::Path::new)
-                    .or_else(|| downloads.directory())
-                    .ok_or("No downloadPath configured for allowAndName")?;
-                let res =
-                    crate::downloads::DownloadStore::save_exact_named(dir, &guid, &pending.body);
-                let state = if res.is_ok() { "completed" } else { "canceled" };
-                protocol.emit_download_events(
-                    frame_id,
-                    &guid,
-                    &pending.url,
-                    &pending.suggested_filename,
-                    state,
-                    pending.body.len(),
-                );
-                return res;
-            }
-            "allow" => {
-                let store = cfg
-                    .download_path
-                    .as_deref()
-                    .map(|p| crate::downloads::DownloadStore::from_dir(Some(PathBuf::from(p))));
-                let res = store.as_ref().unwrap_or(downloads).save(pending);
-                let state = if res.is_ok() { "completed" } else { "canceled" };
-                protocol.emit_download_events(
-                    frame_id,
-                    &guid,
-                    &pending.url,
-                    &pending.suggested_filename,
-                    state,
-                    pending.body.len(),
-                );
-                return res;
-            }
-            _ => {}
+    use crate::downloads::DownloadStore;
+    let policy = cdp.and_then(BrowserCdp::download_behavior);
+    let path = policy.and_then(|cfg| cfg.download_path.as_deref());
+    // Route every outcome through the same terminal event, including
+    // failure to resolve a directory before any write is attempted.
+    let res = match (policy.map(|cfg| cfg.behavior.as_str()), path) {
+        (Some("deny"), _) => Err("Download denied by Browser.setDownloadBehavior".into()),
+        (Some("allowAndName"), path) => path
+            .map(std::path::Path::new)
+            .or_else(|| downloads.directory())
+            .ok_or_else(|| "No downloadPath configured for allowAndName".to_owned())
+            .and_then(|dir| DownloadStore::save_exact_named(dir, &guid, &pending.body)),
+        (Some("allow"), Some(path)) => {
+            DownloadStore::from_dir(Some(PathBuf::from(path))).save(pending)
         }
-    }
-    let res = downloads.save(pending);
+        _ => downloads.save(pending),
+    };
     if let Some(protocol) = cdp {
         let state = if res.is_ok() { "completed" } else { "canceled" };
         protocol.emit_download_events(
@@ -2478,51 +2439,38 @@ pub fn run_with_data_dir(
             let pending_downloads = desktop.space.get_mut(id).unwrap().take_pending_downloads();
             let frame_id = target_name(desktop.initial_tab, id);
             for pending in pending_downloads {
-                match save_cdp_or_user_download(&pending, &downloads, cdp.as_ref(), &frame_id) {
-                    Ok(saved_path) => {
-                        let name = saved_path
+                let result =
+                    save_cdp_or_user_download(&pending, &downloads, cdp.as_ref(), &frame_id);
+                let message = match &result {
+                    Ok(path) => {
+                        let name = path
                             .file_name()
                             .and_then(|n| n.to_str())
-                            .unwrap_or(&pending.suggested_filename)
-                            .to_string();
-                        if let Some(app) = desktop.space.get_mut(id) {
-                            app.complete_download(pending.id, Ok(saved_path.display().to_string()));
-                        }
-                        let list = desktop
-                            .space
-                            .get(id)
-                            .map(|a| a.downloads().to_vec())
-                            .unwrap_or_default();
-                        for (tid, app) in desktop.space.tabs_mut() {
-                            if tid != id {
-                                app.set_downloads(list.clone());
-                            }
-                            if app.page_url() == "chrome://downloads" {
-                                app.refresh_current_internal_page();
-                            }
-                        }
-                        desktop.notify(format!("Saved download: {name}"));
+                            .unwrap_or(&pending.suggested_filename);
+                        format!("Saved download: {name}")
                     }
-                    Err(error) => {
-                        if let Some(app) = desktop.space.get_mut(id) {
-                            app.complete_download(pending.id, Err(error.clone()));
-                        }
-                        let list = desktop
-                            .space
-                            .get(id)
-                            .map(|a| a.downloads().to_vec())
-                            .unwrap_or_default();
-                        for (tid, app) in desktop.space.tabs_mut() {
-                            if tid != id {
-                                app.set_downloads(list.clone());
-                            }
-                            if app.page_url() == "chrome://downloads" {
-                                app.refresh_current_internal_page();
-                            }
-                        }
-                        desktop.notify(format!("Download failed: {error}"));
+                    Err(error) => format!("Download failed: {error}"),
+                };
+                if let Some(app) = desktop.space.get_mut(id) {
+                    app.complete_download(
+                        pending.id,
+                        result.map(|path| path.display().to_string()),
+                    );
+                }
+                let list = desktop
+                    .space
+                    .get(id)
+                    .map(|a| a.downloads().to_vec())
+                    .unwrap_or_default();
+                for (tid, app) in desktop.space.tabs_mut() {
+                    if tid != id {
+                        app.set_downloads(list.clone());
+                    }
+                    if app.page_url() == "chrome://downloads" {
+                        app.refresh_current_internal_page();
                     }
                 }
+                desktop.notify(message);
             }
             let refresh = desktop.space.get_mut(id).unwrap().take_bookmark_refresh();
             let change = desktop.space.get_mut(id).unwrap().take_bookmark_change();
