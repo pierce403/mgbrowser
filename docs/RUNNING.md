@@ -126,6 +126,16 @@ starts with no windows. It does not write the desktop's open-tab snapshot.
 Cookies stay in memory. Downloads keep their own destination. The separate
 `--profile` performance measurement exits before desktop startup.
 
+### Clearing saved browsing data
+
+Press Ctrl+Shift+Delete in a desktop window to clear the history,
+cookies, local storage, saved tab list and download list for the current
+profile. Bookmarks, settings and files already downloaded stay in place.
+The browser processes the request before a queued Ctrl+W can close its
+tab. If a saved file could not be cleared, the notice names the affected
+stores. Other clears still take effect. After releasing a busy file,
+repeat Ctrl+Shift+Delete to retry. An open page can create new data.
+
 ## Auto-width atomic height acceptance
 
 The bounded correction in [AUTO_INLINE_HEIGHT.md](AUTO_INLINE_HEIGHT.md) keeps

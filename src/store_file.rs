@@ -106,8 +106,10 @@ impl StoreFile {
     // Session and local storage can remove the file instead of saving an empty list.
     pub fn clear(&self, path: Option<&Path>) -> Result<(), String> {
         let Some(path) = path else { return Ok(()) };
-        let Ok(meta) = fs::symlink_metadata(path) else {
-            return Ok(());
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("Cannot inspect {}: {e}", self.name)),
         };
         if !meta.is_file() {
             return Err(format!(
@@ -115,9 +117,7 @@ impl StoreFile {
                 self.name
             ));
         }
-        if let Some(parent) = path.parent()
-            && parent.exists()
-        {
+        if let Some(parent) = path.parent() {
             let _lock = self.lock(parent)?;
             match fs::remove_file(path) {
                 Ok(()) => {}

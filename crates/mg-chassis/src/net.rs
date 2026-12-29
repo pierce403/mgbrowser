@@ -73,6 +73,11 @@ pub struct CookieSummary {
 pub trait LocalStoragePersistence: Send + Sync {
     fn save(&self, snapshot: &BTreeMap<String, Vec<(String, String)>>);
     fn clear(&self);
+    /// Hosts that can fail to clear persistent state should report it here.
+    fn try_clear(&self) -> Result<(), String> {
+        self.clear();
+        Ok(())
+    }
 }
 
 pub type LocalStorageMap = BTreeMap<String, Vec<(String, String)>>;
@@ -248,17 +253,24 @@ impl Session {
     }
 
     pub fn clear_local_storage(&self) {
-        if let Ok(mut map) = self.local_storage.lock() {
-            map.clear();
-        }
+        let _ = self.try_clear_local_storage();
+    }
+
+    pub(crate) fn try_clear_local_storage(&self) -> Result<(), String> {
+        let memory = self
+            .local_storage
+            .lock()
+            .map(|mut map| map.clear())
+            .map_err(|_| "Local storage unavailable".to_owned());
         let persistence = self
             .local_storage_persistence
             .lock()
-            .ok()
-            .and_then(|slot| slot.clone());
+            .map_err(|_| "Storage persistence unavailable")?
+            .clone();
         if let Some(p) = persistence {
-            p.clear();
+            p.try_clear()?;
         }
+        memory
     }
 
     pub fn local_storage_for_origin(&self, url: &str) -> Vec<(String, String)> {

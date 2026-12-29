@@ -119,9 +119,12 @@ impl mg_chassis::net::LocalStoragePersistence for LocalStorageStore {
     }
 
     fn clear(&self) {
-        if let Err(error) = self.clear_file() {
-            eprintln!("LOCAL_STORAGE: {error}");
-        }
+        let _ = self.try_clear();
+    }
+
+    fn try_clear(&self) -> Result<(), String> {
+        self.clear_file()
+            .inspect_err(|error| eprintln!("LOCAL_STORAGE: {error}"))
     }
 }
 

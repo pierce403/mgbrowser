@@ -120,7 +120,13 @@ impl crate::Browser {
     }
 
     pub fn take_clear_browsing_data(&mut self) -> bool {
-        std::mem::take(&mut self.clear_browsing_data)
+        self.take_clear_browsing_data_result().is_some()
+    }
+
+    /// Consume the clear request and its local storage outcome. The host
+    /// must also check its own history and session operations.
+    pub fn take_clear_browsing_data_result(&mut self) -> Option<Result<(), String>> {
+        self.clear_browsing_data.take()
     }
 
     pub(crate) fn record_history_visit(&mut self, url: &str, title: &str) {

@@ -402,3 +402,6 @@
 - Check automation test refactors by expanding request builders
   and comparing owner, operation, arguments, group, world and
   edits. Match whole JavaScript literals including callbacks.
+- Queue a second native command immediately after a profile action.
+  Check the surviving tab, the notice and persisted bytes with a busy
+  store and after retry. A blank in-memory view cannot prove deletion.

@@ -351,7 +351,7 @@ pub struct Browser {
     browsing_history: Vec<history::HistoryEntry>,
     history_page: usize,
     history_changes: Vec<history::HistoryChange>,
-    clear_browsing_data: bool,
+    clear_browsing_data: Option<Result<(), String>>,
     downloads_open: bool,
     downloads: Vec<downloads::DownloadEntry>,
     download_page: usize,
@@ -1037,7 +1037,7 @@ impl Browser {
             browsing_history: Vec::new(),
             history_page: 0,
             history_changes: Vec::new(),
-            clear_browsing_data: false,
+            clear_browsing_data: None,
             downloads_open: false,
             downloads: Vec::new(),
             download_page: 0,
@@ -4512,7 +4512,7 @@ impl Browser {
                 self.menu_open = false;
                 self.history_open = false;
                 self.session.clear_cookies();
-                self.session.clear_local_storage();
+                let storage = self.session.try_clear_local_storage();
                 if let Ok(mut guard) = self.session_storage.lock() {
                     guard.clear();
                 }
@@ -4522,11 +4522,14 @@ impl Browser {
                 self.downloads.clear();
                 self.previous_session.clear();
                 self.history_changes.push(history::HistoryChange::ClearAll);
-                self.clear_browsing_data = true;
                 self.refresh_current_internal_page();
-                self.status =
-                    "Cleared browsing history, cookies, local storage, network log, and downloads"
-                        .into();
+                self.status = if storage.is_ok() {
+                    "Cleared browsing data in memory"
+                } else {
+                    "Could not clear local storage"
+                }
+                .into();
+                self.clear_browsing_data = Some(storage);
             }
             Action::Downloads => {
                 if !self.devtools_is_docked() {

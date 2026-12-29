@@ -177,7 +177,8 @@ user-local `history.json` in the [selected profile](docs/RUNNING.md#choosing-a-p
 or the default configuration directory (`O_NOFOLLOW`, `0o600`,
 advisory `flock`, up to 512 distinct URLs, newest first, within 2 MiB
 of serialized history, `Ctrl+H`) and Clear Browsing Data
-(`Ctrl+Shift+Delete`); pure-Rust file downloads (`Content-Disposition:
+([`Ctrl+Shift+Delete`](docs/RUNNING.md#clearing-saved-browsing-data)
+with per-store failure reporting), pure-Rust file downloads (`Content-Disposition:
 attachment`, `<a download>`, `Save link as...`, `Ctrl+S` Save Page, `Ctrl+J`,
 `~/Downloads` with `create_new(true)` + `(1)` collision numbering up to `8 MiB`);
 toggleable Bookmarks Bar (`Ctrl+Shift+B`); Hard Reload (`Ctrl+Shift+R`), Stop

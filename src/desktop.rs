@@ -309,6 +309,42 @@ impl Desktop {
         self.dirty_all();
     }
 
+    fn clear_saved_data(
+        &mut self,
+        storage: Result<(), String>,
+        history: &crate::history::HistoryStore,
+        session_store: &crate::session_store::SessionStore,
+    ) -> String {
+        let mut failed = Vec::new();
+        if history
+            .apply_batch(&[mg_chassis::history::HistoryChange::ClearAll])
+            .is_err()
+        {
+            failed.push("history");
+        }
+        if storage.is_err() {
+            failed.push("local storage");
+        }
+        if session_store.clear().is_err() {
+            failed.push("session");
+        }
+        self.previous_session.clear();
+        for (_, app) in self.space.tabs_mut() {
+            // The clear precedes the next input and poll. Discard older
+            // queued visits and the ClearAll we have just handled.
+            app.take_history_changes();
+            app.set_browsing_history(Vec::new());
+            app.set_downloads(Vec::new());
+            app.set_previous_session(Vec::new());
+            app.refresh_current_internal_page();
+        }
+        if failed.is_empty() {
+            "Cleared history, cookies, local storage, session and download list".into()
+        } else {
+            format!("Could not clear saved {}", failed.join(", "))
+        }
+    }
+
     fn cancel_input(&mut self) {
         for (_, app) in self.space.tabs_mut() {
             app.cancel_pointer_input();
@@ -2211,9 +2247,19 @@ pub fn run_with_data_dir(
     let mut update_progress = None;
     let mut last_tabs = Vec::new();
     let mut last_saved_session: Vec<mg_chassis::SessionTab> = Vec::new();
-    let mut session_cleared_for_current = false;
     loop {
-        while let Some(event) = conn.poll_for_event()? {
+        let clear_notice = loop {
+            // Complete a clear before a queued close can drop its initiating tab.
+            let clear = desktop
+                .space
+                .tabs_mut()
+                .find_map(|(_, app)| app.take_clear_browsing_data_result());
+            if let Some(storage) = clear {
+                break Some(desktop.clear_saved_data(storage, &history, &session_store));
+            }
+            let Some(event) = conn.poll_for_event()? else {
+                break None;
+            };
             match event {
                 Event::Expose(e) => {
                     if let Some(id) = desktop.window_id(e.window) {
@@ -2313,7 +2359,7 @@ pub fn run_with_data_dir(
             if desktop.space.is_empty() {
                 return Ok(());
             }
-        }
+        };
         for (_, app) in desktop.space.tabs_mut() {
             app.poll();
         }
@@ -2392,32 +2438,11 @@ pub fn run_with_data_dir(
                     }
                 }
                 if opened_count > 0 {
-                    session_cleared_for_current = false;
                     desktop.notify(format!(
                         "Restored {opened_count} tab{} from previous session",
                         if opened_count == 1 { "" } else { "s" }
                     ));
                 }
-            }
-            if desktop
-                .space
-                .get_mut(id)
-                .unwrap()
-                .take_clear_browsing_data()
-            {
-                let _ = history.apply_batch(&[mg_chassis::history::HistoryChange::ClearAll]);
-                let _ = session_store.clear();
-                desktop.previous_session.clear();
-                session_cleared_for_current = true;
-                for (_, app) in desktop.space.tabs_mut() {
-                    app.set_browsing_history(Vec::new());
-                    app.set_downloads(Vec::new());
-                    app.set_previous_session(Vec::new());
-                    app.refresh_current_internal_page();
-                }
-                desktop.notify(
-                    "Cleared browsing history, cookies, local storage, session, cache, and download list",
-                );
             }
             let hist_changes = desktop.space.get_mut(id).unwrap().take_history_changes();
             if !hist_changes.is_empty() {
@@ -2525,9 +2550,8 @@ pub fn run_with_data_dir(
             .take(crate::session_store::MAX_SESSION_TABS)
             .collect();
         if current_session != last_saved_session {
-            if session_cleared_for_current {
+            if clear_notice.is_some() {
                 last_saved_session = current_session;
-                session_cleared_for_current = false;
             } else if !current_session.is_empty() {
                 let _ = session_store.save(&current_session);
                 last_saved_session = current_session;
@@ -2730,6 +2754,9 @@ pub fn run_with_data_dir(
             {
                 return Ok(());
             }
+        }
+        if let Some(message) = clear_notice {
+            desktop.notify(message);
         }
         desktop.paint(&conn, depth)?;
         let journey_result = desktop
