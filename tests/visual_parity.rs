@@ -5420,3 +5420,110 @@ fn flex_row_ratio_sets_the_next_line_and_link_hit_after_wrapping() {
     assert_eq!(pixel(&f, 29, 88) & 0xffffff, 0x008000);
     assert_eq!(pixel(&f, 29, 100) & 0xffffff, 0xffffff);
 }
+
+#[test]
+fn inline_boxes_around_breaks_set_the_line_height_without_adding_advance() {
+    for (content, height) in [
+        ("<br style='line-height:40px'>", 20),
+        ("<span style='line-height:8px'><br></span>", 20),
+        ("<span style='line-height:40px'><br></span>", 40),
+        ("A<span style='line-height:40px'><br></span>B", 60),
+        (
+            "A<br><span style='padding-left:1px;line-height:40px'><br></span>",
+            60,
+        ),
+        (
+            "<span style='line-height:70px'><i style='line-height:20px'><br></i></span>",
+            70,
+        ),
+        (
+            "<span style='line-height:40px'><i style='line-height:50px'><br></i></span>",
+            50,
+        ),
+        (
+            "<span style='line-height:40px'><i style='display:contents;line-height:60px'><br></i></span>",
+            40,
+        ),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<div id=one style='font:16px/20px sans-serif'>{content}</div>\
+                <a id=tail href=/next style='display:block;width:80px;height:12px;background:green'></a>"
+            ),
+            220,
+            100,
+        );
+        assert_eq!(box_of(&d, &f, "#one").height, height, "{content}");
+        assert_eq!(box_of(&d, &f, "#tail").y, height as i32, "{content}");
+        assert!(
+            f.hits
+                .iter()
+                .any(|h| (h.x, h.y, h.w, h.h) == (0, height as i32, 80, 12))
+        );
+        assert_eq!(pixel(&f, 79, height) & 0xffffff, 0x008000);
+        assert_eq!(pixel(&f, 79, height + 12) & 0xffffff, 0xffffff);
+    }
+}
+
+#[test]
+fn inline_block_exports_the_last_blank_line_baseline_across_inline_edges() {
+    for (rule, height, y) in [
+        ("", 40, 20),
+        ("padding-left:1px", 40, 20),
+        ("line-height:40px", 60, 30),
+        ("line-height:40px;padding-left:1px", 60, 30),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>#row{{font:16px/20px sans-serif}}
+                #row>div{{display:inline-block;width:80px}}</style>
+                <div id=row><div id=a>A<br><span style='{rule}'><br></span></div>\
+                <div id=b>B</div></div>"
+            ),
+            210,
+            100,
+        );
+        assert_eq!(box_of(&d, &f, "#a").height, height, "{rule}");
+        assert_eq!(box_of(&d, &f, "#b").y, y, "{rule}");
+    }
+}
+
+#[test]
+fn padded_blank_lines_advance_the_painted_text_at_normal_line_height() {
+    for clear in ["", "clear:both"] {
+        let (d, f) = render_html(
+            &format!(
+                "<div id=a style='font:16px/normal sans-serif'>\
+                 A<br><span style='padding-left:1px'><br style='{clear}'></span>Z</div>\
+                 <div id=one style='font:16px/normal sans-serif'>X</div>"
+            ),
+            240,
+            160,
+        );
+        let line = box_of(&d, &f, "#one").height;
+        let y = |word| f.text_runs.iter().find(|r| r.text == word).unwrap().y;
+        assert_eq!(box_of(&d, &f, "#a").height, 3 * line, "{clear}");
+        assert_eq!(y("Z") - y("A"), 2 * line as i32, "{clear}");
+    }
+}
+
+#[test]
+fn wrap_at_spaces_before_text_that_includes_inline_edges() {
+    for (content, y, height) in [
+        ("<span style='padding-right:60px'>X</span>", 0, 20),
+        ("<span style='padding-left:60px'>X</span>Z", 0, 20),
+        ("A<span style='padding-right:60px'>X</span>", 0, 20),
+        ("A <span style='padding-right:60px'>X</span>", 20, 40),
+        ("A <span style='padding-left:60px'>X</span>", 20, 40),
+        ("<span style='padding-right:60px'>A</span> X", 20, 40),
+    ] {
+        let (d, f) = render_html(
+            &format!("<div id=a style='width:60px;font:16px/20px sans-serif'>{content}</div>"),
+            240,
+            120,
+        );
+        let text = f.text_runs.iter().find(|r| r.text == "X").unwrap();
+        assert_eq!(box_of(&d, &f, "#a").height, height, "{content}");
+        assert!((y..y + 20).contains(&text.y), "{content}");
+    }
+}

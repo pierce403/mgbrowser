@@ -725,6 +725,7 @@ enum Token {
     Float(usize),
     StaticPos(usize),
     Break(usize),
+    Strut(usize),
 }
 
 #[derive(Clone)]
@@ -4875,7 +4876,8 @@ impl<'a, 'c> Layout<'a, 'c> {
         let mut line = Vec::new();
         let mut used = 0.0;
         let mut pending_space = None;
-        for token in tokens {
+        let mut tokens = tokens.into_iter();
+        while let Some(token) = tokens.next() {
             if !matches!(
                 token,
                 Token::Space { .. } | Token::StaticPos(_) | Token::Block(_)
@@ -5143,6 +5145,30 @@ impl<'a, 'c> Layout<'a, 'c> {
                 }
                 Token::Break(br_id) => {
                     let br_clear = self.styles[br_id].layout.clear;
+                    if br_clear == crate::style::ClearSide::None || self.floats.is_empty() {
+                        // Inline boxes around a break contribute to the line,
+                        // even if they contain no glyphs or horizontal edges.
+                        let mut node = self.document.nodes[br_id].parent;
+                        let mut tallest = id;
+                        while node != id && node != 0 && self.spend(depth) {
+                            match self.styles[node].display {
+                                Display::Inline => {
+                                    if self.line_height(node) > self.line_height(tallest) {
+                                        tallest = node;
+                                    }
+                                }
+                                Display::Contents => {}
+                                _ => break,
+                            }
+                            node = self.document.nodes[node].parent;
+                        }
+                        // A blank line still owns a baseline. Include the
+                        // block's strut when there is no other text to measure.
+                        let blank = line.iter().all(|t| matches!(t, Token::Gap(_)));
+                        if tallest != id || blank {
+                            line.push(Token::Strut(tallest));
+                        }
+                    }
                     if line.is_empty() {
                         if br_clear != crate::style::ClearSide::None && !self.floats.is_empty() {
                             let cy_clear = self.clear_y(br_clear);
@@ -5183,7 +5209,27 @@ impl<'a, 'c> Layout<'a, 'c> {
                         self.styles[id].white_space,
                         WhiteSpace::NoWrap | WhiteSpace::Pre
                     );
-                    if !nowrap {
+                    // An inline edge or a change of style within a word
+                    // does not provide a soft wrap opportunity. Look ahead
+                    // once per sequence, including closing padding.
+                    let atomic = matches!(token, Token::Box(_));
+                    let can_break = line.is_empty()
+                        || pending_space.is_some()
+                        || atomic
+                        || matches!(line.last(), Some(Token::Box(_)));
+                    if !nowrap && can_break {
+                        let mut advance = tw;
+                        if !atomic {
+                            for next in tokens.as_slice() {
+                                match next {
+                                    Token::Word { width, .. } | Token::Gap(width) => {
+                                        advance += width
+                                    }
+                                    Token::StaticPos(_) => {}
+                                    _ => break,
+                                }
+                            }
+                        }
                         let lh = self.line_height(id).max(1.);
                         let available = if self.floats.is_empty() {
                             width
@@ -5191,7 +5237,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                             let (left, right, _) = self.float_band(x, width, top, lh);
                             (right - left).max(0.)
                         };
-                        if !line.is_empty() && used + sw + tw > available {
+                        if !line.is_empty() && used + sw + advance > available {
                             top += finish_line(self, top, &line, used);
                             line.clear();
                             used = 0.0;
@@ -5201,7 +5247,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                             while let (left, right, Some(bottom)) =
                                 self.float_band(x, width, top, lh)
                             {
-                                if tw <= (right - left) + 0.01 || bottom <= top {
+                                if advance <= (right - left) + 0.01 || bottom <= top {
                                     break;
                                 }
                                 top = bottom;
@@ -5502,7 +5548,7 @@ impl<'a, 'c> Layout<'a, 'c> {
         let mut has_text = false;
         for token in tokens {
             match token {
-                Token::Word { node, .. } | Token::Space { node, .. } => {
+                Token::Word { node, .. } | Token::Space { node, .. } | Token::Strut(node) => {
                     let h = self.line_height(*node);
                     has_text |= h > 0.;
                     let s = &self.styles[*node];
