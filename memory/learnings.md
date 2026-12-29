@@ -503,3 +503,6 @@
   the preview and retention limits. Include a multibyte scalar
   across the preview boundary. Verify a refused save while a
   previous success message would still be visible.
+- When sharing successful DOM checks, compare the exact output
+  selector and navigation target alongside the raw source. The
+  bound callback writes to a separate element.

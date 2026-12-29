@@ -44,14 +44,8 @@ fn readable(document: &Document) {
     }));
 }
 
-#[test]
-fn completed_array_ast_storage_allows_the_frozen_real_form() {
-    let html = include_str!("../../../tests/fixtures/script/ast-arrays.html");
-    assert!(
-        document::parse_with_scripting(html, URL, true)
-            .forms
-            .is_empty()
-    );
+#[track_caller]
+fn form_reply(html: &str) -> Reply {
     let reply = execute(Request {
         external_scripts: None,
         url: URL.into(),
@@ -64,14 +58,52 @@ fn completed_array_ast_storage_allows_the_frozen_real_form() {
     );
     assert_eq!(reply.scripts_executed, 1);
     assert!(reply.navigation.is_none());
+    reply
+}
+
+// Storage controls also prove that the input had no form before scripting.
+#[track_caller]
+fn storage_form(html: &str) -> Document {
+    assert!(
+        document::parse_with_scripting(html, URL, true)
+            .forms
+            .is_empty()
+    );
+    let reply = form_reply(html);
     let report = reply.allocations.unwrap();
     assert!(report.is_valid() && report.first_rejected.is_none());
     assert_eq!(report.limit_bytes, 4 * 1024 * 1024);
-    let doc = rendered(&reply);
-    assert_eq!(doc.title, "Array AST capacity local fixture");
-    assert_eq!(content(&doc, "#status"), "Array AST capacity form ready");
+    rendered(&reply)
+}
+
+#[track_caller]
+fn assert_search_form(doc: &Document) {
     assert_eq!(doc.forms.len(), 1);
     assert_eq!(doc.forms[0].action, "https://example.test/search");
+}
+
+#[track_caller]
+fn assert_page_effects(script: &str, title: &str, output: &str, destination: Option<&str>) {
+    let reply = page("", "", script);
+    assert!(reply.applied);
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    assert_eq!(reply.scripts_executed, 1);
+    assert_eq!(reply.navigation.as_deref(), destination);
+    assert!(reply.allocations.unwrap().first_rejected.is_none());
+    let document = rendered(&reply);
+    assert_eq!(document.title, title);
+    assert_eq!(content(&document, "#output"), output);
+    readable(&document);
+}
+
+#[test]
+fn completed_array_ast_storage_allows_the_frozen_real_form() {
+    let doc = storage_form(include_str!(
+        "../../../tests/fixtures/script/ast-arrays.html"
+    ));
+    assert_eq!(doc.title, "Array AST capacity local fixture");
+    assert_eq!(content(&doc, "#status"), "Array AST capacity form ready");
+    assert_search_form(&doc);
     assert_eq!(doc.forms[0].method, "get");
     assert_eq!(
         doc.forms[0].fields,
@@ -93,31 +125,11 @@ fn completed_array_ast_storage_allows_the_frozen_real_form() {
 
 #[test]
 fn object_create_descriptors_build_the_frozen_real_form() {
-    let html = include_str!("../../../tests/fixtures/script/object-create.html");
-    assert!(
-        document::parse_with_scripting(html, URL, true)
-            .forms
-            .is_empty()
-    );
-    let reply = execute(Request {
-        external_scripts: None,
-        url: URL.into(),
-        html: html.into(),
-    });
-    assert!(
-        reply.applied && reply.errors.is_empty(),
-        "{:?}",
-        reply.errors
-    );
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
-    let report = reply.allocations.unwrap();
-    assert!(report.is_valid() && report.first_rejected.is_none());
-    assert_eq!(report.limit_bytes, 4 * 1024 * 1024);
-    let doc = rendered(&reply);
+    let doc = storage_form(include_str!(
+        "../../../tests/fixtures/script/object-create.html"
+    ));
     assert_eq!(doc.title, "Object.create descriptor local fixture");
-    assert_eq!(doc.forms.len(), 1);
-    assert_eq!(doc.forms[0].action, "https://example.test/search");
+    assert_search_form(&doc);
     assert_eq!(
         content(&doc, "#status"),
         "Object.create descriptor form ready"
@@ -134,31 +146,11 @@ fn object_create_descriptors_build_the_frozen_real_form() {
 
 #[test]
 fn static_operator_storage_allows_the_frozen_real_form() {
-    let html = include_str!("../../../tests/fixtures/script/static-operators.html");
-    assert!(
-        mg_sparkle::document::parse_with_scripting(html, URL, true)
-            .forms
-            .is_empty()
-    );
-    let reply = execute(Request {
-        external_scripts: None,
-        url: URL.into(),
-        html: html.into(),
-    });
-    assert!(
-        reply.applied && reply.errors.is_empty(),
-        "{:?}",
-        reply.errors
-    );
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
-    let report = reply.allocations.unwrap();
-    assert!(report.is_valid() && report.first_rejected.is_none());
-    assert_eq!(report.limit_bytes, 4 * 1024 * 1024);
-    let doc = rendered(&reply);
+    let doc = storage_form(include_str!(
+        "../../../tests/fixtures/script/static-operators.html"
+    ));
     assert_eq!(doc.title, "Static operators local fixture");
-    assert_eq!(doc.forms.len(), 1);
-    assert_eq!(doc.forms[0].action, "https://example.test/search");
+    assert_search_form(&doc);
     assert_eq!(content(&doc, "#status"), "Static operators form ready");
     assert!(
         doc.items
@@ -169,22 +161,12 @@ fn static_operator_storage_allows_the_frozen_real_form() {
 
 #[test]
 fn core_intrinsics_create_the_frozen_real_form() {
-    let reply = execute(Request {
-        external_scripts: None,
-        url: URL.into(),
-        html: include_str!("../../../tests/fixtures/script/core-intrinsics.html").into(),
-    });
-    assert!(
-        reply.applied && reply.errors.is_empty(),
-        "{:?}",
-        reply.errors
-    );
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
+    let reply = form_reply(include_str!(
+        "../../../tests/fixtures/script/core-intrinsics.html"
+    ));
     let doc = rendered(&reply);
     assert_eq!(doc.title, "Core intrinsic local fixture");
-    assert_eq!(doc.forms.len(), 1);
-    assert_eq!(doc.forms[0].action, "https://example.test/search");
+    assert_search_form(&doc);
     assert!(
         doc.items
             .iter()
@@ -215,22 +197,12 @@ fn numeric_constructor_conversion_error_preserves_dom_effect_and_later_recovery(
 
 #[test]
 fn callback_family_and_borrowed_collections_create_the_frozen_real_form() {
-    let reply = execute(Request {
-        external_scripts: None,
-        url: URL.into(),
-        html: include_str!("../../../tests/fixtures/script/array-callbacks.html").into(),
-    });
-    assert!(
-        reply.applied && reply.errors.is_empty(),
-        "{:?}",
-        reply.errors
-    );
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
+    let reply = form_reply(include_str!(
+        "../../../tests/fixtures/script/array-callbacks.html"
+    ));
     let doc = rendered(&reply);
     assert_eq!(doc.title, "Array callback local fixture");
-    assert_eq!(doc.forms.len(), 1);
-    assert_eq!(doc.forms[0].action, "https://example.test/search");
+    assert_search_form(&doc);
     assert!(
         doc.items
             .iter()
@@ -989,9 +961,7 @@ fn error_family_string_conversion_drives_real_dom_text_title_and_navigation() {
 
 #[test]
 fn error_message_symbol_conversion_preserves_dom_target_and_prior_hook_effects() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         var error=TypeError();var message={};
         message[Symbol.toPrimitive]=function(hint){
@@ -1002,23 +972,15 @@ fn error_message_symbol_conversion_preserves_dom_target_and_prior_hook_effects()
         try{document.getElementById('output').textContent=error;location.href='/incorrect';}
         catch(caught){if(String(caught)!=='TypeError: cannot convert Symbol to string')throw caught;}
     "#,
+        "Error message hook ran",
+        "Unchanged output",
+        None,
     );
-    assert!(reply.applied);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let doc = rendered(&reply);
-    assert_eq!(doc.title, "Error message hook ran");
-    assert_eq!(content(&doc, "#output"), "Unchanged output");
-    readable(&doc);
 }
 
 #[test]
 fn concat_preserves_host_node_identity_and_drives_dom_text_title_navigation() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         var node=document.getElementById('output');
         var receiver=Array.prototype.concat.call(node,['Rust & café']);
@@ -1027,26 +989,15 @@ fn concat_preserves_host_node_identity_and_drives_dom_text_title_navigation() {
         var parts=['Concat'].concat(['DOM','ready']);document.title=parts.join(' ');
         var destination=['/concat'].concat(['-destination']);location.href=destination.join('');
     "#,
+        "Concat DOM ready",
+        "Rust & café",
+        Some("https://example.test/concat-destination"),
     );
-    assert!(reply.applied);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert_eq!(reply.scripts_executed, 1);
-    assert_eq!(
-        reply.navigation.as_deref(),
-        Some("https://example.test/concat-destination")
-    );
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let doc = rendered(&reply);
-    assert_eq!(doc.title, "Concat DOM ready");
-    assert_eq!(content(&doc, "#output"), "Rust & café");
-    readable(&doc);
 }
 
 #[test]
 fn empty_snapshot_read_through_eval_preserves_identity_and_drives_dom() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         function build(){
             var a=eval('arguments');
@@ -1057,26 +1008,15 @@ fn empty_snapshot_read_through_eval_preserves_identity_and_drives_dom() {
         }
         build();
     "#,
+        "Empty arguments DOM ready",
+        "Rust & café",
+        Some("https://example.test/empty-arguments-destination"),
     );
-    assert!(reply.applied);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert_eq!(reply.scripts_executed, 1);
-    assert_eq!(
-        reply.navigation.as_deref(),
-        Some("https://example.test/empty-arguments-destination")
-    );
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let document = rendered(&reply);
-    assert_eq!(document.title, "Empty arguments DOM ready");
-    assert_eq!(content(&document, "#output"), "Rust & café");
-    readable(&document);
 }
 
 #[test]
 fn replaced_empty_arguments_preserve_symbol_rejection_at_dom_boundary() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         function replace(){
             arguments=Symbol('replacement');
@@ -1086,23 +1026,15 @@ fn replaced_empty_arguments_preserve_symbol_rejection_at_dom_boundary() {
         }
         replace();
     "#,
+        "Replaced arguments stay values",
+        "Unchanged output",
+        None,
     );
-    assert!(reply.applied);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let document = rendered(&reply);
-    assert_eq!(document.title, "Replaced arguments stay values");
-    assert_eq!(content(&document, "#output"), "Unchanged output");
-    readable(&document);
 }
 
 #[test]
 fn inherited_function_default_and_constructed_instance_drive_actual_dom() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         function Message(){this.text='Rust & café';}
         var child=Object.create(Message);
@@ -1113,19 +1045,10 @@ fn inherited_function_default_and_constructed_instance_drive_actual_dom() {
         document.title='Function prototype DOM ready';
         location.href='/function-prototype-destination';
     "#,
+        "Function prototype DOM ready",
+        "Rust & café",
+        Some("https://example.test/function-prototype-destination"),
     );
-    assert!(reply.applied);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert_eq!(reply.scripts_executed, 1);
-    assert_eq!(
-        reply.navigation.as_deref(),
-        Some("https://example.test/function-prototype-destination")
-    );
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let document = rendered(&reply);
-    assert_eq!(document.title, "Function prototype DOM ready");
-    assert_eq!(content(&document, "#output"), "Rust & café");
-    readable(&document);
 }
 
 #[test]
@@ -1156,9 +1079,7 @@ fn missing_dom_lookup_diagnostic_preserves_effects_and_skips_call_arguments() {
 
 #[test]
 fn unknown_dom_property_detection_and_caught_fault_values_remain_unchanged() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         if(document.authoredMissingProperty!==undefined||document.getElementById('authored-absent')!==null)throw 'Missing values changed';
         var caught='';try{document.authoredMissingProperty.textContent='incorrect';}catch(error){caught=error;}
@@ -1166,19 +1087,10 @@ fn unknown_dom_property_detection_and_caught_fault_values_remain_unchanged() {
         document.getElementById('output').textContent='Unchanged catch, Rust & café';
         document.title='Diagnostic recovery ready';
     "#,
+        "Diagnostic recovery ready",
+        "Unchanged catch, Rust & café",
+        None,
     );
-    assert!(reply.applied);
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert!(reply.navigation.is_none());
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let document = rendered(&reply);
-    assert_eq!(document.title, "Diagnostic recovery ready");
-    assert_eq!(
-        content(&document, "#output"),
-        "Unchanged catch, Rust & café"
-    );
-    readable(&document);
 }
 
 #[test]
@@ -1212,9 +1124,7 @@ fn bound_startup_callback_and_host_method_create_actual_dom() {
 
 #[test]
 fn bound_symbol_result_keeps_dom_rejection_without_mutation_or_navigation() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         function identity(value){return value;}
         var value=identity.bind(null,Symbol('bound'));
@@ -1222,23 +1132,15 @@ fn bound_symbol_result_keeps_dom_rejection_without_mutation_or_navigation() {
         catch(error){if(String(error)!=='TypeError: cannot convert Symbol to string')throw error;}
         document.title='Bound value stays a Symbol';
     "#,
+        "Bound value stays a Symbol",
+        "Unchanged output",
+        None,
     );
-    assert!(reply.applied);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let document = rendered(&reply);
-    assert_eq!(document.title, "Bound value stays a Symbol");
-    assert_eq!(content(&document, "#output"), "Unchanged output");
-    readable(&document);
 }
 
 #[test]
 fn unread_prototype_replacement_keeps_symbol_dom_rejection_and_target() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         function Unread(){}
         Unread.prototype=Symbol('replacement');
@@ -1246,23 +1148,15 @@ fn unread_prototype_replacement_keeps_symbol_dom_rejection_and_target() {
         catch(error){if(String(error)!=='TypeError: cannot convert Symbol to string')throw error;}
         document.title='Prototype replacement stays a value';
     "#,
+        "Prototype replacement stays a value",
+        "Unchanged output",
+        None,
     );
-    assert!(reply.applied);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let document = rendered(&reply);
-    assert_eq!(document.title, "Prototype replacement stays a value");
-    assert_eq!(content(&document, "#output"), "Unchanged output");
-    readable(&document);
 }
 
 #[test]
 fn concat_keeps_symbol_values_until_dom_conversion_rejects_without_mutation() {
-    let reply = page(
-        "",
-        "",
+    assert_page_effects(
         r#"
         var value=Symbol('not DOM text');var result=[].concat([value]);
         if(result.length!==1 || result[0]!==value)throw 'Concat changed Symbol';
@@ -1270,16 +1164,10 @@ fn concat_keeps_symbol_values_until_dom_conversion_rejects_without_mutation() {
         try{document.getElementById('output').textContent=result[0];location.href='/incorrect';}
         catch(error){if(String(error)!=='TypeError: cannot convert Symbol to string')throw error;}
     "#,
+        "Concat Symbol preserved",
+        "Unchanged output",
+        None,
     );
-    assert!(reply.applied);
-    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
-    assert_eq!(reply.scripts_executed, 1);
-    assert!(reply.navigation.is_none());
-    assert!(reply.allocations.unwrap().first_rejected.is_none());
-    let doc = rendered(&reply);
-    assert_eq!(doc.title, "Concat Symbol preserved");
-    assert_eq!(content(&doc, "#output"), "Unchanged output");
-    readable(&doc);
 }
 
 #[test]
