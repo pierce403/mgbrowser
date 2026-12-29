@@ -386,3 +386,6 @@
 - Test store cleanup after both a partial write and a failed
   rename. Check the old destination, the temporary file, and a
   fresh edit after releasing the lock.
+- Two suites may use the same realm checks with different authored
+  pages. Keep page and URL local, then compare every script and
+  test body as well as the set of names Cargo actually ran.
