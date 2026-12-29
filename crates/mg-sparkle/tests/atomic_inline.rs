@@ -3,14 +3,11 @@
 //! upstream fixtures. These render-only tests do not exercise link activation.
 pub mod common;
 
-use common::{contains, fonts, geometry, rect};
+use common::{Probe, Rect, fonts};
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Action, Frame},
+    render::Frame,
 };
-
-type Rect = (i32, i32, u32, u32);
-type Probe = (i32, i32, u32, Option<&'static str>);
 
 const RED: u32 = 0xaa0000;
 const GREEN: u32 = 0x00aa00;
@@ -70,52 +67,15 @@ fn render(document: &Document, scale: f32) -> Frame {
     frame
 }
 
-fn assert_probe(document: &Document, frame: &Frame, probe: Probe) {
-    let (x, y, color, path) = probe;
-    assert!(x >= 0 && y >= 0);
-    let px = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let py = frame.canvas.physical_edge(i64::from(y)) as usize;
-    assert!(px < frame.canvas.width as usize && py < frame.canvas.height as usize);
-    assert_eq!(
-        frame.canvas.pixels[py * frame.canvas.width as usize + px],
-        color,
-        "pixel ({x}, {y}) at scale {}",
-        frame.canvas.scale()
-    );
-    let hit = frame.hits.iter().rev().find(|hit| contains(hit, x, y));
-    if let Some(path) = path {
-        let hit = hit.unwrap_or_else(|| panic!("no topmost link at ({x}, {y})"));
-        let expected_node = document
-            .query_selector(0, &format!("#{}", path.trim_start_matches('/')))
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(&hit.action, Action::Link { node, href }
-                if *node == expected_node && href == &format!("https://fixture.example{path}")),
-            "wrong topmost hit at ({x}, {y}): {:?}",
-            hit.action
-        );
-    } else {
-        assert!(
-            hit.is_none(),
-            "unexpected topmost hit at ({x}, {y}): {hit:?}"
-        );
-    }
-}
-
 fn check(document: &Document, expected: &[(&str, Rect)], probes: &[Probe]) {
     for scale in [1.0, 2.0] {
-        let frame = render(document, scale);
-        for (selector, expected) in expected {
-            assert_eq!(
-                geometry(rect(document, &frame, selector)),
-                *expected,
-                "{selector} at scale {scale}"
-            );
-        }
-        for probe in probes {
-            assert_probe(document, &frame, *probe);
-        }
+        common::assert_inline_frame(
+            document,
+            &render(document, scale),
+            "atomic inline",
+            expected,
+            probes,
+        );
     }
 }
 
