@@ -165,11 +165,21 @@ Pressing Enter a second time closes the dialog.
 
 Press Ctrl+Shift+Delete in a desktop window to clear the history,
 cookies, local storage, saved tab list and download list for the current
-profile. Bookmarks, settings and files already downloaded stay in place.
+profile. This also empties the list of recently closed tabs across
+the windows of this browser process, even if a file is busy.
+Bookmarks, settings and files already downloaded stay in place.
 The browser processes the request before a queued Ctrl+W can close its
 tab. If a saved file could not be cleared, the notice names the affected
 stores. Other clears still take effect. After releasing a busy file,
 repeat Ctrl+Shift+Delete to retry. An open page can create new data.
+
+### Reopening a closed tab
+
+Press Ctrl+Shift+T to reopen the most recently closed page. The
+browser keeps up to 32 addresses in memory. At the 16-tab limit,
+close an unused blank tab and try again. The failed attempt leaves
+the list intact. Closing a page adds its address to the front of
+the list. Reopening it starts a new navigation.
 
 ### Downloads in multiple tabs
 

@@ -42,6 +42,7 @@ pub struct Options {
 const BG: u32 = 0xfafbf8;
 const STRIP: u32 = 34;
 const DIVIDER: u32 = 6;
+const TAB_LIMIT: &str = "Maximum 16 tabs reached. Close a tab first.";
 
 #[derive(Clone, Copy)]
 struct NativeWindow {
@@ -331,6 +332,7 @@ impl Desktop {
             failed.push("session");
         }
         self.previous_session.clear();
+        self.closed_tabs.clear();
         for (_, app) in self.space.tabs_mut() {
             // The clear precedes the next input and poll. Discard older
             // queued visits and the ClearAll we have just handled.
@@ -418,6 +420,14 @@ impl Desktop {
 
     fn sync_geometry(&mut self, conn: &RustConnection) -> Result<(), Box<dyn Error>> {
         let count = self.space.tabs().count();
+        if count < self.space.limits().tabs
+            && self
+                .notice
+                .as_ref()
+                .is_some_and(|(text, _)| text == TAB_LIMIT)
+        {
+            self.notice = None;
+        }
         for (_, app) in self.space.tabs_mut() {
             app.set_restart_tab_count(count);
         }
@@ -489,6 +499,7 @@ impl Desktop {
         conn: &RustConnection,
     ) -> Result<(), Box<dyn Error>> {
         self.fresh_tab_with_focus(pane, url, true, bookmarks, conn)
+            .map(|_| ())
     }
 
     fn fresh_tab_with_focus(
@@ -498,24 +509,29 @@ impl Desktop {
         activate: bool,
         bookmarks: &crate::bookmarks::BookmarkStore,
         conn: &RustConnection,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<bool, Box<dyn Error>> {
         if self.space.tabs().count() >= self.space.limits().tabs {
-            self.notify("Maximum16 tabs reached; close a tab first");
-            return Ok(());
+            self.notify(TAB_LIMIT);
+            return Ok(false);
         }
         let app = match self.tab_payload(bookmarks, false, false) {
             Ok(app) => app,
             Err(error) => {
                 self.notify(format!("Cannot create tab: {error}"));
-                return Ok(());
+                return Ok(false);
             }
         };
         self.cancel_drag(conn)?;
         match self.insert_tab_with_focus(pane, app, url, activate) {
-            Ok(_) => self.sync_geometry(conn)?,
-            Err(error) => self.notify(error.to_string()),
+            Ok(_) => {
+                self.sync_geometry(conn)?;
+                Ok(true)
+            }
+            Err(error) => {
+                self.notify(error.to_string());
+                Ok(false)
+            }
         }
-        Ok(())
     }
 
     fn fresh_window(
@@ -527,7 +543,7 @@ impl Desktop {
         screen_num: usize,
     ) -> Result<(), Box<dyn Error>> {
         if self.space.tabs().count() >= self.space.limits().tabs {
-            self.notify("Maximum16 tabs reached; close a tab first");
+            self.notify(TAB_LIMIT);
             return Ok(());
         }
         if self.space.windows().count() >= self.space.limits().windows {
@@ -575,12 +591,14 @@ impl Desktop {
         bookmarks: &crate::bookmarks::BookmarkStore,
         conn: &RustConnection,
     ) -> Result<(), Box<dyn Error>> {
-        if let Some(url) = self.closed_tabs.pop() {
-            self.fresh_tab(pane, Some(url), bookmarks, conn)
-        } else {
+        let Some(url) = self.closed_tabs.last().cloned() else {
             self.notify("No recently closed tabs");
-            Ok(())
+            return Ok(());
+        };
+        if self.fresh_tab_with_focus(pane, Some(url), true, bookmarks, conn)? {
+            self.closed_tabs.pop();
         }
+        Ok(())
     }
 
     fn toggle_fullscreen(
@@ -2482,16 +2500,13 @@ pub fn run_with_data_dir(
                         break;
                     }
                     let focus_this = !replace_current && idx == 0;
-                    if desktop
-                        .fresh_tab_with_focus(
-                            location.pane,
-                            Some(item.url),
-                            focus_this,
-                            &bookmarks,
-                            &conn,
-                        )
-                        .is_ok()
-                    {
+                    if desktop.fresh_tab_with_focus(
+                        location.pane,
+                        Some(item.url),
+                        focus_this,
+                        &bookmarks,
+                        &conn,
+                    )? {
                         opened_count += 1;
                     }
                 }
@@ -2895,8 +2910,7 @@ mod display_coordinate_tests {
         assert_eq!(space.tabs().count(), 1);
     }
 
-    #[test]
-    fn native_focus_transfer_cancels_old_press_but_same_window_focus_preserves_it() {
+    fn two_windows() -> (Desktop, crate::workspace::Opened, crate::workspace::Opened) {
         let app = || {
             App::new(
                 platform::load_fonts().unwrap(),
@@ -2907,7 +2921,7 @@ mod display_coordinate_tests {
         let first = space.open_window(app()).map_err(|r| r.error).unwrap();
         let second = space.open_window(app()).map_err(|r| r.error).unwrap();
         space.focus_pane(first.pane).unwrap();
-        let mut desktop = Desktop {
+        let desktop = Desktop {
             space,
             root: 0,
             native: BTreeMap::new(),
@@ -2926,6 +2940,28 @@ mod display_coordinate_tests {
             previous_session: Vec::new(),
             tab_menu: None,
         };
+        (desktop, first, second)
+    }
+
+    #[test]
+    fn clearing_with_unavailable_history_still_forgets_recently_closed_tabs() {
+        let (mut desktop, _, _) = two_windows();
+        desktop.record_closed_url("https://example.test/closed");
+        desktop.record_closed_url("chrome://history");
+        assert_eq!(desktop.closed_tabs.len(), 2);
+        let result = desktop.clear_saved_data(
+            Ok(()),
+            &crate::history::HistoryStore::at_path(PathBuf::new()),
+            &crate::session_store::SessionStore::at_path(PathBuf::new()),
+        );
+        assert_eq!(result, "Could not clear saved history");
+        assert!(desktop.closed_tabs.is_empty());
+        assert_eq!(desktop.space.tabs().count(), 2);
+    }
+
+    #[test]
+    fn native_focus_transfer_cancels_old_press_but_same_window_focus_preserves_it() {
+        let (mut desktop, first, second) = two_windows();
         let first_app = desktop.space.get_mut(first.tab).unwrap();
         let baseline = first_app.paint().pixels;
         let menu_x = first_app.width() as i32 - 40;

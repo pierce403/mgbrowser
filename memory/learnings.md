@@ -535,3 +535,6 @@
 - A timeout can end a process before its interpreter starts.
   Check the actual leader handle and require a real child PID
   when testing descendant cleanup. Keep production timers intact.
+- Opening a tab can be declined without a native error. Keep
+  the saved URL until workspace admission succeeds. Test both
+  a full workspace and the next retry after closing a blank tab.

@@ -198,7 +198,9 @@ attachment`, `<a download>`, `Save link as...`, [`Ctrl+S` Save Page](docs/RUNNIN
 `~/Downloads` with `create_new(true)` + `(1)` collision numbering up to `8 MiB`);
 toggleable Bookmarks Bar (`Ctrl+Shift+B`); Hard Reload (`Ctrl+Shift+R`), Stop
 Loading (`Escape` / toolbar `×`), `Ctrl+U` View Page Source, `Ctrl+Shift+T`
-Reopen Closed Tab, `Ctrl+N` New Window, `Ctrl+Shift+W` Close Window, `Ctrl+1..9`
+[Reopen Closed Tab](docs/RUNNING.md#reopening-a-closed-tab)
+(retained on a tab limit and reset on clear), `Ctrl+N` New Window,
+`Ctrl+Shift+W` Close Window, `Ctrl+1..9`
 tab switching, middle-click background link open & tab close, tab-strip
 right-click context menu, mouse buttons 8/9 Back/Forward, and `F11` fullscreen.
 See [docs/RELEASE-v0.9.26.md](docs/RELEASE-v0.9.26.md).
