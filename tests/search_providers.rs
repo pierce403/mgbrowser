@@ -139,3 +139,67 @@ fn changing_engine_updates_an_open_list_and_keeps_the_selected_destination() {
         assert!(rows(&mut live) == expected, "selection {steps}");
     }
 }
+
+#[test]
+fn the_search_field_and_button_fit_the_new_tab_page() {
+    use mg_chassis::omnibox::{InternalPage, render_internal_html};
+    use mg_sparkle::{
+        document::parse,
+        render::{Action, Controls, Viewport, render_scaled},
+    };
+
+    let page = InternalPage::NewTab;
+    let html = render_internal_html(
+        page,
+        &[],
+        &[],
+        &[],
+        &[],
+        SearchEngine::Wikipedia,
+        "System",
+        100,
+        false,
+    );
+    let doc = parse(&html, page.canonical_url());
+    let mut fonts = load_fonts().unwrap();
+    for scale in [1., 2.] {
+        for width in [360, 390, 420, 480, 510, 520, 521, 600, 1100] {
+            let frame = render_scaled(
+                &doc,
+                &mut fonts,
+                Viewport {
+                    width,
+                    height: 660,
+                    scroll: 0,
+                },
+                &Controls::default(),
+                scale,
+            );
+            let mut controls = frame
+                .hits
+                .iter()
+                .filter(|h| matches!(h.action, Action::Input(_) | Action::Submit(_)));
+            let field = controls.next().unwrap();
+            let submit = controls.next().unwrap();
+            assert!(controls.next().is_none());
+            assert!(matches!(field.action, Action::Input(_)));
+            assert!(matches!(submit.action, Action::Submit(_)));
+            assert_eq!(field.x, 36);
+            assert_eq!(
+                field.x + field.w as i32,
+                submit.x,
+                "width {width} scale {scale}"
+            );
+            assert!(submit.x + submit.w as i32 <= width as i32 - 36);
+            assert!(field.w >= 180 && submit.w >= 60, "{field:?} {submit:?}");
+            if width <= 520 {
+                assert_eq!((field.y, field.h), (submit.y, submit.h));
+            } else {
+                assert_eq!(field.w, 362);
+                assert!(
+                    submit.y >= field.y && submit.y + submit.h as i32 <= field.y + field.h as i32
+                );
+            }
+        }
+    }
+}

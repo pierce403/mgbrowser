@@ -360,6 +360,11 @@ pub fn render_internal_html_with_session(
         .badge { display: inline-block; padding: 2px 8px; background: #e5efe6; color: #1f5129; font-size: 12px; font-weight: bold; }
         input { padding: 6px 10px; font-size: 15px; border: 1px solid #b5c2b7; width: 340px; }
         button { padding: 6px 14px; font-size: 14px; background: #2c5e34; color: #ffffff; border: none; }
+        @media (max-width: 520px) {
+            form { display: flex; }
+            input { min-width: 0; }
+            button { flex-shrink: 0; }
+        }
     </style>";
     let nav = "<div class=\"nav\">\
         <a href=\"chrome://newtab\">New Tab</a>\

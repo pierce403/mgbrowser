@@ -32,8 +32,10 @@ See [clipboard timing](#clipboard-timing).
 Use Menu > Settings > Search engine to cycle through DuckDuckGo,
 Google and Wikipedia. The address bar and the search form on
 `chrome://newtab` both use that choice. The label and destination
-update on open New Tab pages too. Typing a provider's full URL
-in the address bar opens that address directly.
+update on open New Tab pages too. The input shrinks to leave
+room for the Search button on narrow pages up to 520 logical
+pixels wide. Typing a provider's full URL in the address bar
+opens that address directly.
 
 Use Ctrl+F to search the page, F3 for the next match,
 Shift+F3 for the previous one and Escape to close Find.

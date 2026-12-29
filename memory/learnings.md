@@ -583,3 +583,6 @@
   address is displayed. Sparkle's ellipsis shortens the text
   runs that both commands use. Clipping alone preserves the
   full text of a partially visible run.
+- At a narrow viewport, check both the original input box
+  and its visible hit region. A field can extend past the
+  right edge while its clipped hit region still fits.
