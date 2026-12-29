@@ -1619,6 +1619,7 @@
     "css/css-flexbox/intrinsic-size/row-wrap-002.tentative.html",
     "css/css-flexbox/item-with-max-height-and-scrollbar.html",
     "css/css-flexbox/item-with-table-with-infinite-max-intrinsic-width.html",
+    "css/css-flexbox/justify-content_space-between-003.tentative.html",
     "css/css-flexbox/layout-algorithm_algo-cross-line-001.html",
     "css/css-flexbox/layout-algorithm_algo-cross-line-002.html",
     "css/css-flexbox/min-size-auto-overflow-clip.html",

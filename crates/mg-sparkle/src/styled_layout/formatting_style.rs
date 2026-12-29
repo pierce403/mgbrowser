@@ -37,6 +37,7 @@ pub(super) struct StyleView<'a> {
     pub(super) parent_size: (Option<f32>, Option<f32>),
     pub(super) container_is_row: bool,
     pub(super) container_is_flex: bool,
+    pub(super) justify_as_flex_start: bool,
 }
 
 impl<'a> StyleView<'a> {
@@ -50,6 +51,7 @@ impl<'a> StyleView<'a> {
             parent_size: (None, None),
             container_is_row: true,
             container_is_flex: false,
+            justify_as_flex_start: false,
         }
     }
     pub(super) fn item(style: &'a mg::ComputedStyle, natural_ratio: Option<f32>) -> Self {
@@ -942,7 +944,9 @@ impl FlexboxContainerStyle for StyleView<'_> {
         }
     }
     fn justify_content(&self) -> Option<JustifyContent> {
-        if self.formatting() {
+        if self.justify_as_flex_start {
+            Some(JustifyContent::FLEX_START)
+        } else if self.formatting() {
             self.content_justification().ok().flatten()
         } else {
             None

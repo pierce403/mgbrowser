@@ -2,13 +2,11 @@
 //! No upstream bytes, script runtime, network resources or WPT pass claims.
 pub mod common;
 
-use common::{geometry, rect};
+use common::{Rect, contains, geometry, pixel, rect};
 use mg_sparkle::{
     document::{Document, parse},
     render::{Action, Frame},
 };
-
-type Rect = (i32, i32, u32, u32);
 
 const RED: u32 = 0xaa0000;
 const GREEN: u32 = 0x00aa00;
@@ -39,25 +37,12 @@ fn clean_frame(document: &Document, scale: f32) -> Frame {
     frame
 }
 
-fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
-    assert!(x >= 0 && y >= 0);
-    let x = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let y = frame.canvas.physical_edge(i64::from(y)) as usize;
-    assert!(x < frame.canvas.width as usize && y < frame.canvas.height as usize);
-    frame.canvas.pixels[y * frame.canvas.width as usize + x]
-}
-
 fn assert_hit(frame: &Frame, path: &str, x: i32, y: i32) {
     let hit = frame
         .hits
         .iter()
         .rev()
-        .find(|hit| {
-            x >= hit.x
-                && y >= hit.y
-                && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
-                && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
-        })
+        .find(|hit| contains(hit, x, y))
         .unwrap_or_else(|| panic!("no link at ({x}, {y})"));
     assert!(
         matches!(&hit.action, Action::Link { href, .. } if href == &format!("https://fixture.example{path}")),
@@ -67,12 +52,7 @@ fn assert_hit(frame: &Frame, path: &str, x: i32, y: i32) {
 }
 
 fn assert_no_hit(frame: &Frame, x: i32, y: i32) {
-    assert!(!frame.hits.iter().any(|hit| {
-        x >= hit.x
-            && y >= hit.y
-            && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
-            && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
-    }));
+    assert!(!frame.hits.iter().any(|hit| contains(hit, x, y)));
 }
 
 fn assert_item(document: &Document, frame: &Frame, id: &str, expected: Rect, color: u32) {
@@ -484,6 +464,44 @@ fn safe_physical_reverse_is_explicitly_rejected_even_when_content_fits() {
 }
 
 #[test]
+fn single_overflowing_flex_items_keep_their_placement_edge() {
+    for align in ["space-between", "stretch"] {
+        for (dir, flow, x, y) in [
+            ("ltr", "row", 50, 50),
+            ("rtl", "row", 30, 50),
+            ("ltr", "row-reverse", 30, 50),
+            ("rtl", "row-reverse", 50, 50),
+            ("ltr", "column-reverse", 50, 30),
+            ("rtl", "column-reverse", 30, 30),
+        ] {
+            let doc = document(&format!(
+                "<div style='margin:50px;width:80px;height:80px;display:flex;flex-direction:{flow};direction:{dir};justify-content:{align}'><a id=a href=/a style='background:#aa0000;flex:none;width:100px;height:100px'></a></div>"
+            ));
+            for scale in [1., 2.] {
+                let frame = clean_frame(&doc, scale);
+                assert_item(&doc, &frame, "a", (x, y, 100, 100), RED);
+                assert_hit(&frame, "/a", x, y);
+                assert_no_hit(&frame, x - 1, y);
+            }
+        }
+    }
+}
+
+#[test]
+fn stretch_keeps_two_overflowing_items_at_flex_start() {
+    let doc = pair(
+        "display:flex;margin-left:50px;width:40px;height:20px;flex-direction:row-reverse;justify-content:stretch",
+        "flex:none;width:20px;height:20px",
+        "flex:none;width:30px;height:20px",
+    );
+    for scale in [1., 2.] {
+        let frame = clean_frame(&doc, scale);
+        assert_item(&doc, &frame, "a", (70, 0, 20, 20), RED);
+        assert_item(&doc, &frame, "b", (40, 0, 30, 20), GREEN);
+    }
+}
+
+#[test]
 fn existing_logical_and_flex_relative_keywords_remain_distinct() {
     for (direction, keyword, a, b) in [
         ("row", "start", 0, 20),
@@ -494,6 +512,8 @@ fn existing_logical_and_flex_relative_keywords_remain_distinct() {
         ("row-reverse", "end", 80, 50),
         ("row-reverse", "flex-start", 80, 50),
         ("row-reverse", "flex-end", 30, 0),
+        ("row-reverse", "stretch", 80, 50),
+        ("row-reverse", "space-between", 80, 0),
     ] {
         let doc = pair(
             &format!(

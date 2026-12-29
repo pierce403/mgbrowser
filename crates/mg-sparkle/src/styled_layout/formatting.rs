@@ -2282,7 +2282,15 @@ impl LayoutFlexboxContainer for Adapter<'_, '_, '_> {
     where
         Self: 'a;
     fn get_flexbox_container_style(&self, id: NodeId) -> StyleView<'_> {
-        self.view(usize::from(id))
+        let mut view = self.view(usize::from(id));
+        // Flex growth already happened. Keep the placement edge in reversed
+        // flows even when Taffy's distributed fallback would choose start.
+        view.justify_as_flex_start = match view.style.layout.justify_content.keyword {
+            AlignKeyword::Stretch => true,
+            AlignKeyword::SpaceBetween => self.child_count(id) == 1,
+            _ => false,
+        };
+        view
     }
     fn get_flexbox_child_style(&self, id: NodeId) -> StyleView<'_> {
         self.view(usize::from(id))
