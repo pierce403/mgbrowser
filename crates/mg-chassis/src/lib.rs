@@ -21,6 +21,7 @@ mod theme;
 pub use cdp_browser::{
     BrowserCdp, DownloadBehaviorConfig, TargetAction, TargetOutcome, TargetRequest,
 };
+use clipboard::word_bounds_in_text;
 pub use clipboard::{
     ClipboardUpdate, MAX_CLIPBOARD_BYTES, PasteDestination, PasteRequest, PasteSource,
 };
@@ -5952,43 +5953,6 @@ impl Browser {
         self.smoke_stage = 3;
         self.smoke = None;
         self.dirty = true;
-    }
-}
-
-fn word_bounds_in_text(s: &str, pos: usize) -> (usize, usize) {
-    if s.is_empty() {
-        return (0, 0);
-    }
-    let p = clipboard::clamp_utf8(s, pos);
-    let chars: Vec<(usize, char)> = s.char_indices().collect();
-    let idx = chars
-        .iter()
-        .position(|(b, _)| *b >= p)
-        .unwrap_or(chars.len().saturating_sub(1));
-    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '-';
-    if !chars[idx].1.is_whitespace() {
-        let want_word = is_word(chars[idx].1);
-        let mut s_idx = idx;
-        while s_idx > 0
-            && !chars[s_idx - 1].1.is_whitespace()
-            && (is_word(chars[s_idx - 1].1) == want_word)
-        {
-            s_idx -= 1;
-        }
-        let mut e_idx = idx + 1;
-        while e_idx < chars.len()
-            && !chars[e_idx].1.is_whitespace()
-            && (is_word(chars[e_idx].1) == want_word)
-        {
-            e_idx += 1;
-        }
-        let b0 = chars[s_idx].0;
-        let b1 = chars.get(e_idx).map_or(s.len(), |(b, _)| *b);
-        (b0, b1)
-    } else {
-        let b0 = chars[idx].0;
-        let b1 = chars.get(idx + 1).map_or(s.len(), |(b, _)| *b);
-        (b0, b1)
     }
 }
 

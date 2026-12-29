@@ -492,3 +492,6 @@
   character boundary. A search for just the combining dot in
   the lowercase expansion of İ must not select half a scalar.
   Include repeated prefixes and the match cap in comparisons.
+- Compare keyboard word movement and double-click separately.
+  Hyphens join a clicked word but separate keyboard stops. Exercise
+  whitespace, the end of a line, and invalid UTF-8 byte positions.

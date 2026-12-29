@@ -157,40 +157,41 @@ pub(crate) fn next_char_boundary(s: &str, pos: usize) -> usize {
     s[p..].chars().next().map_or(p, |ch| p + ch.len_utf8())
 }
 
-pub(crate) fn prev_word_boundary(s: &str, pos: usize) -> usize {
-    let p = clamp_utf8(s, pos);
-    let mut chars: Vec<(usize, char)> = s[..p].char_indices().collect();
-    while let Some((_, ch)) = chars.last() {
-        if ch.is_alphanumeric() || *ch == '_' {
-            break;
-        }
-        chars.pop();
-    }
-    while let Some((_, ch)) = chars.last() {
-        if !(ch.is_alphanumeric() || *ch == '_') {
-            break;
-        }
-        chars.pop();
-    }
-    chars.last().map_or(0, |(idx, ch)| idx + ch.len_utf8())
+fn word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
 }
 
-pub(crate) fn next_word_boundary(s: &str, pos: usize) -> usize {
-    let p = clamp_utf8(s, pos);
-    let mut iter = s[p..].char_indices().peekable();
-    while let Some(&(_, ch)) = iter.peek() {
-        if ch.is_alphanumeric() || ch == '_' {
-            break;
-        }
-        iter.next();
+fn prev_word_boundary(s: &str, pos: usize) -> usize {
+    s[..clamp_utf8(s, pos)]
+        .trim_end_matches(|ch| !word_char(ch))
+        .trim_end_matches(word_char)
+        .len()
+}
+
+fn next_word_boundary(s: &str, pos: usize) -> usize {
+    let rest = s[clamp_utf8(s, pos)..]
+        .trim_start_matches(|ch| !word_char(ch))
+        .trim_start_matches(word_char);
+    s.len() - rest.len()
+}
+
+// Double-click keeps hyphenated words together, groups punctuation
+// and selects a single whitespace character. At the end, use the last scalar.
+pub(super) fn word_bounds_in_text(s: &str, pos: usize) -> (usize, usize) {
+    let at = clamp_utf8(s, pos.min(s.len().saturating_sub(1)));
+    let Some(ch) = s[at..].chars().next() else {
+        return (0, 0);
+    };
+    if ch.is_whitespace() {
+        return (at, at + ch.len_utf8());
     }
-    while let Some(&(_, ch)) = iter.peek() {
-        if !(ch.is_alphanumeric() || ch == '_') {
-            break;
-        }
-        iter.next();
-    }
-    iter.peek().map_or(s.len(), |&(idx, _)| p + idx)
+    let is_word = |c| word_char(c) || c == '-';
+    let word = is_word(ch);
+    let same = |c: char| !c.is_whitespace() && is_word(c) == word;
+    (
+        s[..at].trim_end_matches(same).len(),
+        s.len() - s[at..].trim_start_matches(same).len(),
+    )
 }
 
 // Shift+Home can select everything with the caret at the start.
@@ -2097,6 +2098,23 @@ mod tests {
         assert_eq!(
             app.values.get(&pw_node).map(String::as_str),
             Some("_wonder")
+        );
+    }
+
+    #[test]
+    fn word_clicks_cover_complete_scalars_and_group_hyphens_but_not_spaces() {
+        let text = "café-猫_2 　!🙂";
+        assert_eq!(word_bounds_in_text("", 0), (0, 0));
+        for part in ["café-猫_2", " ", "　", "!🙂"] {
+            let start = text.find(part).unwrap();
+            let end = start + part.len();
+            for i in start..end {
+                assert_eq!(word_bounds_in_text(text, i), (start, end));
+            }
+        }
+        assert_eq!(
+            word_bounds_in_text(text, usize::MAX),
+            (text.find('!').unwrap(), text.len())
         );
     }
 

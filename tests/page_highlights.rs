@@ -114,3 +114,21 @@ fn find_stops_at_the_match_limit_and_wraps_back_to_the_start() {
     app.handle_key(Key::FindNext, false, false, false);
     assert_eq!(app.find_match_count(), (1, 4096));
 }
+
+#[test]
+fn keyboard_word_moves_and_deletion_split_at_hyphens_and_keep_underscores() {
+    let mut app = history(100);
+    app.handle_key(Key::Character('l'), true, false, false);
+    let prefix = "a".repeat(8100);
+    app.type_text(&format!("{prefix} café-猫_2🙂"));
+    app.handle_key(Key::Left, true, true, false);
+    assert_eq!(app.copy_selection().as_deref(), Some("猫_2🙂"));
+    app.handle_key(Key::Left, false, false, false);
+    app.handle_key(Key::Backspace, true, false, false);
+    app.handle_key(Key::Right, true, true, false);
+    assert_eq!(app.copy_selection().as_deref(), Some("猫_2"));
+    app.handle_key(Key::Left, false, false, false);
+    app.handle_key(Key::Delete, true, false, false);
+    app.handle_key(Key::Character('a'), true, false, false);
+    assert_eq!(app.copy_selection(), Some(format!("{prefix} 🙂")));
+}
