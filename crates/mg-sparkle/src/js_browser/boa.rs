@@ -333,9 +333,9 @@ struct State {
     history_state_graph: Option<message_clone::SerializedMessage>,
     cached_history_state: Option<JsValue>,
     #[unsafe_ignore_trace]
-    local_storage_ops: Vec<page_session::platform::StorageOp>,
+    local_storage_ops: web_apis::StorageBatch,
     #[unsafe_ignore_trace]
-    session_storage_ops: Vec<page_session::platform::StorageOp>,
+    session_storage_ops: web_apis::StorageBatch,
     #[unsafe_ignore_trace]
     cookie_writes: Vec<String>,
     #[unsafe_ignore_trace]
@@ -4204,8 +4204,10 @@ impl BoaPageRealm {
                 });
                 if reply.state == RealmState::Ready {
                     reply.navigation = data.host.navigation.take();
-                    reply.local_storage_ops = std::mem::take(&mut data.local_storage_ops);
-                    reply.session_storage_ops = std::mem::take(&mut data.session_storage_ops);
+                    reply.local_storage_ops =
+                        web_apis::take_storage_ops(&mut data.local_storage_ops);
+                    reply.session_storage_ops =
+                        web_apis::take_storage_ops(&mut data.session_storage_ops);
                     reply.cookie_writes = std::mem::take(&mut data.cookie_writes);
                     reply.history_ops = std::mem::take(&mut data.history_ops);
                     if reply.navigation.is_none() {

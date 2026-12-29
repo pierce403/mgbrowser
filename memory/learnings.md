@@ -556,3 +556,7 @@
 - When sharing immutable faces, also test the next tab after
   removing temporary font copies and after closing every page.
   Compare local and downloaded text with a cold cache in each tab.
+- Check a coalesced storage write at each affected point in
+  replay. An update that fits the current map may cross an
+  earlier removal or depend on space released later. Verify the
+  original page, host replay and the next page.

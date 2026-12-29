@@ -179,6 +179,27 @@ See [Window errors](WINDOW_ERRORS.md) for dispatch, provenance and retention.
 These semantics are a bounded subset of the [DOM event dispatch algorithm](https://dom.spec.whatwg.org/#dispatching-events)
 and [HTML form submission](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm).
 
+## Web Storage replay
+
+The page worker records up to 256 operations per storage area
+per transaction. At capacity, a write can replace the most recent
+pending set for its key. A later removal makes that set ineligible.
+A clear discards the previous list and records the clear itself.
+
+The worker keeps the total UTF-8 bytes of keys and values after
+each operation. A replacement changes every total from that set
+through the end of the list by the same amount. Check all those
+totals against 512 KiB before changing the list or the live value.
+Otherwise a later removal or a smaller value for another key can
+make the final state fit even though the parent would drop the
+earlier write. The byte totals stay in the worker. Only the original
+operation format reaches Chassis, which still checks its own quota.
+
+`cargo test --locked -p mg-browser --test storage_operations`
+checks page observations and host replay for both storage areas.
+The cases use the same starting values for the page and host.
+They do not cover concurrent changes from a second tab.
+
 ## Lifecycle and resource policy
 
 The old 2-second one-shot deadline does not become renewable. New session limits:

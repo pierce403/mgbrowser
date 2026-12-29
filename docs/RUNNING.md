@@ -280,6 +280,13 @@ not live-site, Playwright, full inline formatting or upstream WPT evidence.
 
 ## Experimental scripting
 
+Each script transaction can send up to 256 changes to each of
+`localStorage` and `sessionStorage`. At the limit, `setItem` can
+still replace a pending write to the same key if the key has
+not been removed and the replacement fits throughout replay.
+Otherwise it raises `QuotaExceededError` and keeps the previous
+value. See [Web Storage replay](PAGE_SESSIONS.md#web-storage-replay).
+
 Boa scripting is enabled by default since v0.9.4. On Linux x86_64, it can also
 be selected explicitly for fixture reproduction (`--disable-scripts` opts out):
 

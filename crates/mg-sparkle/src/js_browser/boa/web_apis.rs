@@ -2382,10 +2382,61 @@ fn storage_get_value(is_local: bool, k: &str, data: &State) -> Option<String> {
     map.iter().find(|(ek, _)| ek == k).map(|(_, ev)| ev.clone())
 }
 
+// Keep the byte total after each operation in the worker. Only the operations
+// cross the wire. A replacement must fit every affected step of the host replay.
+pub(super) type StorageBatch = Vec<(StorageOp, usize)>;
+
+pub(super) fn take_storage_ops(batch: &mut StorageBatch) -> Vec<StorageOp> {
+    std::mem::take(batch)
+        .into_iter()
+        .map(|(op, _)| op)
+        .collect()
+}
+
+fn record_storage_set(batch: &mut StorageBatch, k: &str, v: &str, bytes: usize) -> bool {
+    if batch.len() < MAX_STORAGE_OPS_PER_TX {
+        batch.push((
+            StorageOp::Set {
+                key: k.into(),
+                value: v.into(),
+            },
+            bytes,
+        ));
+        return true;
+    }
+
+    // Never fold a new insertion into a write that was subsequently removed.
+    let Some(index) = batch.iter().rposition(|(op, _)| match op {
+        StorageOp::Set { key, .. } | StorageOp::Remove { key } => key == k,
+        StorageOp::Clear => true,
+    }) else {
+        return false;
+    };
+    let suffix = &mut batch[index..];
+    let StorageOp::Set { value, .. } = &suffix[0].0 else {
+        return false;
+    };
+    let old = value.len();
+    if suffix
+        .iter()
+        .any(|(_, total)| total - old + v.len() > MAX_STORAGE_QUOTA_BYTES)
+    {
+        return false;
+    }
+    for (_, total) in &mut *suffix {
+        *total = *total - old + v.len();
+    }
+    suffix[0].0 = StorageOp::Set {
+        key: k.into(),
+        value: v.into(),
+    };
+    true
+}
+
 fn storage_pair_mut(
     data: &mut State,
     is_local: bool,
-) -> (&mut Vec<(String, String)>, &mut Vec<StorageOp>) {
+) -> (&mut Vec<(String, String)>, &mut StorageBatch) {
     if is_local {
         (&mut data.local_storage_map, &mut data.local_storage_ops)
     } else {
@@ -2416,30 +2467,13 @@ fn storage_set_value(is_local: bool, k: String, v: String, context: &mut Context
             context,
         ));
     }
-    if ops.len() >= MAX_STORAGE_OPS_PER_TX {
-        // Coalesce an earlier Set for the same key if present
-        if let Some(prev_op) = ops
-            .iter_mut()
-            .rev()
-            .find(|op| matches!(op, StorageOp::Set { key, .. } if key == &k))
-        {
-            *prev_op = StorageOp::Set {
-                key: k.clone(),
-                value: v.clone(),
-            };
-        } else {
-            drop(data);
-            return Err(dom_exception::throw(
-                "QuotaExceededError",
-                "Storage operations per transaction limit exceeded.",
-                context,
-            ));
-        }
-    } else {
-        ops.push(StorageOp::Set {
-            key: k.clone(),
-            value: v.clone(),
-        });
+    if !record_storage_set(ops, &k, &v, new_bytes) {
+        drop(data);
+        return Err(dom_exception::throw(
+            "QuotaExceededError",
+            "Storage operations per transaction limit exceeded.",
+            context,
+        ));
     }
     if let Some(idx) = existing_idx {
         map[idx].1 = v;
@@ -2464,7 +2498,8 @@ fn storage_remove_value(is_local: bool, k: &str, context: &mut Context) -> JsRes
             ));
         }
         map.remove(idx);
-        ops.push(StorageOp::Remove { key: k.to_owned() });
+        let bytes = map.iter().map(|(key, value)| key.len() + value.len()).sum();
+        ops.push((StorageOp::Remove { key: k.to_owned() }, bytes));
     }
     Ok(())
 }
@@ -2476,7 +2511,7 @@ fn storage_clear_all(is_local: bool, context: &mut Context) -> JsResult<()> {
     let (map, ops) = storage_pair_mut(&mut data, is_local);
     map.clear();
     ops.clear();
-    ops.push(StorageOp::Clear);
+    ops.push((StorageOp::Clear, 0));
     Ok(())
 }
 
