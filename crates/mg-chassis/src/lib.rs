@@ -5452,7 +5452,7 @@ impl Browser {
                 })
                 .collect()
         };
-        if self.chrome {
+        if self.chrome && (!timings.frame_cached || !self.page_text_current()) {
             let max_x = page_width as i32;
             self.selection.page_runs = if zoomed {
                 frame
@@ -5494,8 +5494,10 @@ impl Browser {
                     })
                     .collect()
             };
-        } else {
-            self.selection.page_runs.clear();
+            let layout = self.page_text_layout();
+            if self.selection.page_layout.replace(layout) != Some(layout) && self.find.open {
+                self.refresh_find_matches();
+            }
         }
         self.devtools.painted_epoch = self.dom_epoch;
         self.devtools.invalidate_selection(self.dom_epoch);
@@ -7565,6 +7567,7 @@ impl Browser {
         self.hits.clear();
         self.boxes.clear();
         self.selection.page_runs.clear();
+        self.selection.page_layout = None;
         self.selection.page_sel = None;
         self.selection.active_drag = None;
         self.selection.input_node = None;

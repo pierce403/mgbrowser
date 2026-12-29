@@ -27,6 +27,12 @@ Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes.
 Middle-click pastes the X11 primary selection into an editable field.
 See [clipboard timing](#clipboard-timing).
 
+Use Ctrl+F to search the page, F3 for the next match,
+Shift+F3 for the previous one and Escape to close Find.
+After a page change or zoom, Find and Select All use the
+new layout even if the window has yet to repaint. A click
+cannot select text left over from the previous page.
+
 An explicit Unicode keysym in the X11 layout types its character
 even when the scalar shares a number with a control key. This
 includes fullwidth punctuation and supplementary characters.

@@ -112,6 +112,15 @@ pub(crate) enum ContextKind {
     Application,
 }
 
+// A docked panel can resize the page without resizing the window.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PageTextLayout {
+    epoch: u64,
+    geometry: u64,
+    width: u32,
+    height: u32,
+}
+
 #[derive(Default)]
 pub(crate) struct SelectionState {
     pub host_clipboard_enabled: bool,
@@ -126,6 +135,7 @@ pub(crate) struct SelectionState {
     pub input_cursor: usize,
     pub input_anchor: Option<usize>,
     pub page_runs: Vec<DocTextRun>,
+    pub page_layout: Option<PageTextLayout>,
     pub page_sel: Option<PageSelection>,
     pub active_drag: Option<DragTarget>,
     pub last_click: Option<(Instant, i32, i32)>,
@@ -873,6 +883,7 @@ impl Browser {
                 self.dirty = true;
             }
             Focus::Page => {
+                self.ensure_page_text();
                 if let Some((idx_last, last_run)) =
                     self.selection.page_runs.iter().enumerate().next_back()
                 {
@@ -1082,6 +1093,29 @@ impl Browser {
             .is_some_and(|sel| sel.epoch == self.dom_epoch && sel.anchor != sel.focus)
     }
 
+    pub(crate) fn page_text_layout(&self) -> PageTextLayout {
+        PageTextLayout {
+            epoch: self.dom_epoch,
+            geometry: self.geometry_revision,
+            width: self.page_viewport_width(),
+            height: self.viewport_height(),
+        }
+    }
+
+    pub(crate) fn page_text_current(&self) -> bool {
+        self.selection.page_layout == Some(self.page_text_layout())
+    }
+
+    // A key can arrive after navigation or reflow but before the host paints.
+    // Refresh the text and any open Find results together. Leave the new
+    // frame dirty so the host still presents the effect of the command.
+    pub(crate) fn ensure_page_text(&mut self) {
+        if self.chrome && !self.page_text_current() {
+            self.paint();
+            self.dirty = true;
+        }
+    }
+
     fn page_selection_bounds(&self) -> Option<(TextPos, TextPos)> {
         let sel = self.selection.page_sel?;
         if sel.epoch != self.dom_epoch || sel.anchor == sel.focus {
@@ -1132,7 +1166,7 @@ impl Browser {
     }
 
     pub(crate) fn hit_page_text_pos(&mut self, x: i32, y: i32) -> Option<TextPos> {
-        if self.selection.page_runs.is_empty() {
+        if !self.page_text_current() || self.selection.page_runs.is_empty() {
             return None;
         }
         let doc_y = y - self.page_top() + self.scroll;

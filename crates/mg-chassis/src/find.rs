@@ -26,8 +26,6 @@ pub(crate) struct FindState {
     pub anchor: Option<usize>,
     pub matches: Vec<FindMatch>,
     pub active: usize,
-    pub matched_epoch: u64,
-    pub matched_geometry: u64,
     pub input_rect: Option<(i32, i32, u32, u32)>,
 }
 
@@ -145,14 +143,18 @@ impl Browser {
         self.dirty = true;
     }
 
-    pub(crate) fn recompute_find_matches(&mut self, scroll_to_active: bool) {
+    pub(crate) fn refresh_find_matches(&mut self) {
         self.find.matches = scan_runs_case_insensitive(&self.selection.page_runs, &self.find.query);
-        self.find.matched_epoch = self.dom_epoch;
-        self.find.matched_geometry = self.geometry_revision;
-        if self.find.matches.is_empty() {
+        if self.find.active >= self.find.matches.len() {
             self.find.active = 0;
-        } else if self.find.active >= self.find.matches.len() {
-            self.find.active = 0;
+        }
+    }
+
+    pub(crate) fn recompute_find_matches(&mut self, scroll_to_active: bool) {
+        if self.page_text_current() || self.find.query.is_empty() {
+            self.refresh_find_matches();
+        } else {
+            self.ensure_page_text();
         }
         if scroll_to_active && !self.find.matches.is_empty() {
             self.scroll_active_find_into_view();
@@ -168,11 +170,7 @@ impl Browser {
             self.open_find_bar();
             return;
         }
-        if self.find.matched_epoch != self.dom_epoch
-            || self.find.matched_geometry != self.geometry_revision
-        {
-            self.recompute_find_matches(false);
-        }
+        self.ensure_page_text();
         let total = self.find.matches.len();
         if total == 0 {
             self.dirty = true;
@@ -298,17 +296,6 @@ impl Browser {
     pub(crate) fn paint_find_highlights(&mut self, canvas: &mut mg_sparkle::paint::Canvas) {
         if !self.find.open || self.find.query.is_empty() {
             return;
-        }
-        if self.find.matched_epoch != self.dom_epoch
-            || self.find.matched_geometry != self.geometry_revision
-        {
-            self.find.matches =
-                scan_runs_case_insensitive(&self.selection.page_runs, &self.find.query);
-            self.find.matched_epoch = self.dom_epoch;
-            self.find.matched_geometry = self.geometry_revision;
-            if self.find.active >= self.find.matches.len() {
-                self.find.active = 0;
-            }
         }
         if self.find.matches.is_empty() {
             return;

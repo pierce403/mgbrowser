@@ -132,3 +132,147 @@ fn keyboard_word_moves_and_deletion_split_at_hyphens_and_keep_underscores() {
     app.handle_key(Key::Character('a'), true, false, false);
     assert_eq!(app.copy_selection(), Some(format!("{prefix} 🙂")));
 }
+
+fn refresh_history(app: &mut Browser, rows: usize) {
+    app.set_browsing_history(
+        (0..rows)
+            .map(|i| {
+                let title = if i + 1 == rows {
+                    "Current edition"
+                } else {
+                    "More items"
+                };
+                HistoryEntry::new(
+                    &format!("https://example.test/item{i}"),
+                    title,
+                    (rows - i) as u64,
+                    1,
+                )
+                .unwrap()
+            })
+            .collect(),
+    );
+}
+
+#[test]
+fn find_uses_the_replacement_document_even_if_the_first_paint_is_late() {
+    for paint in [true, false] {
+        let mut app = history(100);
+        refresh_history(&mut app, 1);
+        if paint {
+            app.paint();
+        }
+        app.handle_key(Key::Character('f'), true, false, false);
+        app.type_text("current");
+        app.paint();
+        assert_eq!(app.find_match_count(), (1, 1), "paint before input {paint}");
+        app.paint();
+        assert_eq!(app.find_match_count(), (1, 1));
+    }
+}
+
+#[test]
+fn a_search_for_replaced_page_text_has_no_stale_highlights() {
+    let mut app = history(100);
+    refresh_history(&mut app, 1);
+    app.handle_key(Key::Character('f'), true, false, false);
+    app.type_text("café");
+    app.paint();
+    assert_eq!(app.find_match_count(), (0, 0));
+}
+
+#[test]
+fn selecting_all_after_document_replacement_never_copies_the_previous_page() {
+    for paint in [true, false] {
+        let mut app = history(100);
+        refresh_history(&mut app, 1);
+        if paint {
+            app.paint();
+        }
+        app.handle_key(Key::Character('a'), true, false, false);
+        let text = app.copy_selection().unwrap();
+        assert!(
+            text.contains("Current edition") && !text.contains("préCAFÉpost"),
+            "paint before input {paint} copied {text}"
+        );
+    }
+}
+
+#[test]
+fn delayed_paint_finds_a_match_below_the_first_viewport() {
+    let mut expected = None;
+    for paint in [true, false] {
+        let mut app = history(100);
+        refresh_history(&mut app, 28);
+        if paint {
+            app.paint();
+        }
+        app.handle_key(Key::Character('f'), true, false, false);
+        app.type_text("current");
+        let frame = app.paint();
+        assert_eq!(app.find_match_count(), (1, 1), "paint before input {paint}");
+        assert!(app.scroll_position() > 0);
+        if let Some(pixels) = expected {
+            assert!(frame.pixels == pixels);
+        }
+        expected = Some(frame.pixels);
+    }
+}
+
+#[test]
+fn stepping_find_uses_a_page_replaced_after_typing() {
+    let mut app = history(100);
+    app.handle_key(Key::Character('f'), true, false, false);
+    app.type_text("café");
+    assert_eq!(app.find_match_count(), (1, 2));
+    refresh_history(&mut app, 1);
+    app.handle_key(Key::FindNext, false, false, false);
+    assert_eq!(app.find_match_count(), (0, 0));
+    app.paint();
+    assert_eq!(app.find_match_count(), (0, 0));
+}
+
+#[test]
+fn selecting_all_on_blank_cannot_select_the_previous_page() {
+    let mut app = history(100);
+    app.navigate("about:blank".into(), None, true);
+    app.handle_key(Key::Character('a'), true, false, false);
+    assert_eq!(app.selected_page_text(), None);
+    assert_eq!(app.copy_selection(), None);
+}
+
+#[test]
+fn fresh_pointer_selection_ignores_a_stale_frame() {
+    let mut app = history(100);
+    app.navigate("about:blank".into(), None, true);
+    for _ in 0..2 {
+        app.pointer_down(58, 176);
+        app.pointer_up(58, 176);
+    }
+    assert_eq!(app.selected_page_text(), None);
+}
+
+#[test]
+fn find_after_zoom_uses_the_new_text_positions() {
+    let mut expected = None;
+    for paint in [true, false] {
+        let mut app = history(100);
+        refresh_history(&mut app, 28);
+        app.paint();
+        app.set_page_zoom_percent(150);
+        if paint {
+            app.paint();
+        }
+        app.handle_key(Key::Character('f'), true, false, false);
+        app.type_text("current");
+        let frame = app.paint();
+        assert_eq!(app.find_match_count(), (1, 1));
+        let scroll = app.scroll_position();
+        assert!(scroll > 0);
+        if let Some((pos, pixels)) = expected {
+            assert_eq!(scroll, pos);
+            assert!(frame.pixels == pixels);
+        }
+        expected = Some((scroll, frame.pixels));
+    }
+}
