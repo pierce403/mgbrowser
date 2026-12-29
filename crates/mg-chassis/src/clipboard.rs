@@ -269,16 +269,15 @@ pub(crate) fn edit_replace_selection_or_insert(
     let cur = clamp_utf8(s, *cursor);
     let (r0, r1) = normalized_range(s, cur, *anchor).unwrap_or((cur, cur));
     let retained = s.len().saturating_sub(r1 - r0);
-    if retained >= max_bytes && !insert.is_empty() {
-        return false;
-    }
     let avail = max_bytes.saturating_sub(retained);
     let piece = if insert.len() <= avail {
         insert
     } else {
         &insert[..clamp_utf8(insert, avail)]
     };
-    if piece.is_empty() && r0 == r1 {
+    // Backspace can intentionally replace a selection with empty text.
+    // Truncating a nonempty insertion before its first scalar cannot.
+    if piece.is_empty() && (!insert.is_empty() || r0 == r1) {
         return false;
     }
     s.replace_range(r0..r1, piece);
@@ -492,37 +491,32 @@ impl Browser {
             self.submit_omnibox(&self.address.clone());
             return;
         }
-        if bounded.is_empty() {
-            return;
-        }
-        match self.focus {
-            Focus::ConsoleInput if self.devtools.open => {
-                self.console_insert_text(&bounded);
-            }
-            Focus::DevToolsField(kind) if self.devtools.open => {
-                let single = sanitize_single_line(&bounded);
-                self.devtools_field_insert_text(kind, &single);
-            }
-            Focus::Address if !self.modal_open() => {
-                let single = sanitize_single_line(&bounded);
-                self.address_insert_text(&single);
-            }
-            Focus::FindInput if self.find.open && !self.modal_open() => {
-                self.find_insert_text(&bounded);
-            }
-            Focus::Input(node) if !self.modal_open() => {
+        let text = match self.focus {
+            Focus::ConsoleInput => bounded,
+            Focus::Input(node)
                 if self
                     .document
                     .nodes
                     .get(node)
-                    .is_some_and(|n| n.tag == "textarea")
-                {
-                    self.page_input_insert_text(node, &bounded);
-                } else {
-                    let single = sanitize_single_line(&bounded);
-                    self.page_input_insert_text(node, &single);
-                }
+                    .is_some_and(|n| n.tag == "textarea") =>
+            {
+                bounded
             }
+            _ => sanitize_single_line(&bounded),
+        };
+        if text.is_empty() {
+            return;
+        }
+        match self.focus {
+            Focus::ConsoleInput if self.devtools.open => self.console_insert_text(&text),
+            Focus::DevToolsField(kind) if self.devtools.open => {
+                self.devtools_field_insert_text(kind, &text)
+            }
+            Focus::Address if !self.modal_open() => self.address_insert_text(&text),
+            Focus::FindInput if self.find.open && !self.modal_open() => {
+                self.find_insert_text(&text)
+            }
+            Focus::Input(node) if !self.modal_open() => self.page_input_insert_text(node, &text),
             _ => {}
         }
     }
@@ -592,6 +586,10 @@ impl Browser {
 
     pub(crate) fn ensure_input_range_synced(&mut self, node: usize) {
         let val = self.current_input_value(node).unwrap_or_default();
+        self.sync_input_range(node, &val);
+    }
+
+    fn sync_input_range(&mut self, node: usize, val: &str) {
         if self.selection.input_node != Some(node) {
             self.selection.input_node = Some(node);
             if self.select_all && !val.is_empty() {
@@ -603,7 +601,7 @@ impl Browser {
             }
         } else {
             sync_edit_range(
-                &val,
+                val,
                 &mut self.selection.input_cursor,
                 &mut self.selection.input_anchor,
                 self.select_all,
@@ -672,30 +670,33 @@ impl Browser {
         if self.next_edit == u64::MAX {
             return;
         }
-        let Some((default, _)) = self.input_default_and_kind(node) else {
+        let Some(mut value) = self.current_input_value(node) else {
             return;
         };
-        self.ensure_input_range_synced(node);
+        self.sync_input_range(node, &value);
         let mut cursor = self.selection.input_cursor;
         let mut anchor = self.selection.input_anchor;
-        let was_select_all = self.select_all;
-        let buf = self.values.entry(node).or_insert(default);
-        let changed = if was_select_all && text.is_empty() && !buf.is_empty() {
-            buf.clear();
-            cursor = 0;
-            anchor = None;
-            true
-        } else {
-            edit_replace_selection_or_insert(buf, &mut cursor, &mut anchor, text, MAX_EDIT_BYTES)
-        };
-        if changed {
-            self.selection.input_cursor = cursor;
-            self.selection.input_anchor = anchor;
-            self.select_all = false;
-            self.next_edit = self.next_edit.saturating_add(1);
-            self.edit_versions.insert(node, self.next_edit);
-            self.dirty = true;
+        if edit_replace_selection_or_insert(
+            &mut value,
+            &mut cursor,
+            &mut anchor,
+            text,
+            MAX_EDIT_BYTES,
+        ) {
+            self.commit_input_edit(node, value, cursor);
         }
+    }
+
+    // Store a local value only with an edit the page can acknowledge.
+    // Otherwise a no-op key or paste would hide the next projected value.
+    fn commit_input_edit(&mut self, node: usize, value: String, cursor: usize) {
+        self.values.insert(node, value);
+        self.selection.input_cursor = cursor;
+        self.selection.input_anchor = None;
+        self.select_all = false;
+        self.next_edit += 1;
+        self.edit_versions.insert(node, self.next_edit);
+        self.dirty = true;
     }
 
     /// Select all content in the currently focused surface (`Ctrl+A`).
@@ -992,19 +993,15 @@ impl Browser {
                 if self.is_password_input(node) || self.next_edit == u64::MAX {
                     return None;
                 }
-                let (default, _) = self.input_default_and_kind(node)?;
-                self.ensure_input_range_synced(node);
-                let cur = self.selection.input_cursor;
-                let anc = self.selection.input_anchor;
-                let buf = self.values.entry(node).or_insert(default);
-                let (b0, b1) = normalized_range(buf, cur, anc)?;
-                let out = buf[b0..b1].to_owned();
-                buf.drain(b0..b1);
-                self.selection.input_cursor = b0;
-                self.selection.input_anchor = None;
-                self.select_all = false;
-                self.next_edit = self.next_edit.saturating_add(1);
-                self.edit_versions.insert(node, self.next_edit);
+                let mut value = self.current_input_value(node)?;
+                self.sync_input_range(node, &value);
+                let (b0, b1) = normalized_range(
+                    &value,
+                    self.selection.input_cursor,
+                    self.selection.input_anchor,
+                )?;
+                let out: String = value.drain(b0..b1).collect();
+                self.commit_input_edit(node, value, b0);
                 self.write_clipboard(out.clone(), false);
                 self.dirty = true;
                 Some(out)
@@ -1432,13 +1429,13 @@ impl Browser {
         ctrl: bool,
         shift: bool,
     ) -> bool {
-        let Some((default, _)) = self.input_default_and_kind(node) else {
+        let Some(mut value) = self.current_input_value(node) else {
             return false;
         };
-        self.ensure_input_range_synced(node);
+        self.sync_input_range(node, &value);
         if let Some(movement) = CaretMove::from_keysym(sym) {
             movement.apply(
-                self.values.get(&node).unwrap_or(&default),
+                &value,
                 &mut self.selection.input_cursor,
                 &mut self.selection.input_anchor,
                 ctrl,
@@ -1448,41 +1445,17 @@ impl Browser {
             self.dirty = true;
             return true;
         }
-        let mut cur = self.selection.input_cursor;
-        let mut anc = self.selection.input_anchor;
-        match sym {
-            0xff08 => {
-                if self.next_edit == u64::MAX {
-                    return true;
-                }
-                let buf = self.values.entry(node).or_insert(default);
-                if edit_delete_backward(buf, &mut cur, &mut anc, ctrl) {
-                    self.selection.input_cursor = cur;
-                    self.selection.input_anchor = anc;
-                    self.sync_input_selection_flags(node);
-                    self.next_edit = self.next_edit.saturating_add(1);
-                    self.edit_versions.insert(node, self.next_edit);
-                    self.dirty = true;
-                }
-                true
-            }
-            0xffff | 0xff9f => {
-                if self.next_edit == u64::MAX {
-                    return true;
-                }
-                let buf = self.values.entry(node).or_insert(default);
-                if edit_delete_forward(buf, &mut cur, &mut anc, ctrl) {
-                    self.selection.input_cursor = cur;
-                    self.selection.input_anchor = anc;
-                    self.sync_input_selection_flags(node);
-                    self.next_edit = self.next_edit.saturating_add(1);
-                    self.edit_versions.insert(node, self.next_edit);
-                    self.dirty = true;
-                }
-                true
-            }
-            _ => false,
+        let delete = match sym {
+            0xff08 => edit_delete_backward,
+            0xffff | 0xff9f => edit_delete_forward,
+            _ => return false,
+        };
+        let mut cursor = self.selection.input_cursor;
+        let mut anchor = self.selection.input_anchor;
+        if self.next_edit != u64::MAX && delete(&mut value, &mut cursor, &mut anchor, ctrl) {
+            self.commit_input_edit(node, value, cursor);
         }
+        true
     }
 
     pub(crate) fn context_menu_items(&self) -> Vec<(&'static str, Action)> {
@@ -2224,5 +2197,76 @@ mod tests {
         app.handle_key(Key::Tab, false, false, false);
         app.handle_key(Key::Left, false, true, false);
         assert_eq!(app.copy_selection().as_deref(), Some("é🙂ab"));
+    }
+
+    #[test]
+    fn unrepresentable_paste_preserves_the_selection_and_edit_version() {
+        let mut app = app();
+        app.document = document::parse("<input id=i>", "https://fixture.example/");
+        let node = app.document.query_selector(0, "#i").unwrap().unwrap();
+        let text = "a".repeat(MAX_EDIT_BYTES);
+        app.values.insert(node, text.clone());
+        app.focus = Focus::Input(node);
+        app.handle_key(Key::End, false, false, false);
+        app.handle_key(Key::Left, false, true, false);
+        for paste in ["é", "🙂", "\u{7}"] {
+            app.complete_paste(paste, false);
+            assert_eq!(app.values[&node].len(), text.len());
+            assert_eq!(app.copy_selection().as_deref(), Some("a"));
+            assert!(!app.edit_versions.contains_key(&node));
+        }
+        app.complete_paste("b🙂", false);
+        assert!(app.values[&node].ends_with("ab"));
+        assert_eq!(app.values[&node].len(), text.len());
+        assert!(app.edit_versions.contains_key(&node));
+    }
+
+    #[test]
+    fn filtered_paste_is_not_backspace() {
+        let mut app = app();
+        app.focus = Focus::Address;
+        app.address = "kept".into();
+        app.select_all_active();
+        app.complete_paste("\u{7}", false);
+        assert_eq!(app.address, "kept");
+        app.handle_key(Key::Backspace, false, false, false);
+        assert!(app.address.is_empty());
+    }
+
+    #[test]
+    fn unchanged_input_does_not_override_a_new_page_value() {
+        let mut app = app();
+        let input = |text: &str| {
+            document::parse(
+                &format!("<input id=i value='{text}'>"),
+                "https://fixture.example/",
+            )
+        };
+        let old = "a".repeat(MAX_EDIT_BYTES);
+        for edit in ["paste", "delete", "backspace", "cut"] {
+            app.document = input(&old);
+            let node = app.document.query_selector(0, "#i").unwrap().unwrap();
+            app.focus = Focus::Input(node);
+            app.handle_key(Key::End, false, false, false);
+            match edit {
+                "paste" => {
+                    app.handle_key(Key::Left, false, true, false);
+                    app.complete_paste("é", false);
+                }
+                "backspace" => {
+                    app.handle_key(Key::Home, false, false, false);
+                    app.handle_key(Key::Backspace, false, false, false);
+                }
+                "delete" => app.handle_key(Key::Delete, false, false, false),
+                "cut" => assert!(app.cut_selection().is_none()),
+                _ => unreachable!(),
+            }
+            assert!(!app.edit_versions.contains_key(&node));
+            app.acknowledge_projection(input("new"), &[]);
+            assert!(
+                app.current_input_value(node).as_deref() == Some("new"),
+                "{edit}"
+            );
+        }
     }
 }
