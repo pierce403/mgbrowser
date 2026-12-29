@@ -6,18 +6,14 @@
 
 use crate::store_file::StoreFile;
 use mg_chassis::history::{HistoryChange, HistoryEntry, MAX_HISTORY, apply_in_memory};
-use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{fs, path::PathBuf};
 
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
-static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
-const STORE: StoreFile = StoreFile {
+static STORE: StoreFile = StoreFile {
+    temp_prefix: ".history",
+    open_flags: 0,
+    serial: std::sync::atomic::AtomicU64::new(0),
     name: "history",
     max_bytes: MAX_BYTES,
     not_regular: "History must be a regular file",
@@ -93,7 +89,7 @@ impl HistoryStore {
             .ok_or("No absolute HOME or XDG_CONFIG_HOME; history cannot be saved")?;
         let parent = path.parent().ok_or("Invalid history path")?;
         fs::create_dir_all(parent).map_err(|e| format!("Cannot create history directory: {e}"))?;
-        let _lock = STORE.lock(parent)?;
+        let lock = STORE.lock(parent)?;
         let mut entries = self.load()?;
         for change in changes {
             apply_in_memory(&mut entries, change);
@@ -119,28 +115,7 @@ impl HistoryStore {
             stored.entries.push(entry);
         }
         entries.truncate(stored.entries.len());
-        let temporary = parent.join(format!(
-            ".history-{}-{}.tmp",
-            std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(|e| format!("Cannot save history: {e}"))?;
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            serde_json::to_writer(&mut file, &stored)?;
-            file.write_all(b"\n")?;
-            file.sync_all()?;
-            fs::rename(&temporary, path)?;
-            Ok(())
-        })();
-        if let Err(error) = result {
-            let _ = fs::remove_file(&temporary);
-            return Err(format!("Cannot save history: {error}"));
-        }
+        lock.save_json(path, &stored)?;
         Ok(entries)
     }
 }
@@ -153,7 +128,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "mg-history-{}-{}",
             std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+            STORE.next_id()
         ));
         fs::create_dir(&dir).unwrap();
         HistoryStore {

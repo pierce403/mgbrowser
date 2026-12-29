@@ -1,17 +1,13 @@
 //! Atomic, user-local bookmarks. A lock merges edits from multiple browser windows.
 use crate::store_file::StoreFile;
 use mg_chassis::bookmarks::{Bookmark, BookmarkChange, MAX_BOOKMARKS};
-use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{fs, path::PathBuf};
 
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
-static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
-const STORE: StoreFile = StoreFile {
+static STORE: StoreFile = StoreFile {
+    temp_prefix: ".bookmarks",
+    open_flags: 0,
+    serial: std::sync::atomic::AtomicU64::new(0),
     name: "bookmarks",
     max_bytes: MAX_BYTES,
     not_regular: "Bookmarks must be a regular file",
@@ -73,7 +69,7 @@ impl BookmarkStore {
         let parent = path.parent().ok_or("Invalid bookmark path")?;
         fs::create_dir_all(parent)
             .map_err(|e| format!("Cannot create bookmarks directory: {e}"))?;
-        let _lock = STORE.lock(parent)?;
+        let lock = STORE.lock(parent)?;
         let mut entries = self.load()?;
         match change {
             BookmarkChange::Add(bookmark) => {
@@ -97,28 +93,7 @@ impl BookmarkStore {
                 })
                 .collect(),
         };
-        let temporary = parent.join(format!(
-            ".bookmarks-{}-{}.tmp",
-            std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(|e| format!("Cannot save bookmarks: {e}"))?;
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            serde_json::to_writer(&mut file, &stored)?;
-            file.write_all(b"\n")?;
-            file.sync_all()?;
-            fs::rename(&temporary, path)?;
-            Ok(())
-        })();
-        if let Err(error) = result {
-            let _ = fs::remove_file(&temporary);
-            return Err(format!("Cannot save bookmarks: {error}"));
-        }
+        lock.save_json(path, &stored)?;
         Ok(entries)
     }
 }
@@ -131,7 +106,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "mg-bookmarks-{}-{}",
             std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+            STORE.next_id()
         ));
         fs::create_dir(&dir).unwrap();
         BookmarkStore {
@@ -140,6 +115,30 @@ mod tests {
     }
     fn add(url: &str) -> BookmarkChange {
         BookmarkChange::Add(Bookmark::new(url, "Title").unwrap())
+    }
+    #[test]
+    fn failed_publication_cleans_up_only_its_temporary_file() {
+        let store = store();
+        let path = store.path.as_ref().unwrap();
+        let dir = path.parent().unwrap();
+        let lock = STORE.lock(dir).unwrap();
+        fs::write(path, b"prior").unwrap();
+        let result = lock.publish(path, |file| {
+            std::io::Write::write_all(file, b"partial")?;
+            Err("fixture error".into())
+        });
+        assert_eq!(result.unwrap_err(), "Cannot save bookmarks: fixture error");
+        assert_eq!(fs::read(path).unwrap(), b"prior");
+        fs::remove_file(path).unwrap();
+        fs::create_dir(path).unwrap();
+        assert!(lock.save_json(path, &0).is_err());
+        assert!(path.is_dir());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+        drop(lock);
+        fs::remove_dir(path).unwrap();
+        store.apply(&add("https://example.com/")).unwrap();
+        assert_eq!(store.load().unwrap().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn saves_reloads_deduplicates_merges_and_removes() {
@@ -205,7 +204,7 @@ mod tests {
     fn lock_contention_does_not_overwrite() {
         let store = store();
         let path = store.path.as_ref().unwrap();
-        let lock = OpenOptions::new()
+        let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)

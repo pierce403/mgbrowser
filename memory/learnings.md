@@ -383,3 +383,6 @@
 - A history entry count alone cannot guarantee reload. Check the
   serialized byte limit with escaped strings, commas and the final
   newline, then visit a page and reopen the saved profile.
+- Test store cleanup after both a partial write and a failed
+  rename. Check the old destination, the temporary file, and a
+  fresh edit after releasing the lock.

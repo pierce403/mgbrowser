@@ -5,20 +5,15 @@
 //! rename with `sync_all`, and a strict `<= 512 KiB` total file size cap.
 
 use crate::store_file::StoreFile;
-use std::{
-    collections::BTreeMap,
-    fs::{self, OpenOptions},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{collections::BTreeMap, fs, io::Write, path::PathBuf};
 
 pub const MAX_LOCAL_STORAGE_FILE_BYTES: usize = 512 * 1024;
 const MAX_ORIGINS: usize = 256;
-static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
-const STORE: StoreFile = StoreFile {
+static STORE: StoreFile = StoreFile {
+    temp_prefix: ".local-storage",
+    open_flags: libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    serial: std::sync::atomic::AtomicU64::new(0),
     name: "localStorage",
     max_bytes: MAX_LOCAL_STORAGE_FILE_BYTES as u64,
     not_regular: "localStorage must be a regular file",
@@ -81,7 +76,7 @@ impl LocalStorageStore {
         {
             return Err("Cannot replace non-regular localStorage file".into());
         }
-        let _lock = STORE.lock(parent)?;
+        let lock = STORE.lock(parent)?;
         let mut origins: BTreeMap<String, Vec<(String, String)>> = snapshot
             .iter()
             .filter(|(_, items)| !items.is_empty())
@@ -105,29 +100,10 @@ impl LocalStorageStore {
                 return Err("localStorage snapshot exceeds 512 KiB".into());
             }
         }
-        let temporary = parent.join(format!(
-            ".local-storage-{}-{}.tmp",
-            std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&temporary)
-            .map_err(|e| format!("Cannot save localStorage: {e}"))?;
-        let result = (|| -> Result<(), std::io::Error> {
+        lock.publish(path, |file| {
             file.write_all(&encoded)?;
-            file.sync_all()?;
-            fs::rename(&temporary, path)?;
             Ok(())
-        })();
-        if let Err(error) = result {
-            let _ = fs::remove_file(&temporary);
-            return Err(format!("Cannot save localStorage: {error}"));
-        }
-        Ok(())
+        })
     }
 
     pub fn clear_file(&self) -> Result<(), String> {
@@ -158,7 +134,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "mg-local-storage-{}-{}",
             std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+            STORE.next_id()
         ));
         let path = dir.join("mgbrowser/local_storage.json");
         (dir, LocalStorageStore::at_path(path))

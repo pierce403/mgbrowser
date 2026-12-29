@@ -6,21 +6,17 @@
 
 use crate::store_file::StoreFile;
 use mg_chassis::SessionTab;
-use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{fs, path::PathBuf};
 
 pub const MAX_SESSION_TABS: usize = 16;
 const MAX_SESSION_BYTES: u64 = 256 * 1024;
 const MAX_URL_BYTES: usize = 8191;
 const MAX_TITLE_BYTES: usize = 512;
-static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
-const STORE: StoreFile = StoreFile {
+static STORE: StoreFile = StoreFile {
+    temp_prefix: ".session",
+    open_flags: libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    serial: std::sync::atomic::AtomicU64::new(0),
     name: "session",
     max_bytes: MAX_SESSION_BYTES,
     not_regular: "Session must be a regular file",
@@ -121,7 +117,7 @@ impl SessionStore {
         {
             return Err("Cannot replace non-regular session file".into());
         }
-        let _lock = STORE.lock(parent)?;
+        let lock = STORE.lock(parent)?;
         let sanitized: Vec<SessionTab> = tabs
             .iter()
             .filter_map(|t| sanitize_session_tab(&t.url, &t.title))
@@ -137,29 +133,7 @@ impl SessionStore {
                 })
                 .collect(),
         };
-        let temporary = parent.join(format!(
-            ".session-{}-{}.tmp",
-            std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&temporary)
-            .map_err(|e| format!("Cannot save session: {e}"))?;
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            serde_json::to_writer(&mut file, &stored)?;
-            file.write_all(b"\n")?;
-            file.sync_all()?;
-            fs::rename(&temporary, path)?;
-            Ok(())
-        })();
-        if let Err(error) = result {
-            let _ = fs::remove_file(&temporary);
-            return Err(format!("Cannot save session: {error}"));
-        }
+        lock.save_json(path, &stored)?;
         Ok(sanitized)
     }
 
@@ -177,7 +151,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "mg-session-{}-{}",
             std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+            STORE.next_id()
         ));
         let path = dir.join("mgbrowser/session.json");
         (dir, SessionStore::at_path(path))

@@ -1,13 +1,14 @@
-//! Bounded reads and single-writer locks for the desktop's JSON stores.
-//! Each store owns its schema, update rules and publication under the lock.
+//! Bounded reads and atomic publication for the desktop's JSON stores.
+//! Each store owns its schema and update rules.
 use std::{
     fs::{self, File, OpenOptions},
-    io::Read,
+    io::{Read, Write},
     os::{
         fd::AsRawFd,
         unix::fs::{DirBuilderExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub(super) fn user_path(name: &str) -> Option<PathBuf> {
@@ -24,6 +25,9 @@ pub(super) fn user_path(name: &str) -> Option<PathBuf> {
 }
 
 pub(super) struct StoreFile {
+    pub temp_prefix: &'static str,
+    pub open_flags: i32,
+    pub serial: AtomicU64,
     pub name: &'static str,
     pub max_bytes: u64,
     pub not_regular: &'static str,
@@ -34,6 +38,10 @@ pub(super) struct StoreFile {
 }
 
 impl StoreFile {
+    pub fn next_id(&self) -> u64 {
+        self.serial.fetch_add(1, Ordering::Relaxed)
+    }
+
     pub fn read<T: serde::de::DeserializeOwned>(&self, path: &Path) -> Result<Option<T>, String> {
         if let Ok(meta) = fs::symlink_metadata(path)
             && !meta.is_file()
@@ -64,7 +72,7 @@ impl StoreFile {
             .map_err(|_| format!("Invalid {} JSON; existing file preserved", self.name))
     }
 
-    pub fn lock(&self, parent: &Path) -> Result<StoreLock, String> {
+    pub fn lock(&self, parent: &Path) -> Result<StoreLock<'_>, String> {
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
@@ -81,7 +89,10 @@ impl StoreFile {
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(self.busy.into());
         }
-        Ok(StoreLock(lock))
+        Ok(StoreLock {
+            file: lock,
+            store: self,
+        })
     }
 
     pub fn ensure_private_parent(&self, parent: &Path) -> Result<(), String> {
@@ -119,20 +130,64 @@ impl StoreFile {
 }
 
 #[must_use]
-pub(super) struct StoreLock(File);
+pub(super) struct StoreLock<'a> {
+    file: File,
+    store: &'a StoreFile,
+}
 
-impl Drop for StoreLock {
+impl StoreLock<'_> {
+    pub fn save_json(&self, path: &Path, value: &impl serde::Serialize) -> Result<(), String> {
+        self.publish(path, |file| {
+            serde_json::to_writer(&mut *file, value)?;
+            file.write_all(b"\n")?;
+            Ok(())
+        })
+    }
+
+    pub fn publish(
+        &self,
+        path: &Path,
+        write: impl FnOnce(&mut File) -> Result<(), Box<dyn std::error::Error>>,
+    ) -> Result<(), String> {
+        let store = self.store;
+        let temporary = path.with_file_name(format!(
+            "{}-{}-{}.tmp",
+            store.temp_prefix,
+            std::process::id(),
+            store.next_id()
+        ));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(store.open_flags)
+            .open(&temporary)
+            .map_err(|e| format!("Cannot save {}: {e}", store.name))?;
+        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+            write(&mut file)?;
+            file.sync_all()?;
+            fs::rename(&temporary, path)?;
+            Ok(())
+        })();
+        result.map_err(|error| {
+            let _ = fs::remove_file(&temporary);
+            format!("Cannot save {}: {error}", store.name)
+        })
+    }
+}
+
+impl Drop for StoreLock<'_> {
     fn drop(&mut self) {
         // A child can still hold a duplicate after this file closes.
         // SAFETY: this guard owns a live, exclusively locked descriptor.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
     }
 }
 
 #[cfg(test)]
-impl StoreLock {
+impl StoreLock<'_> {
     pub fn duplicate(&self) -> File {
-        self.0.try_clone().unwrap()
+        self.file.try_clone().unwrap()
     }
 }
 
