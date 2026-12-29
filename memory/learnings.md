@@ -377,3 +377,6 @@
 - Before using an inline flex item to set the line font metrics,
   check replaced controls, collapsed items and empty groups beside
   other boxes. Verify the following block even if the flex box fits.
+- To distinguish a JSON size error from a parse error, pad an
+  otherwise valid versioned file with spaces to the exact limit.
+  Repeat with one more space and compare the saved bytes.

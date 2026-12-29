@@ -4,15 +4,13 @@
 //! permissions, exclusive `.local_storage.lock` (`flock`), atomic temp-file
 //! rename with `sync_all`, and a strict `<= 512 KiB` total file size cap.
 
+use crate::store_file::StoreFile;
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{DirBuilderExt, OpenOptionsExt},
-    },
-    path::{Path, PathBuf},
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -20,14 +18,15 @@ pub const MAX_LOCAL_STORAGE_FILE_BYTES: usize = 512 * 1024;
 const MAX_ORIGINS: usize = 256;
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
-struct StorageLock(std::fs::File);
-
-impl Drop for StorageLock {
-    fn drop(&mut self) {
-        // SAFETY: this guard owns a live, exclusively locked descriptor.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
-    }
-}
+const STORE: StoreFile = StoreFile {
+    name: "localStorage",
+    max_bytes: MAX_LOCAL_STORAGE_FILE_BYTES as u64,
+    not_regular: "localStorage must be a regular file",
+    too_large: "localStorage exceeds 512 KiB; existing file preserved",
+    lock_name: ".local_storage.lock",
+    invalid_lock: "localStorage lock must be a regular file",
+    busy: "localStorage is busy in another window",
+};
 
 pub struct LocalStorageStore {
     path: Option<PathBuf>,
@@ -42,17 +41,8 @@ struct Stored {
 
 impl LocalStorageStore {
     pub fn user() -> Self {
-        let root = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join(".config"))
-            });
         Self {
-            path: root.map(|p| p.join("mgbrowser/local_storage.json")),
+            path: crate::store_file::user_path("local_storage.json"),
         }
     }
 
@@ -62,65 +52,14 @@ impl LocalStorageStore {
         }
     }
 
-    fn ensure_private_parent(parent: &Path) -> Result<(), String> {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true).mode(0o700);
-        builder
-            .create(parent)
-            .map_err(|e| format!("Cannot create localStorage directory: {e}"))
-    }
-
-    fn acquire_lock(parent: &Path) -> Result<StorageLock, String> {
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(parent.join(".local_storage.lock"))
-            .map_err(|e| format!("Cannot lock localStorage: {e}"))?;
-        if !lock.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("localStorage lock must be a regular file".into());
-        }
-        // SAFETY: the live file owns this descriptor.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err("localStorage is busy in another window".into());
-        }
-        Ok(StorageLock(lock))
-    }
-
     pub fn load(&self) -> Result<BTreeMap<String, Vec<(String, String)>>, String> {
         let path = self
             .path
             .as_ref()
             .ok_or("No absolute HOME or XDG_CONFIG_HOME; localStorage cannot be loaded")?;
-        if let Ok(meta) = fs::symlink_metadata(path)
-            && !meta.is_file()
-        {
-            return Err("localStorage must be a regular file".into());
-        }
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-        {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-            Err(e) => return Err(format!("Cannot read localStorage: {e}")),
+        let Some(stored) = STORE.read::<Stored>(path)? else {
+            return Ok(Default::default());
         };
-        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("localStorage must be a regular file".into());
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_LOCAL_STORAGE_FILE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() > MAX_LOCAL_STORAGE_FILE_BYTES {
-            return Err("localStorage exceeds 512 KiB; existing file preserved".into());
-        }
-        let stored: Stored = serde_json::from_slice(&bytes)
-            .map_err(|_| "Invalid localStorage JSON; existing file preserved")?;
         if stored.version != 1 || stored.origins.len() > MAX_ORIGINS {
             return Err("Unsupported localStorage version or too many origins".into());
         }
@@ -136,13 +75,13 @@ impl LocalStorageStore {
             .as_ref()
             .ok_or("No absolute HOME or XDG_CONFIG_HOME; localStorage cannot be saved")?;
         let parent = path.parent().ok_or("Invalid localStorage path")?;
-        Self::ensure_private_parent(parent)?;
+        STORE.ensure_private_parent(parent)?;
         if let Ok(meta) = fs::symlink_metadata(path)
             && !meta.is_file()
         {
             return Err("Cannot replace non-regular localStorage file".into());
         }
-        let _lock = Self::acquire_lock(parent)?;
+        let _lock = STORE.lock(parent)?;
         let mut origins: BTreeMap<String, Vec<(String, String)>> = snapshot
             .iter()
             .filter(|(_, items)| !items.is_empty())
@@ -192,27 +131,7 @@ impl LocalStorageStore {
     }
 
     pub fn clear_file(&self) -> Result<(), String> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        if let Ok(meta) = fs::symlink_metadata(path) {
-            if !meta.is_file() {
-                return Err("Refusing to remove non-regular localStorage entry".into());
-            }
-        } else {
-            return Ok(());
-        }
-        if let Some(parent) = path.parent()
-            && parent.exists()
-        {
-            let _lock = Self::acquire_lock(parent)?;
-            match fs::remove_file(path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("Cannot clear localStorage: {e}")),
-            }
-        }
-        Ok(())
+        STORE.clear(self.path.as_deref())
     }
 }
 
@@ -296,5 +215,20 @@ mod tests {
         assert!(arc_store.save_snapshot(&reloaded).is_err());
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn store_read_limit() {
+        let (dir, store) = scratch_store();
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("mgbrowser")).unwrap();
+        crate::store_file::check_read_limit(
+            store.path.as_ref().unwrap(),
+            r#"{"version":1,"origins":{}}"#,
+            512 * 1024,
+            "localStorage exceeds 512 KiB; existing file preserved",
+            || store.load(),
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }
