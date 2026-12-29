@@ -1291,6 +1291,71 @@ fn row_cross_size_reaches_min_content_queries_with_percentage_height() {
 }
 
 #[test]
+fn stretched_flex_items_reserve_padding_and_border_before_placement() {
+    // The available cross size is no larger than the margins. In RTL
+    // columns the right edge must stay fixed as the border box grows.
+    for (flow, size, sizing, limit, expected) in [
+        ("column", "height:30px", "content-box", "", (66, 81, 16, 44)),
+        (
+            "column",
+            "height:30px",
+            "border-box",
+            "min-width:0",
+            (66, 81, 16, 30),
+        ),
+        (
+            "column",
+            "height:30px",
+            "content-box",
+            "min-width:8px",
+            (58, 81, 24, 44),
+        ),
+        ("row", "width:30px", "content-box", "", (132, 81, 46, 14)),
+        (
+            "row",
+            "width:30px",
+            "border-box",
+            "max-height:2px",
+            (148, 81, 30, 14),
+        ),
+        (
+            "row",
+            "width:30px",
+            "content-box",
+            "min-height:8px",
+            (132, 81, 46, 22),
+        ),
+    ] {
+        let bounds = if flow == "column" {
+            "width:4px;height:100px"
+        } else {
+            "width:100px;height:4px"
+        };
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='display:flex;flex-direction:{flow};align-items:stretch;\
+                 direction:rtl;{bounds};margin:80px'>\
+                 <a id=a href=/a style='flex:none;box-sizing:{sizing};{size};{limit};\
+                 margin:1px 2px 3px 4px;padding:5px 6px;border:2px solid;background:green'></a></section>"
+            ),
+            360,
+            300,
+        );
+        let a = box_of(&doc, &frame, "#a");
+        assert_eq!(
+            (a.x, a.y, a.width, a.height),
+            expected,
+            "{flow} {sizing} {limit}"
+        );
+        assert!(frame.hits.iter().any(|h| (h.x, h.y, h.w, h.h) == expected));
+        assert_eq!(
+            pixel(&frame, a.x as u32 + 3, a.y as u32 + 3) & 0xffffff,
+            0x008000
+        );
+    }
+}
+
+#[test]
 fn row_cross_size_reaches_percentage_canvas_in_stretched_auto_item() {
     for (attr, expected) in [
         ("", 120),

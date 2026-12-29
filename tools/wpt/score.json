@@ -3,8 +3,8 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 249,
-    "PASS": 700,
+    "FAIL": 248,
+    "PASS": 701,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
@@ -1603,7 +1603,7 @@
       "test": "css/css-flexbox/flexbox-align-self-vert-rtl-003.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-vert-rtl-004.xhtml"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "4be22bff3d64cd59da162f6532eaca578574fc9cf0d2dbf136cd22f1d0c9d9fa",
+  "source_sha256": "2570f26b62de019cc021a7a59335d8faf0e97e82aa821a38ddd3da77791914b0",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

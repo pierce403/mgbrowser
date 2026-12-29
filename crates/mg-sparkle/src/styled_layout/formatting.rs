@@ -17,6 +17,7 @@ use taffy::{
     RunMode, SizingMode, TraversePartialTree, compute_cached_layout, compute_flexbox_layout,
     compute_grid_layout, compute_leaf_layout,
     geometry::{Line, Size},
+    style::CoreStyle,
 };
 
 mod column_baseline;
@@ -826,8 +827,11 @@ fn run_inner<const EMIT: bool>(
             adapter.layout.fail(node, reason);
             return None;
         }
-        if flex && row && single_line && matches!(adapter.slots[index].kind, Kind::Element) {
-            adapter.measure_row_item(index, width)?;
+        if flex && single_line && matches!(adapter.slots[index].kind, Kind::Element) {
+            if row {
+                adapter.measure_row_item(index, width)?;
+            }
+            adapter.reserve_stretch_edges(index, row);
         }
     }
     let column_baseline = adapter.prepare_column_baseline(height)?;
@@ -1227,6 +1231,60 @@ impl Adapter<'_, '_, '_> {
             height = Length::Px((h - m[0] - m[2] - edges).max(0.));
         }
         super::ContentHeight::resolve(s, p, parent, height)
+    }
+
+    // A stretched cross size cannot go below the border and padding,
+    // even when margins alone exceed the line. Supply that minimum
+    // in the item's sizing box before Taffy positions it.
+    fn reserve_stretch_edges(&mut self, index: usize, row: bool) {
+        let node = self.slots[index].node;
+        let s = &self.layout.styles[node];
+        let parent = &self.layout.styles[self.slots[0].node];
+        let i = usize::from(!row);
+        if !matches!(
+            item_alignment(parent, s).keyword,
+            AlignKeyword::Normal | AlignKeyword::Stretch
+        ) || s.margin[i] == Length::Auto
+            || s.margin[i + 2] == Length::Auto
+        {
+            return;
+        }
+        let Some(width) = self.parent_size.0 else {
+            return;
+        };
+        let size = self.view(index).size();
+        let m = &mut self.slots[index].measured;
+        let (cross, minimum, measured, basis) = if row {
+            (
+                size.height,
+                s.min_height,
+                &mut m.min_height,
+                self.parent_size.1,
+            )
+        } else {
+            (
+                size.width,
+                s.min_width,
+                &mut m.min_width,
+                self.parent_size.0,
+            )
+        };
+        if !cross.is_auto() || measured.is_some() {
+            return;
+        }
+        let floor = if s.layout.box_sizing == BoxSizing::BorderBox {
+            let p = self.layout.edges(node, width).1;
+            p[i] + p[i + 2]
+        } else {
+            0.
+        };
+        if minimum == Length::Auto
+            || basis
+                .and_then(|value| minimum.resolve(value))
+                .is_some_and(|v| v < floor)
+        {
+            *measured = Some(floor);
+        }
     }
 
     // Flexbox §9.9.3. Taffy's measured path can lose a basis clamp and
