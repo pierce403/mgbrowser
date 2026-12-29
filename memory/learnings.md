@@ -538,3 +538,6 @@
 - Opening a tab can be declined without a native error. Keep
   the saved URL until workspace admission succeeds. Test both
   a full workspace and the next retry after closing a blank tab.
+- Check session restore at capacity, after a partial restore
+  and again after freeing slots. Verify both the URLs opened
+  and the previous-session list shown in each window.

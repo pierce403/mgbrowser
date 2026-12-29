@@ -181,6 +181,21 @@ close an unused blank tab and try again. The failed attempt leaves
 the list intact. Closing a page adds its address to the front of
 the list. Reopening it starts a new navigation.
 
+### Restoring a saved session
+
+Use **Restore session** in the menu or follow the restore link on
+`chrome://newtab`. An idle blank or New Tab page can reopen the first
+saved address. Other saved pages open in new tabs. The desktop
+allows 16 tabs across all its windows.
+
+If there is no room, close an unused tab and choose **Restore
+session** again. The new tab page shows the remaining count.
+This also works if you started the desktop with `--restore-session`
+and explicit URLs that left too little room. The browser keeps
+waiting addresses in memory until you open them, clear browsing
+data or exit. The saved session file continues to track the
+current pages. A failed page load still uses its tab.
+
 ### Downloads in multiple tabs
 
 Open `chrome://downloads` or press Ctrl+J to check saved files.

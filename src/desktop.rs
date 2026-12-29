@@ -601,6 +601,45 @@ impl Desktop {
         Ok(())
     }
 
+    // Only a tab that actually starts reopening consumes a saved entry.
+    // Leave the suffix available in every window if we hit a tab limit.
+    fn restore_session(
+        &mut self,
+        tab: TabId,
+        mut open: impl FnMut(&mut Self, String, bool) -> Result<bool, Box<dyn Error>>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut opened = 0;
+        while let Some(saved) = self.previous_session.get(opened) {
+            let url = saved.url.clone();
+            let page = self.space.get_mut(tab).unwrap();
+            if opened == 0
+                && !page.is_loading()
+                && matches!(page.page_url(), "chrome://newtab" | "about:blank")
+            {
+                page.navigate(url, None, true);
+                if !page.is_loading() {
+                    break;
+                }
+            } else if !open(self, url, opened == 0)? {
+                break;
+            }
+            opened += 1;
+        }
+        self.previous_session.drain(..opened);
+        for (_, page) in self.space.tabs_mut() {
+            page.set_previous_session(self.previous_session.clone());
+        }
+        if self.previous_session.is_empty() {
+            self.notify(format!(
+                "Restored {opened} tab{} from previous session",
+                if opened == 1 { "" } else { "s" }
+            ));
+        } else if self.space.tabs().count() == self.space.limits().tabs {
+            self.notify("Close a tab and choose Restore session again.");
+        }
+        Ok(())
+    }
+
     fn toggle_fullscreen(
         &self,
         window: WindowId,
@@ -2478,44 +2517,9 @@ pub fn run_with_data_dir(
                 && !desktop.previous_session.is_empty()
                 && let Some(location) = desktop.space.location(id)
             {
-                let saved = std::mem::take(&mut desktop.previous_session);
-                for (_, app) in desktop.space.tabs_mut() {
-                    app.set_previous_session(Vec::new());
-                }
-                let replace_current = desktop
-                    .space
-                    .get(id)
-                    .is_some_and(|a| matches!(a.page_url(), "chrome://newtab" | "about:blank"));
-                let mut opened_count = 0usize;
-                let mut iter = saved.into_iter();
-                if replace_current
-                    && let Some(first) = iter.next()
-                    && let Some(app) = desktop.space.get_mut(id)
-                {
-                    app.navigate(first.url, None, true);
-                    opened_count += 1;
-                }
-                for (idx, item) in iter.enumerate() {
-                    if desktop.space.tabs().count() >= Limits::default().tabs {
-                        break;
-                    }
-                    let focus_this = !replace_current && idx == 0;
-                    if desktop.fresh_tab_with_focus(
-                        location.pane,
-                        Some(item.url),
-                        focus_this,
-                        &bookmarks,
-                        &conn,
-                    )? {
-                        opened_count += 1;
-                    }
-                }
-                if opened_count > 0 {
-                    desktop.notify(format!(
-                        "Restored {opened_count} tab{} from previous session",
-                        if opened_count == 1 { "" } else { "s" }
-                    ));
-                }
+                desktop.restore_session(id, |host, url, focus| {
+                    host.fresh_tab_with_focus(location.pane, Some(url), focus, &bookmarks, &conn)
+                })?;
             }
             let hist_changes = desktop.space.get_mut(id).unwrap().take_history_changes();
             if !hist_changes.is_empty() {
@@ -2957,6 +2961,39 @@ mod display_coordinate_tests {
         assert_eq!(result, "Could not clear saved history");
         assert!(desktop.closed_tabs.is_empty());
         assert_eq!(desktop.space.tabs().count(), 2);
+    }
+
+    #[test]
+    fn restore_retries_only_the_unopened_tabs_in_another_window() {
+        let (mut desktop, first, second) = two_windows();
+        for (_, page) in desktop.space.tabs_mut() {
+            page.navigate("chrome://history".into(), None, true);
+        }
+        let saved = ["a", "b", "c"].map(|label| mg_chassis::SessionTab {
+            url: format!("https://example.test/{label}"),
+            title: label.into(),
+        });
+        desktop.previous_session = saved.to_vec();
+        let mut opened = vec![];
+        for (tab, limit) in [(first.tab, 0), (first.tab, 1), (second.tab, 3)] {
+            let start = opened.len();
+            desktop
+                .restore_session(tab, |_, url, focus| {
+                    assert_eq!(focus, opened.len() == start);
+                    if opened.len() == limit {
+                        return Ok(false);
+                    }
+                    opened.push(url);
+                    Ok(true)
+                })
+                .unwrap();
+            assert_eq!(opened.len(), limit);
+            assert_eq!(desktop.previous_session, saved[limit..]);
+            for (_, page) in desktop.space.tabs() {
+                assert_eq!(page.previous_session(), &saved[limit..]);
+            }
+        }
+        assert_eq!(opened, saved.map(|entry| entry.url));
     }
 
     #[test]

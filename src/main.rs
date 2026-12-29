@@ -318,12 +318,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             initial = first.url;
             has_initial_url = true;
         }
-        for tab in iter {
-            if restore_tabs.len() >= 15 {
-                break;
-            }
-            restore_tabs.push(tab.url);
-        }
+        let available = 15 - restore_tabs.len();
+        restore_tabs.extend(iter.by_ref().take(available).map(|tab| tab.url));
+        previous_session.extend(iter);
     }
     // Test journeys/CDP are deterministic and never initiate unattended updates.
     if journey.query.is_some() || debug_port.is_some() || automation_mode {
