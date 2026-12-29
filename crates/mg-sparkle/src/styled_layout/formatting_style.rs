@@ -383,55 +383,6 @@ impl<'a> StyleView<'a> {
             }
         }
         if let Some(grid) = &l.grid {
-            let validate_track = |track: &mg::TrackSize| -> Result<(), &'static str> {
-                match *track {
-                    mg::TrackSize::FitContent(len) => {
-                        if !finite_length(len) || matches!(len, mg::Length::Auto) {
-                            return Err("invalid grid fit-content track length");
-                        }
-                    }
-                    mg::TrackSize::Breadth(breadth) => {
-                        let (min, max) = match breadth {
-                            mg::TrackBreadth::Fr(v) => {
-                                (mg::TrackBreadth::Auto, mg::TrackBreadth::Fr(v))
-                            }
-                            v => (v, v),
-                        };
-                        for b in [min, max] {
-                            match b {
-                                mg::TrackBreadth::Fr(v) if !v.is_finite() || v < 0. => {
-                                    return Err("invalid grid fraction");
-                                }
-                                mg::TrackBreadth::Length(v)
-                                    if !finite_length(v) || matches!(v, mg::Length::Auto) =>
-                                {
-                                    return Err("invalid grid track length");
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    mg::TrackSize::MinMax(min, max) => {
-                        if matches!(min, mg::TrackBreadth::Fr(_)) {
-                            return Err("flexible grid minimum is invalid");
-                        }
-                        for b in [min, max] {
-                            match b {
-                                mg::TrackBreadth::Fr(v) if !v.is_finite() || v < 0. => {
-                                    return Err("invalid grid fraction");
-                                }
-                                mg::TrackBreadth::Length(v)
-                                    if !finite_length(v) || matches!(v, mg::Length::Auto) =>
-                                {
-                                    return Err("invalid grid track length");
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-                Ok(())
-            };
             for tracks in [
                 &grid.template_rows,
                 &grid.template_columns,
@@ -1005,6 +956,27 @@ impl FlexboxItemStyle for StyleView<'_> {
     }
 }
 
+fn validate_track(track: &mg::TrackSize) -> Result<(), &'static str> {
+    use mg::TrackBreadth::{Fr, Length};
+    use mg::TrackSize::{Breadth, FitContent, MinMax};
+    let valid = |len| !matches!(len, mg::Length::Auto) && finite_length(len);
+    let breadth = |value| match value {
+        Fr(v) if !v.is_finite() || v < 0. => Err("invalid grid fraction"),
+        Length(len) if !valid(len) => Err("invalid grid track length"),
+        _ => Ok(()),
+    };
+    match *track {
+        FitContent(len) if !valid(len) => Err("invalid grid fit-content track length"),
+        FitContent(_) => Ok(()),
+        Breadth(value) => breadth(value),
+        MinMax(Fr(_), _) => Err("flexible grid minimum is invalid"),
+        MinMax(min, max) => {
+            breadth(min)?;
+            breadth(max)
+        }
+    }
+}
+
 fn min_track(value: &mg::TrackBreadth, basis: Option<f32>) -> MinTrackSizingFunction {
     match value {
         mg::TrackBreadth::Auto => MinTrackSizingFunction::auto(),
@@ -1521,6 +1493,34 @@ mod tests {
         let fr = track(&mg::TrackSize::Breadth(mg::TrackBreadth::Fr(2.)), None);
         assert_eq!(fr.min, MinTrackSizingFunction::auto());
         assert_eq!(fr.max, MaxTrackSizingFunction::fr(2.));
+    }
+
+    #[test]
+    fn grid_track_validation_keeps_fractions_out_of_minima() {
+        use mg::TrackBreadth::{Auto, Fr, Length};
+        use mg::TrackSize::{Breadth, FitContent, MinMax};
+        let mut s = computed("display:grid;grid-auto-columns:1fr");
+        let mut check = |track| {
+            s.layout.grid.as_mut().unwrap().auto_columns[0] = track;
+            StyleView::item(&s, None).validate()
+        };
+        assert_eq!(check(Breadth(Fr(0.))), Ok(()));
+        assert_eq!(check(MinMax(Auto, Fr(2.))), Ok(()));
+        assert_eq!(
+            check(MinMax(Fr(1.), Auto)),
+            Err("flexible grid minimum is invalid")
+        );
+        let bad = Err("invalid grid fraction");
+        assert_eq!(check(Breadth(Fr(-1.))), bad);
+        assert_eq!(check(MinMax(Auto, Fr(f32::NAN))), bad);
+        assert_eq!(
+            check(MinMax(Length(mg::Length::Auto), Fr(-1.))),
+            Err("invalid grid track length")
+        );
+        assert_eq!(
+            check(FitContent(mg::Length::Px(f32::INFINITY))),
+            Err("invalid grid fit-content track length")
+        );
     }
 
     #[test]
