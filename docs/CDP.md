@@ -54,8 +54,15 @@ own Browser and script service. Extra contexts/windows/geometry/background
 options reject. Closure removes only the named tab and completes ordinary
 teardown before replying; closing the last native tab explicitly rejects in
 this subset. Activation selects the real tab/pane/window and requests X11
-raising/input focus, subject to desktop window-manager policy. It does not
-implement the separate `Page.bringToFront` command or general Playwright support.
+raising/input focus, subject to desktop window-manager policy.
+
+`Page.bringToFront` requests the same activation using the page bound to
+its direct connection or attached session. It takes no parameters. A
+browser connection without a page session cannot choose a tab this way.
+Closing the target or detaching the session invalidates the route.
+The response waits for the host to finish. An embedding without a target
+host reports an error. Headless mode checks the live target and has no
+native window to raise.
 
 Embedding hosts call `BrowserCdp::tick_pages(&mut [(&str, &mut Browser)])` with
 all live tabs, not just visible panes. It returns an error before processing

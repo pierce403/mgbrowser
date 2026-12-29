@@ -516,3 +516,6 @@
 - Keep the executable path and Cargo profile with Playwright results.
   An installed package, a local release and a debug build can have
   different outcomes on the same fixture under the same CPU limit.
+- A CDP screenshot can come from an inactive tab. To test tab
+  activation, also compare native pixels and title against the
+  requested page and check which window received input focus.

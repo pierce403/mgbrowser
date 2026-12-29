@@ -1907,6 +1907,11 @@ F-003 and F-004 initially; broader browser capabilities for eventual full protoc
 
 Opt-in local CDP controls the actual native browser. The subset covers discovery, stable per-tab targets, flattened sessions, navigation, actual DOM inspection/selectors, editable controls, mouse/keyboard input, and PNG viewport screenshots. Native tab moves retain target identity; closed targets reject requests. v0.9.21 ships native-host-backed creation/activation/closure under docs/TARGET_LIFECYCLE.md, with exact-source CI, public install/update and the actual public native/CDP proof verified in the 2026-10-26 log. F-024 covers the later pinned auto-attachment client. docs/CDP.md and docs/cdp-protocol.json describe the implemented contract, limitations and roadmap toward full protocol support. No production, full Chrome, DevTools frontend or Puppeteer compatibility claim.
 
+`Page.bringToFront` uses the direct or attached page's tab identity and
+waits for the host to complete activation. A native host selects the tab
+and requests window focus. An embedding without activation support
+reports an error.
+
 Desktop viewport overrides belong to a single target and restore
 the original surface on clear. A host resize takes precedence. The
 supplemental launch test compares the actual PNG, CSS dimensions

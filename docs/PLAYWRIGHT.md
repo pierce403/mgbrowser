@@ -104,6 +104,15 @@ supported parameters and screenshot clipping. The launch test uses the
 ordinary pipe defaults. The separate HTTP and WebSocket fixture above
 keeps page scripts disabled.
 
+## Selecting a native tab
+
+On a desktop connection, `await page.bringToFront()` selects the tab
+belonging to that page. It preserves the other page and its session.
+To verify activation, switch between two pages with distinct titles and
+visible content. Check the native window title, input focus and page
+pixels after each switch. A screenshot from a background page can still
+show its content. Desktop policy can restrict window raising and focus.
+
 ## Download cancellation
 
 The pipe launch suite also opens an isolated profile with no download

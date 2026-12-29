@@ -22,7 +22,7 @@ pub struct DownloadBehaviorConfig {
     pub events_enabled: bool,
 }
 
-/// A validated browser-root mutation for the native owner of the live pages.
+/// A validated mutation for the native owner of the live pages.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TargetAction {
     Create { url: String },
@@ -1247,32 +1247,7 @@ impl BrowserCdp {
         if target_mutation(method) {
             let action =
                 self.validate_target_action(pages, &route, command.browser, method, &params);
-            match action {
-                Err(error) => self.reply(&route, id, Err(error)),
-                Ok(_) if !target_host => self.reply(
-                    &route,
-                    id,
-                    Err(failed(
-                        "Native target mutation host is unavailable in this embedding",
-                    )),
-                ),
-                Ok(_) if self.target_request.is_some() => self.reply(
-                    &route,
-                    id,
-                    Err(failed("Native target mutation is already pending")),
-                ),
-                Ok((action, browser_context_id)) => {
-                    self.target_request = Some(PendingTarget {
-                        action,
-                        ticket: Arc::new(()),
-                        handed: false,
-                        route,
-                        id,
-                        before: pages.iter().map(|(id, _)| (*id).to_owned()).collect(),
-                        browser_context_id,
-                    })
-                }
-            }
+            self.queue_target_request(pages, route, id, target_host, action);
             return;
         }
         if method == "Browser.getVersion" {
@@ -1636,6 +1611,12 @@ impl BrowserCdp {
             self.reply(&route, id, Err(failed("Unknown or closed target")));
             return;
         };
+        if method == "Page.bringToFront" {
+            // The page route, never a caller-supplied targetId, selects the tab.
+            let action = keys(&params, &[]).map(|()| (TargetAction::Activate { target }, None));
+            self.queue_target_request(pages, route, id, target_host, action);
+            return;
+        }
         if runtime::recognizes(method)
             || method == "Page.createIsolatedWorld"
             || method == "DOM.resolveNode"
@@ -1797,6 +1778,42 @@ impl BrowserCdp {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    fn queue_target_request(
+        &mut self,
+        pages: &[(&str, &mut App)],
+        route: Route,
+        id: Value,
+        target_host: bool,
+        action: Result<(TargetAction, Option<String>), (i32, String)>,
+    ) {
+        match action {
+            Err(error) => self.reply(&route, id, Err(error)),
+            Ok(_) if !target_host => self.reply(
+                &route,
+                id,
+                Err(failed(
+                    "Native target mutation host is unavailable in this embedding",
+                )),
+            ),
+            Ok(_) if self.target_request.is_some() => self.reply(
+                &route,
+                id,
+                Err(failed("Native target mutation is already pending")),
+            ),
+            Ok((action, browser_context_id)) => {
+                self.target_request = Some(PendingTarget {
+                    action,
+                    ticket: Arc::new(()),
+                    handed: false,
+                    route,
+                    id,
+                    before: pages.iter().map(|(id, _)| (*id).to_owned()).collect(),
+                    browser_context_id,
+                })
             }
         }
     }
@@ -2117,7 +2134,9 @@ impl BrowserCdp {
             }
             "Page.bringToFront" => {
                 keys(p, &[])?;
-                Ok(json!({}))
+                Err(failed(
+                    "Native target activation host is unavailable in this embedding",
+                ))
             }
             "Page.setBypassCSP" => {
                 keys(p, &["enabled"])?;
@@ -3593,6 +3612,94 @@ mod tests {
             json!({"id":1,"result":{"targetId":"page-7"}})
         );
         assert_eq!(cdp.live_targets, ["page-1", "page-7"]);
+    }
+
+    #[test]
+    fn target_host_bring_to_front_activates_only_the_routed_page() {
+        let (mut a, mut b) = (fixture(), fixture());
+        let mut pages = [("page-1", &mut a), ("page-7", &mut b)];
+        let mut cdp = BrowserCdp::bind(0).unwrap();
+        cdp.tick_pages(&mut pages).unwrap();
+        let mut root = wire(&cdp, "/devtools/browser/browser-1");
+        let client = cdp.server.client_ids()[0];
+        let method = "Page.bringToFront";
+        target_command(
+            &mut cdp,
+            &mut pages,
+            client,
+            1,
+            method,
+            json!({}),
+            true,
+            None,
+        );
+        assert_eq!(target_reply(&mut root)["error"]["code"], -32000);
+        let response = rpc_pages(
+            &mut cdp,
+            &mut pages,
+            &mut root,
+            2,
+            "Target.attachToTarget",
+            json!({"targetId":"page-7","flatten":true}),
+            None,
+        );
+        let sid = response["result"]["sessionId"].as_str().unwrap();
+        let mut direct = wire(&cdp, "/devtools/page/page-1");
+        let page = cdp.server.page_clients()[0].0;
+        for (socket, id, session, expected) in [
+            (&mut root, client, Some(sid), "page-7"),
+            (&mut direct, page, None, "page-1"),
+        ] {
+            let browser = session.is_some();
+            let reply = rpc_pages(&mut cdp, &mut pages, socket, 3, method, json!({}), session);
+            assert_eq!(reply["error"]["code"], -32000, "{reply}");
+            assert!(reply["error"]["message"].as_str().unwrap().contains("host"));
+            target_command(
+                &mut cdp,
+                &mut pages,
+                id,
+                4,
+                method,
+                json!({"targetId":"page-1"}),
+                browser,
+                session,
+            );
+            assert_eq!(target_reply(socket)["error"]["code"], -32602);
+            assert!(cdp.take_target_request().is_none());
+            target_command(
+                &mut cdp,
+                &mut pages,
+                id,
+                5,
+                method,
+                json!({}),
+                browser,
+                session,
+            );
+            let request = cdp.take_target_request().unwrap();
+            assert_eq!(
+                request.action(),
+                &TargetAction::Activate {
+                    target: expected.into()
+                }
+            );
+            assert!(matches!(socket.read(), Err(tungstenite::Error::Io(_))));
+            let outcome = if browser {
+                Ok(TargetOutcome::Activated)
+            } else {
+                Err("refused".into())
+            };
+            cdp.complete_target_request(request, outcome, &mut pages)
+                .unwrap();
+            let reply = target_reply(socket);
+            assert_eq!(reply["id"], 5);
+            assert_eq!(reply["sessionId"].as_str(), session);
+            if browser {
+                assert_eq!(reply["result"], json!({}));
+            } else {
+                assert_eq!(reply["error"]["code"], -32000);
+            }
+        }
     }
 
     #[test]
