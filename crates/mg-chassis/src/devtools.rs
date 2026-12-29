@@ -4586,37 +4586,30 @@ impl Browser {
             canvas.rect(x + 4, y + 30, 22, 3, palette.accent);
         }
 
-        let tabs_avail = width.saturating_sub(82);
-        let tab_w = (tabs_avail.saturating_sub(10) / 6).clamp(40, 108);
-        let (err_count, warn_count) = self.devtools.console_counts();
-        let elem_lbl = if tab_w >= 64 { "Elements" } else { "Elem" };
-        let cons_lbl = if err_count + warn_count > 0 && tab_w >= 86 {
-            format!("Console ({})", err_count + warn_count)
-        } else if tab_w >= 64 {
-            "Console".into()
-        } else {
-            "Cons".into()
-        };
-        let src_lbl = if tab_w >= 64 { "Sources" } else { "Src" };
-        let net_lbl = if !self.devtools.network.is_empty() && tab_w >= 88 {
-            format!("Network ({})", self.devtools.network.len())
-        } else if tab_w >= 64 {
-            "Network".into()
-        } else {
-            "Net".into()
-        };
-        let perf_lbl = if tab_w >= 84 { "Performance" } else { "Perf" };
-        let app_lbl = if tab_w >= 84 { "Application" } else { "App" };
-
-        let tab_specs = [
-            (elem_lbl, Tab::Elements),
-            (cons_lbl.as_str(), Tab::Console),
-            (src_lbl, Tab::Sources),
-            (net_lbl.as_str(), Tab::Network),
-            (perf_lbl, Tab::Performance),
-            (app_lbl, Tab::Application),
+        // Reserve the picker, both end buttons and all gaps, even
+        // when the right dock is dragged down to 320 logical pixels.
+        let tab_w = (width.saturating_sub(92) / 6).min(108);
+        let (errors, warnings) = self.devtools.console_counts();
+        let tabs = [
+            (Tab::Elements, "Elements", "Elem", 0),
+            (Tab::Console, "Console", "Cons", errors + warnings),
+            (Tab::Sources, "Sources", "Src", 0),
+            (Tab::Network, "Network", "Net", self.devtools.network.len()),
+            (Tab::Performance, "Performance", "Perf", 0),
+            (Tab::Application, "Application", "App", 0),
         ];
-        for (index, (label, tab)) in tab_specs.into_iter().enumerate() {
+        for (index, (tab, name, short, count)) in tabs.into_iter().enumerate() {
+            let room = tab_w.saturating_sub(4) as f32;
+            let counted = (count != 0).then(|| format!("{name} ({count})"));
+            let label = if let Some(value) = &counted
+                && self.fonts.width(value, 13.) <= room
+            {
+                value
+            } else if self.fonts.width(name, 13.) <= room {
+                name
+            } else {
+                short
+            };
             let tx = x + 28 + index as i32 * (tab_w as i32 + 2);
             let active = self.devtools.tab == tab;
             self.inspector_button(
@@ -4667,7 +4660,7 @@ impl Browser {
             1,
             palette.border,
         );
-        self.paint_subtoolbar(canvas, x + 8, sub_y + 2, width.saturating_sub(16), dark);
+        self.paint_subtoolbar(canvas, x + 8, sub_y + 2, width.saturating_sub(16));
 
         // Main panel body
         let body_top = y + 64;
@@ -4994,7 +4987,7 @@ impl Browser {
     }
 
     #[cfg(feature = "chrome")]
-    fn paint_subtoolbar(&mut self, canvas: &mut Canvas, x: i32, y: i32, width: u32, dark: bool) {
+    fn paint_subtoolbar(&mut self, canvas: &mut Canvas, x: i32, y: i32, width: u32) {
         let palette = self.effective_theme().palette();
         match self.devtools.tab {
             Tab::Elements => {
@@ -5070,7 +5063,6 @@ impl Browser {
                         label,
                         Action::DevToolsConsoleFilter(f),
                         self.devtools.console_filter == f,
-                        dark,
                     );
                     cx += pw as i32 + 3;
                 }
@@ -5102,7 +5094,6 @@ impl Browser {
                         pres_lbl,
                         Action::DevToolsConsolePreserve,
                         self.devtools.preserve_log,
-                        dark,
                     );
                 }
                 if copy_w > 0 {
@@ -5117,7 +5108,6 @@ impl Browser {
                             Action::DevToolsConsoleCopyAll
                         },
                         has_sel,
-                        dark,
                     );
                 }
                 if width >= 160 {
@@ -5127,7 +5117,6 @@ impl Browser {
                         "Clear",
                         Action::DevToolsConsoleClear,
                         false,
-                        dark,
                     );
                 }
             }
@@ -5180,7 +5169,6 @@ impl Browser {
                         label,
                         Action::DevToolsNetFilter(f),
                         self.devtools.net_filter == f,
-                        dark,
                     );
                     cx += pw as i32 + 3;
                 }
@@ -5217,7 +5205,6 @@ impl Browser {
                         lbl,
                         Action::DevToolsNetPreserve,
                         self.devtools.net_preserve_log,
-                        dark,
                     );
                 }
                 if nocache_w > 0 {
@@ -5229,7 +5216,6 @@ impl Browser {
                         lbl,
                         Action::DevToolsNetDisableCache,
                         nc,
-                        dark,
                     );
                 }
                 if width >= 160 {
@@ -5239,19 +5225,18 @@ impl Browser {
                         "Clear",
                         Action::DevToolsNetClear,
                         false,
-                        dark,
                     );
                 }
             }
             Tab::Performance => {
-                let rec_w = 108u32.min(width / 2);
+                let reload = "● Reload & Profile";
+                let rec_w = (self.fonts.width(reload, 11.5).ceil() as u32 + 10).min(width / 2);
                 self.pill_button(
                     canvas,
                     (x, y + 1, rec_w, 20),
-                    "● Reload & Profile",
+                    reload,
                     Action::DevToolsPerfReload,
                     false,
-                    dark,
                 );
                 let clear_w = 44u32;
                 self.pill_button(
@@ -5260,7 +5245,6 @@ impl Browser {
                     "Clear",
                     Action::DevToolsPerfClear,
                     false,
-                    dark,
                 );
                 let p = &self.devtools.performance;
                 let load_ms = p.fetch_html_ms
@@ -5286,25 +5270,27 @@ impl Browser {
                 ];
                 let mut cx = x;
                 for (lbl, sec) in secs {
-                    let pw = (self.fonts.width(lbl, 11.5).ceil() as u32 + 14).min(78);
+                    let pw = (self.fonts.width(lbl, 11.5).ceil() as u32 + 6).min(78);
                     self.pill_button(
                         canvas,
                         (cx, y + 1, pw, 20),
                         lbl,
                         Action::DevToolsAppSection(sec),
                         self.devtools.app_section == sec,
-                        dark,
                     );
                     cx += pw as i32 + 4;
                 }
-                if self.devtools.app_section == AppSection::Cookies && width >= 290 {
+                let clear = "Clear Cookies";
+                let cw = (self.fonts.width(clear, 11.5).ceil() as u32 + 6).max(88);
+                if self.devtools.app_section == AppSection::Cookies
+                    && cx + cw as i32 <= x + width as i32
+                {
                     self.pill_button(
                         canvas,
-                        (x + width as i32 - 88, y + 1, 88, 20),
-                        "Clear Cookies",
+                        (x + (width - cw) as i32, y + 1, cw, 20),
+                        clear,
                         Action::DevToolsAppClearCookies,
                         false,
-                        dark,
                     );
                 }
             }
@@ -5411,7 +5397,6 @@ impl Browser {
                 lbl,
                 Action::DevToolsElementsSubTab(sub),
                 self.devtools.elements_subtab == sub,
-                dark,
             );
             sx += sw as i32 + 4;
         }
@@ -5863,7 +5848,6 @@ impl Browser {
                         "Inspect",
                         Action::DevToolsSelectConsoleNode(nid),
                         false,
-                        dark,
                     );
                 }
             }
@@ -6318,7 +6302,6 @@ impl Browser {
                     lbl,
                     Action::DevToolsNetSubTab(st),
                     self.devtools.net_subtab == st,
-                    dark,
                 );
                 sx += sw as i32 + 3;
             }
@@ -6328,7 +6311,6 @@ impl Browser {
                 "×",
                 Action::DevToolsNetSelect(None),
                 false,
-                dark,
             );
             canvas.rect(x, dy + 23, width, 1, palette.border);
 
@@ -6888,6 +6870,27 @@ impl Browser {
     }
 
     #[cfg(feature = "chrome")]
+    fn button_label(
+        &mut self,
+        canvas: &mut Canvas,
+        (x, y, w): (i32, i32, u32),
+        label: &str,
+        size: f32,
+    ) {
+        let text_width = self.fonts.width(label, size).ceil() as u32;
+        let pad = (w.saturating_sub(text_width) / 2).clamp(2, 5);
+        self.inspector_text(
+            canvas,
+            x + pad as i32,
+            y,
+            label,
+            w.saturating_sub(2 * pad),
+            size,
+            self.effective_theme().palette().ink,
+        );
+    }
+
+    #[cfg(feature = "chrome")]
     fn inspector_button(
         &mut self,
         canvas: &mut Canvas,
@@ -6914,15 +6917,7 @@ impl Browser {
             },
         );
         let pad_y = (height.saturating_sub(16) / 2) as i32;
-        self.inspector_text(
-            canvas,
-            x + 6,
-            y + pad_y,
-            label,
-            width.saturating_sub(10),
-            13.,
-            palette.ink,
-        );
+        self.button_label(canvas, (x, y + pad_y, width), label, 13.);
         self.hits.push(Hit {
             x,
             y,
@@ -6940,7 +6935,6 @@ impl Browser {
         label: &str,
         action: Action,
         active: bool,
-        _dark: bool,
     ) {
         let (x, y, width, height) = area;
         let palette = self.effective_theme().palette();
@@ -6958,15 +6952,7 @@ impl Browser {
         if active {
             canvas.rect(x, y + height as i32 - 2, width, 2, palette.accent);
         }
-        self.inspector_text(
-            canvas,
-            x + 6,
-            y + 4,
-            label,
-            width.saturating_sub(10),
-            11.5,
-            palette.ink,
-        );
+        self.button_label(canvas, (x, y + 4, width), label, 11.5);
         self.hits.push(Hit {
             x,
             y,
@@ -7385,6 +7371,32 @@ mod tests {
         app.paint();
         app.devtools.new_navigation();
         assert!(app.devtools.console.is_empty() && app.devtools.network.is_empty());
+    }
+
+    #[cfg(feature = "chrome")]
+    #[test]
+    fn narrow_dock_keeps_application_controls_separate() {
+        let mut app = test_app();
+        app.resize(1100, 600);
+        app.toggle_devtools();
+        app.activate(Action::DevToolsTab(Tab::Application));
+        for w in [320, 321, 329, 332, 484] {
+            app.devtools.custom_side_width = Some(w);
+            app.paint();
+            let x = (app.width - w) as i32;
+            for (y, n) in [(TOP + 12, 9), (TOP + 44, 4)] {
+                let row: Vec<_> = app
+                    .hits
+                    .iter()
+                    .filter(|h| h.x >= x && h.contains(h.x, y))
+                    .collect();
+                assert_eq!(row.len(), n);
+                assert!(
+                    row.windows(2).all(|p| p[0].x + p[0].w as i32 <= p[1].x),
+                    "overlap at width {w}"
+                );
+            }
+        }
     }
 
     #[cfg(feature = "chrome")]

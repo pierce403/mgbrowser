@@ -21,6 +21,12 @@ keeps the selected button. After Escape, Enter activates that same
 button. The active tab stays underlined. The Console and filter
 show a caret only while they take keyboard input.
 
+Drag the right dock's divider to resize it down to 320 logical
+pixels. Narrow tabs use shorter names. Console and Network show
+counts when they fit. Under Application, **Clear Cookies** appears
+on the Cookies tab when it fits beside the section buttons.
+Widen the dock if the button is hidden.
+
 ## Panels
 
 **Elements** shows the selected DOM node, ancestors, attributes, text
@@ -50,6 +56,7 @@ Run the dialog input tests and the native fixture on the selected build.
 
 ```sh
 cargo test --locked -p mg-browser --test devtools_dialog
+cargo test --locked -p mg-chassis --lib narrow_dock_keeps_application_controls_separate
 cargo build --locked --example inspector_smoke
 bash tools/inspector-smoke.sh /absolute/path/to/packaged/mgbrowser
 ```

@@ -536,6 +536,8 @@ and explicit truncation. Dialogs take keyboard and wheel input away
 from the panel beneath them. Keep the Inspector's keyboard selection
 when a dialog or context menu is dismissed. Suppress the editor caret
 and toolbar focus outline while the covering surface takes input.
+Keep the Application tab separate from the dock button and the
+Resources control separate from Clear Cookies at minimum dock width.
 See [Inspector](docs/INSPECTOR.md) for diagnostic scope and native acceptance,
 and [desktop controls](docs/RUNNING.md) for dialog and picker focus.
 

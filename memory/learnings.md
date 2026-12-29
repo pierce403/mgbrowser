@@ -506,3 +506,8 @@
 - When sharing successful DOM checks, compare the exact output
   selector and navigation target alongside the raw source. The
   bound callback writes to a separate element.
+- Test Inspector target rectangles at the minimum dragged width.
+  At 320 logical pixels a tab can overlap the dock button even
+  when its text fits. Check labels with the same font and size
+  used to paint each row. Keep live frame timings out of static
+  pixel comparisons.
