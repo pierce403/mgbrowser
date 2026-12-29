@@ -40,8 +40,9 @@ Window creation failure and canceled drags cannot lose
 a tab. Closing a tab invalidates stale loading results and cancels/reaps its
 script child; existing HTTP threads finish under bounded transport timeouts,
 not immediate socket cancellation. Other tabs survive.
-Restart reopens committed URLs with fresh sessions in one window, explicitly
-discarding pane placement, unsaved forms, cookies and history.
+Restart reopens committed web URLs in one pane of a new window. Unsaved
+forms, cookies and each tab's navigation history are lost. Visits saved
+in the profile remain available in History.
 
 Acceptance: new/switch/close/reorder, Ctrl+T/W/Tab, detach/redock and left/right
 drop previews through native input; state preservation; correct focused-pane

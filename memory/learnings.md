@@ -529,3 +529,6 @@
 - Test keyword checks with a non-ASCII variable name as well as
   the keyword itself. An unrelated priority or function check
   can place its byte offset inside a valid UTF-8 character.
+- A fresh tab has no previous Back or Forward entries even when
+  the saved History list persists. Check the browser's actual
+  per-URL visit counts after a restart to tell the two apart.

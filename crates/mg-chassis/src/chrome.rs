@@ -460,9 +460,9 @@ impl Browser {
             }
             let note = if self.restart_available {
                 if self.restart_tab_count > 1 {
-                    "Reopens all tab URLs. Layout, edits,"
+                    "Tabs reopen in one pane. Unsaved edits,"
                 } else {
-                    "Reopens page. Unsaved edits and"
+                    "Web pages reload. Unsaved edits,"
                 }
             } else if compact {
                 "Restart after updating. Escape closes."
@@ -483,11 +483,7 @@ impl Browser {
                     &mut self.fonts,
                     x + 16,
                     y + if compact { 153 } else { 214 },
-                    if self.restart_tab_count > 1 {
-                        "cookies and history will be lost."
-                    } else {
-                        "memory-only cookies will be lost."
-                    },
+                    "cookies and Back/Forward lists are lost.",
                     13.,
                     palette.muted,
                 );

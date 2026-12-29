@@ -673,10 +673,10 @@ touchpad support or a guarantee of 60 fps on the software renderer.
 
 About shows download progress with received bytes and percentage when the server
 provides a total size. After an update installs, **Menu > About > Restart now** immediately launches the
-updated binary and reopens committed tab URLs in one window. Saved settings/bookmarks and the
-scripting preference carry over; unsaved edits, cookies and browsing history do
-not; pane/window placement is not restored. Restart is always your choice,
-never forced. [Update details](docs/UPDATES.md).
+updated binary and reopens committed web URLs in one pane of a new window.
+The browser keeps saved settings, bookmarks, browsing history and the scripting
+preference. You lose unsaved edits, cookies and the Back and Forward lists
+for each tab. You choose when to restart. [Update details](docs/UPDATES.md).
 
 The single-row navigation bar groups **Back, Forward, Refresh and Bookmark** to
 the left of the URL, with a **hamburger menu** on the right. The redundant browser/
