@@ -612,3 +612,8 @@
   separately averaged coverages can leave a fringe along
   coincident edges. Check pixels where the outer shadow
   extends beyond a link and verify a click there stays put.
+- When a forced break ends an inline, compare the following
+  sibling as well as the text. A hidden descendant, an empty
+  inline, a static-position placeholder and collapsed spaces
+  can all leave a similar token sequence. Include those
+  cases inside a second span and check both directions.

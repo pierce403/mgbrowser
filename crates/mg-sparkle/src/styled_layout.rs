@@ -700,6 +700,14 @@ struct PlacedFloat {
     h: f32,
 }
 
+// A closing inline edge stays on the same line as its last fragment.
+// Empty inline boxes start a fragment. Collapsed spaces alone do not.
+enum InlineEnd {
+    Transparent,
+    Fragment,
+    ForcedBreak,
+}
+
 #[derive(Clone)]
 enum Token {
     Word {
@@ -4504,15 +4512,19 @@ impl<'a, 'c> Layout<'a, 'c> {
         }
         top.max(grid_end) - y
     }
-    fn tokens(&mut self, id: usize, out: &mut Vec<Token>, depth: usize) {
+    fn tokens(&mut self, id: usize, out: &mut Vec<Token>, depth: usize) -> InlineEnd {
+        use InlineEnd::*;
         if self.absolutely_positioned(id) {
             if out.len() < MAX_OPS {
                 out.push(Token::StaticPos(id));
+                if self.styles[id].display != Display::None {
+                    return Fragment;
+                }
             }
-            return;
+            return Transparent;
         }
         if !self.spend(depth) || out.len() >= MAX_OPS || self.styles[id].display == Display::None {
-            return;
+            return Transparent;
         }
         let node = &self.document.nodes[id];
         let s = self.styles[id].clone();
@@ -4529,7 +4541,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                 ];
                 if parts.iter().flatten().count() > MAX_OPS.saturating_sub(out.len()) {
                     self.exhausted = true;
-                    return;
+                    return Transparent;
                 }
                 for part in parts.into_iter().flatten() {
                     let width = text_advance(self.fonts, &s, part);
@@ -4545,8 +4557,13 @@ impl<'a, 'c> Layout<'a, 'c> {
                         });
                     }
                 }
-                return;
+                return if word.is_empty() {
+                    Transparent
+                } else {
+                    Fragment
+                };
             }
+            let start = out.len();
             let mut word = String::new();
             for ch in material_icon_ligature(&node.text, &s.font_families).chars() {
                 if out.len() >= MAX_OPS {
@@ -4580,8 +4597,12 @@ impl<'a, 'c> Layout<'a, 'c> {
                     width,
                 });
             }
+            if matches!(&out[start..], [] | [Token::Space { .. }]) {
+                return Transparent;
+            }
         } else if node.tag == "br" {
             out.push(Token::Break(id));
+            return ForcedBreak;
         } else if s.layout.float != crate::style::FloatSide::None {
             out.push(Token::Float(id));
         } else if self.is_replaced(id) && is_block(s.display) {
@@ -4608,13 +4629,23 @@ impl<'a, 'c> Layout<'a, 'c> {
             if start_gap != 0.0 {
                 out.push(Token::Gap(start_gap));
             }
+            let mut end = if s.display == Display::Contents {
+                Transparent
+            } else {
+                Fragment
+            };
             for child in node.children.clone() {
-                self.tokens(child, out, depth + 1);
+                match self.tokens(child, out, depth + 1) {
+                    Transparent => {}
+                    next => end = next,
+                }
             }
-            if end_gap != 0.0 {
+            if end_gap != 0.0 && !matches!(end, ForcedBreak) {
                 out.push(Token::Gap(end_gap));
             }
+            return end;
         }
+        Fragment
     }
     fn establishes_bfc(&self, id: usize) -> bool {
         if id == 0 {

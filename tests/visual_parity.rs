@@ -5185,3 +5185,66 @@ fn block_control_places_replaced_boxes_without_inline_leading_or_float_overlap()
         );
     }
 }
+
+#[test]
+fn inline_closing_edges_do_not_add_a_line_after_a_break() {
+    for (direction, edge, content, height) in [
+        ("ltr", "padding-right:9px", "A<br>", 20),
+        ("rtl", "padding-left:9px", "A<br>  ", 20),
+        ("ltr", "border-right:9px solid", "A<b><br></b>", 20),
+        ("ltr", "margin-right:9px", "A<br><br>", 40),
+        ("ltr", "padding-right:9px", "A<br><i hidden>skip</i>", 20),
+        ("ltr", "padding-right:9px;white-space:nowrap", "A<br> ", 20),
+        (
+            "ltr",
+            "padding-right:9px",
+            "A<br><i style='display:contents'></i>",
+            20,
+        ),
+        ("ltr", "padding-right:9px", "A<br><i></i>", 40),
+        ("rtl", "padding-left:9px", "A<br><i><b></b></i>", 40),
+        ("ltr", "padding-right:9px", "A<br>B", 40),
+        (
+            "ltr",
+            "padding-right:9px",
+            "A<br><i style='position:absolute'></i>",
+            40,
+        ),
+        (
+            "rtl",
+            "padding-left:9px",
+            "A<br><i style='position:fixed'></i>",
+            40,
+        ),
+        (
+            "ltr",
+            "padding-right:9px",
+            "A<br><i hidden style='position:absolute'></i>",
+            20,
+        ),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<div id=one style='font:16px/20px sans-serif;direction:{direction}'>\
+             <span style=\"{edge}\"><span>{content}</span></span></div>\
+             <a id=tail href=/next style='display:block;width:80px;height:12px;background:green'></a>"
+            ),
+            220,
+            100,
+        );
+        assert_eq!(
+            box_of(&d, &f, "#one").height,
+            height,
+            "{direction} {edge} {content}"
+        );
+        let y = height as i32;
+        assert_eq!(box_of(&d, &f, "#tail").y, y);
+        assert!(
+            f.hits
+                .iter()
+                .any(|h| (h.x, h.y, h.w, h.h) == (0, y, 80, 12))
+        );
+        assert_eq!(pixel(&f, 79, height) & 0xffffff, 0x008000);
+        assert_eq!(pixel(&f, 79, height + 12) & 0xffffff, 0xffffff);
+    }
+}
