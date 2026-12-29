@@ -178,6 +178,22 @@ pub(crate) fn next_word_boundary(s: &str, pos: usize) -> usize {
     iter.peek().map_or(s.len(), |&(idx, _)| p + idx)
 }
 
+// Shift+Home can select everything with the caret at the start.
+// Keep that orientation when the next input extends the selection.
+fn sync_edit_range(text: &str, cursor: &mut usize, anchor: &mut Option<usize>, select_all: bool) {
+    if select_all && !text.is_empty() {
+        if *cursor != 0 || *anchor != Some(text.len()) {
+            *anchor = Some(0);
+            *cursor = text.len();
+        }
+    } else {
+        *cursor = clamp_utf8(text, *cursor);
+        *anchor = anchor
+            .map(|a| clamp_utf8(text, a))
+            .filter(|a| *a != *cursor);
+    }
+}
+
 pub(crate) fn normalized_range(
     s: &str,
     cursor: usize,
@@ -548,18 +564,12 @@ impl Browser {
     }
 
     pub(crate) fn ensure_address_range_synced(&mut self) {
-        if self.focus == Focus::Address && self.select_all && !self.address.is_empty() {
-            self.selection.address_anchor = Some(0);
-            self.selection.address_cursor = self.address.len();
-        } else {
-            self.selection.address_cursor =
-                clamp_utf8(&self.address, self.selection.address_cursor);
-            self.selection.address_anchor = self
-                .selection
-                .address_anchor
-                .map(|a| clamp_utf8(&self.address, a))
-                .filter(|a| *a != self.selection.address_cursor);
-        }
+        sync_edit_range(
+            &self.address,
+            &mut self.selection.address_cursor,
+            &mut self.selection.address_anchor,
+            self.focus == Focus::Address && self.select_all,
+        );
     }
 
     pub(crate) fn input_default_and_kind(&self, node: usize) -> Option<(String, String)> {
@@ -591,16 +601,13 @@ impl Browser {
                 self.selection.input_anchor = None;
                 self.selection.input_cursor = val.len();
             }
-        } else if self.select_all && !val.is_empty() {
-            self.selection.input_anchor = Some(0);
-            self.selection.input_cursor = val.len();
         } else {
-            self.selection.input_cursor = clamp_utf8(&val, self.selection.input_cursor);
-            self.selection.input_anchor = self
-                .selection
-                .input_anchor
-                .map(|a| clamp_utf8(&val, a))
-                .filter(|a| *a != self.selection.input_cursor);
+            sync_edit_range(
+                &val,
+                &mut self.selection.input_cursor,
+                &mut self.selection.input_anchor,
+                self.select_all,
+            );
         }
     }
 
@@ -2180,5 +2187,42 @@ mod tests {
         assert_eq!(app.devtools.console_input, s);
         app.handle_console_key(right, false, false, false);
         assert_eq!(app.devtools.console_input, "é🙂console.log(");
+    }
+
+    #[test]
+    fn shift_right_shrinks_a_backwards_full_selection_from_the_left() {
+        let mut app = app();
+        let s = "é🙂abc";
+        app.document = document::parse("<input id=i>", "https://fixture.example/");
+        let id = app.document.query_selector(0, "#i").unwrap().unwrap();
+        app.values.insert(id, s.into());
+        app.address = s.into();
+        for focus in [Focus::Address, Focus::Input(id)] {
+            app.focus = focus;
+            app.select_all = false;
+            app.handle_key(Key::End, false, false, false);
+            app.handle_key(Key::Home, false, true, false);
+            assert!(app.select_all);
+            app.handle_key(Key::Right, false, true, false);
+            let (cursor, anchor) = match focus {
+                Focus::Address => (app.selection.address_cursor, app.selection.address_anchor),
+                _ => (app.selection.input_cursor, app.selection.input_anchor),
+            };
+            assert_eq!((cursor, anchor), (2, Some(s.len())), "{focus:?}");
+            assert!(!app.select_all);
+            app.handle_key(Key::Left, false, true, false);
+            assert!(app.select_all);
+            app.handle_key(Key::Right, true, true, false);
+            assert_eq!(app.copy_selection().as_deref(), Some("🙂abc"));
+            app.select_all_active();
+            app.handle_key(Key::Left, false, true, false);
+            assert_eq!(app.copy_selection().as_deref(), Some("é🙂ab"));
+        }
+        // Cycling back to the same field creates a new forward selection.
+        app.handle_key(Key::End, false, false, false);
+        app.handle_key(Key::Home, false, true, false);
+        app.handle_key(Key::Tab, false, false, false);
+        app.handle_key(Key::Left, false, true, false);
+        assert_eq!(app.copy_selection().as_deref(), Some("é🙂ab"));
     }
 }

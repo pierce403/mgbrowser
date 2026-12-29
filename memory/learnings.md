@@ -413,3 +413,5 @@
 - Compare movement through every editor, including selection
   collapse, fields with inline completion and invalid byte offsets.
   Keep a separate test for moving twice in succession.
+- Test a full backwards selection by shrinking it and then
+  editing. A select-all flag alone loses the active endpoint.

@@ -5222,6 +5222,8 @@ impl Browser {
                         Some(i) => (i + 1) % fields.len(),
                     };
                     self.focus = Focus::Input(fields[next]);
+                    // Tab creates a new selection even when it wraps to the same field.
+                    self.selection.input_node = None;
                     self.select_all = true;
                     self.ensure_input_range_synced(fields[next]);
                     self.dirty = true;
