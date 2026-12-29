@@ -4967,18 +4967,30 @@ impl<'a, 'c> Layout<'a, 'c> {
                     }
                     used = 0.0;
                     pending_space = None;
+                    let (m, p) = self.edges(child, width);
+                    let replaced = self.is_replaced(child);
+                    let avoids_floats =
+                        !replaced && !self.floats.is_empty() && self.establishes_bfc(child);
+                    // Compute the adjoining margins before testing whether the
+                    // resulting border edge actually needs clearance.
+                    if !avoids_floats {
+                        top += margins.add(m[0]);
+                    }
                     let child_clear = self.styles[child].layout.clear;
                     if child_clear != crate::style::ClearSide::None && !self.floats.is_empty() {
                         let cy_clear = self.clear_y(child_clear);
                         if cy_clear.is_finite() {
-                            let (m, _) = self.edges(child, width);
-                            top = top.max(cy_clear - m[0]);
+                            if top + m[0] < cy_clear {
+                                // Only actual clearance separates an empty
+                                // block's margins from the preceding sibling.
+                                top = cy_clear - m[0];
+                                margins = AdjoiningMargins::default();
+                                margins.add(m[0]);
+                            }
                             self.last_float_top = self.last_float_top.max(top + m[0]);
                         }
                     }
-                    let replaced = self.is_replaced(child);
-                    if !replaced && !self.floats.is_empty() && self.establishes_bfc(child) {
-                        let (m, p) = self.edges(child, width);
+                    if avoids_floats {
                         let cs = self.styles[child].clone();
                         let is_tbl = is_table(cs.display);
                         let is_auto_w = cs.width == Length::Auto
@@ -5063,10 +5075,6 @@ impl<'a, 'c> Layout<'a, 'c> {
                         top = cy + used_outer_h;
                         margins = AdjoiningMargins::default();
                     } else {
-                        let (m, _) = self.edges(child, width);
-                        if self.floats.is_empty() {
-                            top += margins.add(m[0]);
-                        }
                         // Follow the last real in-flow line through ordinary blocks.
                         // Empty and positioned siblings must not erase an earlier line.
                         let parent = self.inline_baseline.filter(|(owner, _)| {

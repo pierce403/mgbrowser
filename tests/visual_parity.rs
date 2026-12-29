@@ -1085,6 +1085,64 @@ fn adjacent_block_siblings_share_vertical_margins() {
 }
 
 #[test]
+fn float_clearance_uses_the_collapsed_gap_between_block_siblings() {
+    // The first block starts either beside the float or immediately below it.
+    for (side, first, clear, bottom, top, y) in [
+        ("left", "both", "none", 18, 10, 78),
+        ("right", "none", "right", 24, 10, 44),
+        ("left", "none", "both", 8, 10, 40),
+        ("left", "none", "right", 8, 10, 30),
+        ("right", "both", "both", -4, -2, 56),
+        ("left", "none", "none", 9, -5, 24),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='overflow:hidden'><div style='float:{side};width:32px;height:40px'></div>\
+                 <div style='clear:{first};height:20px;margin-bottom:{bottom}px'></div>\
+                 <a id=b href=/target style='display:block;clear:{clear};margin-top:{top}px;\
+                 height:12px;background:green'></a></section>"
+            ),
+            180,
+            120,
+        );
+        let target = box_of(&doc, &frame, "#b");
+        assert_eq!(target.y, y, "{side} {first} {clear} {bottom} {top}");
+        assert_eq!(
+            box_of(&doc, &frame, "section").height as i32,
+            (y + 12).max(40)
+        );
+        assert_eq!(pixel(&frame, 90, y as u32) & 0xffffff, 0x008000);
+        assert!(frame.hits.iter().any(|h| (h.y, h.h) == (y, 12)));
+    }
+}
+
+#[test]
+fn empty_block_margins_separate_only_when_clearance_moves_the_block() {
+    for (height, before, after, following, y, next) in [
+        (8, 2, 0, 0, 22, 23),
+        (22, 2, 0, 0, 22, 23),
+        (23, 2, 0, 0, 23, 26),
+        (30, 2, 0, 0, 30, 33),
+        (8, 8, -3, 8, 25, 25),
+        (30, 8, -3, 8, 30, 38),
+    ] {
+        let (doc, frame) = render_html(
+            &format!(
+                "<section style='overflow:hidden'><div style='float:left;width:32px;height:{height}px'></div>\
+                 <div style='height:20px;margin-bottom:{before}px'></div>\
+                 <div id=empty style='clear:left;margin:{after}px 0 3px'></div>\
+                 <div id=next style='height:4px;margin-top:{following}px;background:blue'></div></section>"
+            ),
+            180,
+            120,
+        );
+        assert_eq!(box_of(&doc, &frame, "#empty").y, y);
+        assert_eq!(box_of(&doc, &frame, "#next").y, next);
+        assert_eq!(pixel(&frame, 90, next as u32) & 0xffffff, 0x0000ff);
+    }
+}
+
+#[test]
 fn adjoining_margins_cross_only_empty_flow_and_collapsible_whitespace() {
     for (between, gap) in [
         ("<div style='display:none'></div>", 16),

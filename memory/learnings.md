@@ -601,3 +601,9 @@
   cross-start moves to the right. Measure offsets from the
   containing block and probe link hits after relative
   positioning.
+- For clearance checks, compare the collapsed border edge
+  with the float bottom on the requested side. Probe both
+  the clearing block and the next sibling at exact contact
+  and one pixel beyond. Give negative offsets room inside
+  the clipping edge when comparing painted boxes with DOM
+  geometry.
