@@ -1792,42 +1792,34 @@ fn svg_presentation_hints(
 }
 
 fn is_supported_text_overflow_decl_value(raw_val: &str) -> bool {
-    // Strip block comments cleanly before checking keyword/var syntax.
-    let mut cleaned = String::with_capacity(raw_val.len());
-    let bytes = raw_val.as_bytes();
-    let mut idx = 0usize;
-    while idx < bytes.len() {
-        if bytes[idx..].starts_with(b"/*") {
-            idx = bytes[idx + 2..]
-                .windows(2)
-                .position(|w| w == b"*/")
-                .map_or(bytes.len(), |p| idx + 2 + p + 2);
-            cleaned.push(' ');
-        } else {
-            let ch = raw_val[idx..].chars().next().unwrap_or(' ');
-            cleaned.push(ch);
-            idx += ch.len_utf8();
-        }
+    // Each comment separates tokens. Borrow the common comment-free value.
+    let mut cleaned = String::new();
+    let mut rest = raw_val;
+    while let Some((before, after)) = rest.split_once("/*") {
+        cleaned.push_str(before);
+        cleaned.push(' ');
+        rest = after.split_once("*/").map_or("", |(_, tail)| tail);
     }
-    let mut trimmed = cleaned.trim();
-    if trimmed.len() >= 10 {
-        let lower_tail = trimmed[trimmed.len() - 9..].to_ascii_lowercase();
-        if lower_tail == "important" {
-            let before = trimmed[..trimmed.len() - 9].trim_end();
-            if let Some(rest) = before.strip_suffix('!') {
-                trimmed = rest.trim();
-            }
-        }
+    let mut value = if cleaned.is_empty() {
+        raw_val.trim()
+    } else {
+        cleaned.push_str(rest);
+        cleaned.trim()
+    };
+
+    // Custom property names and quoted markers may contain non-ASCII text.
+    // Split at delimiters instead of assuming ASCII byte offsets are boundaries.
+    if let Some((before, priority)) = value.rsplit_once('!')
+        && priority.trim_start().eq_ignore_ascii_case("important")
+    {
+        value = before.trim_end();
     }
-    trimmed.eq_ignore_ascii_case("clip")
-        || trimmed.eq_ignore_ascii_case("ellipsis")
-        || trimmed.eq_ignore_ascii_case("inherit")
-        || trimmed.eq_ignore_ascii_case("initial")
-        || trimmed.eq_ignore_ascii_case("unset")
-        || trimmed.eq_ignore_ascii_case("revert")
-        || (trimmed.len() >= 5
-            && trimmed[..4].eq_ignore_ascii_case("var(")
-            && trimmed.ends_with(')'))
+    ["clip", "ellipsis", "inherit", "initial", "unset", "revert"]
+        .iter()
+        .any(|keyword| value.eq_ignore_ascii_case(keyword))
+        || value
+            .split_once('(')
+            .is_some_and(|(name, args)| name.eq_ignore_ascii_case("var") && args.ends_with(')'))
 }
 
 fn css_mentions_text_overflow(css: &str) -> bool {

@@ -526,3 +526,6 @@
   pixel expectations. A property can have an alias mapping while
   an earlier name check still skips it. Use a source with a
   different natural size to expose ignored sizing and position.
+- Test keyword checks with a non-ASCII variable name as well as
+  the keyword itself. An unrelated priority or function check
+  can place its byte offset inside a valid UTF-8 character.

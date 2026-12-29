@@ -48,6 +48,10 @@ Pure-Rust CSS visual/grid/sizing parity, HTML5 `<canvas>` 2D graphics, browser-h
 - [x] Independent per-tab page zoom, persistent `0o600` `localStorage`, and tab session snapshot/restore pass unit and desktop UX tests while preserving all frozen standalone `boa_pages`, `external_scripts`, and `boa_worker` assertions.
 - [x] Component boundary, no-chrome embedding, workspace/JSPLAN, both WPT score lanes, `< 8 MiB` packaged archive, versioned release, and public installer/updater checks pass.
 
+The [text overflow regression](docs/SITE_COMPATIBILITY.md#text-overflow)
+covers Unicode custom property names and quoted markers in inline
+styles and stylesheet rules.
+
 ## F-032 : Real-site compatibility, HTTP decompression & cross-origin/@import CSS
 
 Stability: stable

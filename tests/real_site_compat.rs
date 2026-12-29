@@ -998,6 +998,43 @@ fn css_mask_image_and_webkit_mask_paint_tinted_alpha_icon() {
 }
 
 #[test]
+fn unicode_text_overflow_values_preserve_the_cascade() {
+    for (declarations, ellipsis) in [
+        ("--省略記号:ellipsis;text-overflow:var(--省略記号)", true),
+        ("text-overflow:'📎'", false),
+        ("text-overflow:'続きを見る'", false),
+        (
+            "text-overflow:ellipsis !/**/ImPoRtAnT;text-overflow:clip",
+            true,
+        ),
+    ] {
+        for inline in [false, true] {
+            let (sheet, attr) = if inline {
+                ("", declarations)
+            } else {
+                (declarations, "")
+            };
+            let html = format!(
+                r#"<!doctype html><style>div{{width:70px;overflow:hidden;white-space:nowrap;{sheet}}}</style>
+                <div style="{attr}">The quick brown fox jumps over the lazy dog</div>"#
+            );
+            let frame = render_doc(&parse(&html, "https://example.test/"));
+            let text: String = frame
+                .text_runs
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect();
+            assert!(!text.is_empty());
+            assert_eq!(
+                text.ends_with('…'),
+                ellipsis,
+                "{declarations} inline={inline} {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn standard_and_prefixed_mask_declarations_place_the_same_alpha_icon() {
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><rect x="8" y="8" width="24" height="24"/></svg>"#;
     for declaration in [

@@ -49,6 +49,14 @@ Account actions, personalization, Reddit posting/voting and full interactive
 Google News remain later work. Reading success does not complete full web
 compatibility, Playwright, JavaScript, WPT or the formal MVP.
 
+## Text overflow
+
+The single-line ellipsis path handles custom properties with
+non-ASCII names, such as `--省略記号: ellipsis` followed by
+`text-overflow: var(--省略記号)`. The regression compares a
+stylesheet and an inline style. Unsupported quoted overflow
+markers still clip without drawing a custom string.
+
 ## Alpha icon masks
 
 The single-image tint path accepts `mask`, `mask-image`, `mask-position`
