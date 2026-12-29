@@ -37,6 +37,13 @@ room for the Search button on narrow pages up to 520 logical
 pixels wide. Typing a provider's full URL in the address bar
 opens that address directly.
 
+Type part of a built-in address such as `about:h` or
+`mg://se` to see matches for History or Settings. Choose
+the matching row with the arrow keys and press Enter, or
+click it. The address bar shows the full `chrome://` address
+after navigation. Pressing Enter without choosing a row
+still submits the text you typed.
+
 An open address bar menu updates when another tab changes
 history or bookmarks. A highlighted suggestion follows its
 address if it moves. If it disappears, the menu drops the

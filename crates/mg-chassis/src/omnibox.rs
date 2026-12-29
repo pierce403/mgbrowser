@@ -51,33 +51,45 @@ pub enum InternalPage {
 }
 
 impl InternalPage {
-    pub fn canonical_url(self) -> &'static str {
+    const PAGES: [Self; 7] = [
+        Self::NewTab,
+        Self::History,
+        Self::Bookmarks,
+        Self::Downloads,
+        Self::Settings,
+        Self::Version,
+        Self::Blank,
+    ];
+
+    // The first spelling is the destination displayed and saved by the browser.
+    fn addresses(self) -> &'static [&'static str] {
         match self {
-            Self::Blank => "about:blank",
-            Self::NewTab => "chrome://newtab",
-            Self::History => "chrome://history",
-            Self::Bookmarks => "chrome://bookmarks",
-            Self::Downloads => "chrome://downloads",
-            Self::Settings => "chrome://settings",
-            Self::Version => "chrome://version",
+            Self::Blank => &["about:blank"],
+            Self::NewTab => &["chrome://newtab", "about:newtab", "mg://newtab"],
+            Self::History => &["chrome://history", "about:history", "mg://history"],
+            Self::Bookmarks => &["chrome://bookmarks", "about:bookmarks", "mg://bookmarks"],
+            Self::Downloads => &["chrome://downloads", "about:downloads", "mg://downloads"],
+            Self::Settings => &["chrome://settings", "about:settings", "mg://settings"],
+            Self::Version => &[
+                "chrome://version",
+                "about:version",
+                "about:about",
+                "chrome://about",
+                "mg://version",
+            ],
         }
     }
 
+    pub fn canonical_url(self) -> &'static str {
+        self.addresses()[0]
+    }
+
     pub fn parse(input: &str) -> Option<Self> {
-        let trimmed = input.trim();
-        let lower = trimmed.to_ascii_lowercase();
+        let lower = input.trim().to_ascii_lowercase();
         let clean = lower.trim_end_matches('/');
-        match clean {
-            "about:blank" => Some(Self::Blank),
-            "about:newtab" | "chrome://newtab" | "mg://newtab" => Some(Self::NewTab),
-            "about:history" | "chrome://history" | "mg://history" => Some(Self::History),
-            "about:bookmarks" | "chrome://bookmarks" | "mg://bookmarks" => Some(Self::Bookmarks),
-            "about:downloads" | "chrome://downloads" | "mg://downloads" => Some(Self::Downloads),
-            "about:settings" | "chrome://settings" | "mg://settings" => Some(Self::Settings),
-            "about:version" | "about:about" | "chrome://version" | "chrome://about"
-            | "mg://version" => Some(Self::Version),
-            _ => None,
-        }
+        Self::PAGES
+            .into_iter()
+            .find(|page| page.addresses().contains(&clean))
     }
 }
 
@@ -224,19 +236,14 @@ pub fn build_suggestions(
     });
 
     if q_low.starts_with("chrome") || q_low.starts_with("about:") || q_low.starts_with("mg:") {
-        for page in [
-            InternalPage::NewTab,
-            InternalPage::History,
-            InternalPage::Bookmarks,
-            InternalPage::Downloads,
-            InternalPage::Settings,
-            InternalPage::Version,
-        ] {
+        for page in InternalPage::PAGES {
             if out.len() >= MAX_OMNIBOX_SUGGESTIONS {
                 break;
             }
             let url = page.canonical_url();
-            if url.contains(&q_low) && !out.iter().any(|s| s.target == url) {
+            if page.addresses().iter().any(|url| url.starts_with(&q_low))
+                && !out.iter().any(|s| s.target == url)
+            {
                 out.push(OmniboxSuggestion {
                     kind: SuggestionKind::Internal,
                     label: url.to_owned(),
