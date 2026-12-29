@@ -607,3 +607,8 @@
   and one pixel beyond. Give negative offsets room inside
   the clipping edge when comparing painted boxes with DOM
   geometry.
+- For sharp box shadows, count the subsamples inside both
+  the shape and its mask at the same coordinates. Multiplying
+  separately averaged coverages can leave a fringe along
+  coincident edges. Check pixels where the outer shadow
+  extends beyond a link and verify a click there stays put.

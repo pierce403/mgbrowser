@@ -266,6 +266,79 @@ fn canvas_element_defaults_to_300x150_and_honors_attributes_and_aspect_ratio() {
 }
 
 #[test]
+fn box_shadow_ignores_nan_alpha_for_sharp_blurred_and_collapsed_masks() {
+    use mg_sparkle::paint::{Canvas, RoundedRect};
+
+    let r = RoundedRect::from_raw(0., 0., 10., 10., [(5., 5.); 4]);
+    for (offset, blur, spread, inset) in [
+        (0., 0., 0., false),
+        (3., 0., 0., false),
+        (4., 3., 0., false),
+        (3., 0., 0., true),
+        (0., 0., 6., true),
+    ] {
+        let mut canvas = Canvas::new(18, 18, 0xffffff);
+        canvas.paint_box_shadow(r, r, offset, 0., blur, spread, 0xe82584, f32::NAN, inset, 0);
+        assert!(
+            canvas.pixels.iter().all(|&p| p == 0xffffff),
+            "{offset} {blur} {spread} {inset}"
+        );
+    }
+}
+
+#[test]
+fn box_shadow_sharp_edges_share_subsamples_inside_rounded_clips() {
+    use mg_sparkle::paint::{Canvas, RoundedRect};
+
+    let border = RoundedRect::from_raw(4., 6., 15., 12., [(6., 4.), (2., 3.), (4., 2.), (0., 0.)]);
+    let padding = border.inset([1., 2., 2., 1.]);
+    let scroll = 3;
+    for scale in [0.75, 1., 1.25, 2.] {
+        for inset in [false, true] {
+            for (dx, dy, spread) in [
+                (0., 0., 0.),
+                (2.5, -1., 0.75),
+                (-3., 2., -1.25),
+                (0., 0., 9.),
+            ] {
+                let mut c = Canvas::new_scaled(24, 20, 0xffffff, scale);
+                let clip = RoundedRect::from_raw(1., 1., 21., 17., [(4., 5.); 4]);
+                c.intersect_rounded_clip(clip.to_physical(&c, 0));
+                c.paint_box_shadow(border, padding, dx, dy, 0., spread, 0, 0.75, inset, scroll);
+                let rect = if inset { padding } else { border };
+                let shape = rect
+                    .offset_and_spread(dx, dy, if inset { -spread } else { spread })
+                    .to_physical(&c, scroll);
+                let mask = rect.to_physical(&c, scroll);
+                // Compute each point independently, without the full-pixel shortcuts.
+                for y in 0..c.height {
+                    for x in 0..c.width {
+                        let mut hits = 0;
+                        for i in 0..16 {
+                            let sx = x as f32 + ((i % 4) as f32 + 0.5) / 4.;
+                            let sy = y as f32 + ((i / 4) as f32 + 0.5) / 4.;
+                            if mask.contains_point(sx, sy) == inset
+                                && shape.contains_point(sx, sy) != inset
+                            {
+                                hits += 1;
+                            }
+                        }
+                        let clip = f32::from(c.rounded_clip_coverage(x, y)) / 255.;
+                        let alpha = 0.75 * hits as f32 / 16. * clip;
+                        let gray = (255. * (1. - alpha)).round() as u32;
+                        assert_eq!(
+                            c.pixels[(y * c.width + x) as usize],
+                            gray * 0x010101,
+                            "{x} {y} at {scale}, inset={inset}, offset=({dx},{dy}), spread={spread}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn box_shadow_renders_outer_masked_blur_inset_clip_and_list_order() {
     let (doc, frame) = render_html(
         "<div id=b1 style='margin:20px;width:40px;height:30px;box-shadow:10px 8px 0px 2px #ff0000'></div>\

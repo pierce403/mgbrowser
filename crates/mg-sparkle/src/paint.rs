@@ -1002,7 +1002,7 @@ impl Canvas {
     /// Paint a CSS `box-shadow` (outer or `inset`) using CSS Backgrounds 3 §7.1
     /// geometry: outer shadows mask out `border_logical`'s interior even when the
     /// element background is transparent; `inset` shadows clip strictly to
-    /// `padding_logical`'s interior.
+    /// `padding_logical`'s interior. A NaN alpha leaves the canvas untouched.
     #[allow(clippy::too_many_arguments)]
     pub fn paint_box_shadow(
         &mut self,
@@ -1018,7 +1018,11 @@ impl Canvas {
         scroll: i32,
     ) {
         let base_alpha = alpha.clamp(0.0, 1.0);
-        if base_alpha <= 0.0 || !offset_x.is_finite() || !offset_y.is_finite() {
+        if base_alpha.is_nan()
+            || base_alpha <= 0.0
+            || !offset_x.is_finite()
+            || !offset_y.is_finite()
+        {
             return;
         }
         let blur_phys = if blur_radius.is_finite() {
@@ -1053,257 +1057,139 @@ impl Canvas {
         let has_rclip = self.has_rounded_clip();
         let stride = self.width as usize;
 
-        if !inset {
-            let border_phys = border_logical.to_physical(self, scroll);
-            let shadow_phys = if blur_phys <= 0.05 {
-                let s_log = border_logical.offset_and_spread(offset_x, offset_y, spread_radius);
-                if s_log.w <= 0.0 || s_log.h <= 0.0 {
-                    return;
+        // A sharp shadow moves in logical coordinates before edge snapping.
+        // Blur uses the scaled offset and spread on the physical mask.
+        let logical = if inset {
+            padding_logical
+        } else {
+            border_logical
+        };
+        let mask = logical.to_physical(self, scroll);
+        if inset && (mask.w <= 0.0 || mask.h <= 0.0) {
+            return;
+        }
+        let spread = if inset { -spread_radius } else { spread_radius };
+        let sharp = blur_phys <= 0.05;
+        let source = if sharp {
+            let r = logical.offset_and_spread(offset_x, offset_y, spread);
+            (r.w > 0.0 && r.h > 0.0).then(|| r.to_physical(self, scroll))
+        } else {
+            let r = mask.offset_and_spread(
+                offset_x * self.scale,
+                offset_y * self.scale,
+                spread * self.scale,
+            );
+            (r.w > 0.0 && r.h > 0.0).then_some(r)
+        };
+
+        // An empty outer shadow draws nothing. A collapsed inset hole leaves
+        // the entire padding box shaded, even when a blur was requested.
+        let (bounds, pad) = if inset {
+            (mask, 0.0)
+        } else if let Some(r) = source
+            && r.w > 0.0
+            && r.h > 0.0
+        {
+            (r, pad_blur)
+        } else {
+            return;
+        };
+        let left = clamp_x((bounds.x - pad).floor());
+        let top = clamp_y((bounds.y - pad).floor());
+        let right = clamp_x((bounds.x + bounds.w + pad).ceil());
+        let bottom = clamp_y((bounds.y + bounds.h + pad).ceil());
+        if left >= right || top >= bottom {
+            return;
+        }
+        for sy in top..bottom {
+            let row_start = sy * stride;
+            for sx in left..right {
+                let ux = sx as u32;
+                let uy = sy as u32;
+                if (inset && mask.pixel_is_wholly_outside(ux, uy))
+                    || (!inset && mask.pixel_is_wholly_inside(ux, uy))
+                {
+                    continue;
                 }
-                s_log.to_physical(self, scroll)
-            } else {
-                let s_phys = border_phys.offset_and_spread(
-                    offset_x * self.scale,
-                    offset_y * self.scale,
-                    spread_radius * self.scale,
-                );
-                if s_phys.w <= 0.0 || s_phys.h <= 0.0 {
-                    return;
-                }
-                s_phys
-            };
-            if shadow_phys.w <= 0.0 || shadow_phys.h <= 0.0 {
-                return;
-            }
-            let left = clamp_x((shadow_phys.x - pad_blur).floor());
-            let top = clamp_y((shadow_phys.y - pad_blur).floor());
-            let right = clamp_x((shadow_phys.x + shadow_phys.w + pad_blur).ceil());
-            let bottom = clamp_y((shadow_phys.y + shadow_phys.h + pad_blur).ceil());
-            if left >= right || top >= bottom {
-                return;
-            }
-            for sy in top..bottom {
-                let row_start = sy * stride;
-                for sx in left..right {
-                    let ux = sx as u32;
-                    let uy = sy as u32;
-                    if border_phys.pixel_is_wholly_inside(ux, uy) {
+                let clip_cov = if has_rclip {
+                    let c = self.rounded_clip_coverage(ux, uy);
+                    if c == 0 {
                         continue;
                     }
-                    let clip_cov = if has_rclip {
-                        let c = self.rounded_clip_coverage(ux, uy);
-                        if c == 0 {
-                            continue;
-                        }
-                        f32::from(c) / 255.0
+                    f32::from(c) / 255.0
+                } else {
+                    1.0
+                };
+                let cov = if sharp && let Some(shape) = source.as_ref() {
+                    // Sample both edges together. Multiplying two independent
+                    // pixel averages would leak color across coincident edges.
+                    let (outer, hole) = if inset {
+                        (&mask, shape)
                     } else {
-                        1.0
+                        (shape, &mask)
                     };
-                    let cov = if blur_phys <= 0.05 {
-                        if shadow_phys.pixel_is_wholly_outside(ux, uy) {
-                            continue;
-                        }
-                        if shadow_phys.pixel_is_wholly_inside(ux, uy)
-                            && border_phys.pixel_is_wholly_outside(ux, uy)
-                        {
-                            1.0
-                        } else {
-                            let mut hits = 0u32;
-                            for dy in SUBSAMPLES_4X4 {
-                                let py = sy as f32 + dy;
-                                for dx in SUBSAMPLES_4X4 {
-                                    let px = sx as f32 + dx;
-                                    if shadow_phys.contains_point(px, py)
-                                        && !border_phys.contains_point(px, py)
-                                    {
-                                        hits += 1;
-                                    }
-                                }
-                            }
-                            if hits == 0 {
-                                continue;
-                            }
-                            hits as f32 * (1.0 / 16.0)
-                        }
+                    if (inset && hole.pixel_is_wholly_inside(ux, uy))
+                        || (!inset && outer.pixel_is_wholly_outside(ux, uy))
+                    {
+                        continue;
+                    }
+                    if outer.pixel_is_wholly_inside(ux, uy) && hole.pixel_is_wholly_outside(ux, uy)
+                    {
+                        1.0
                     } else {
-                        let mask_out = if border_phys.pixel_is_wholly_outside(ux, uy) {
-                            1.0
-                        } else {
-                            let mut out_hits = 0u32;
-                            for dy in SUBSAMPLES_4X4 {
-                                let py = sy as f32 + dy;
-                                for dx in SUBSAMPLES_4X4 {
-                                    let px = sx as f32 + dx;
-                                    if !border_phys.contains_point(px, py) {
-                                        out_hits += 1;
-                                    }
-                                }
-                            }
-                            if out_hits == 0 {
-                                continue;
-                            }
-                            out_hits as f32 * (1.0 / 16.0)
-                        };
-                        blurred_rounded_rect_coverage(
+                        shadow_samples(ux, uy, |x, y| {
+                            outer.contains_point(x, y) && !hole.contains_point(x, y)
+                        })
+                    }
+                } else {
+                    let full = if inset {
+                        mask.pixel_is_wholly_inside(ux, uy)
+                    } else {
+                        mask.pixel_is_wholly_outside(ux, uy)
+                    };
+                    let visible = if full {
+                        1.0
+                    } else {
+                        shadow_samples(ux, uy, |x, y| mask.contains_point(x, y) == inset)
+                    };
+                    if visible == 0.0 {
+                        continue;
+                    }
+                    if let Some(shape) = source.as_ref() {
+                        let blur = blurred_rounded_rect_coverage(
                             sx as f32 + 0.5,
                             sy as f32 + 0.5,
-                            &shadow_phys,
+                            shape,
                             sigma,
-                        ) * mask_out
-                    };
-                    let eff_a = (base_alpha * cov * clip_cov).clamp(0.0, 1.0);
-                    if eff_a <= 1.0 / 512.0 {
-                        continue;
-                    }
-                    let dst = self.pixels[row_start + sx];
-                    if eff_a >= 1.0 {
-                        self.pixels[row_start + sx] = color & 0x00ff_ffff;
+                        );
+                        if inset {
+                            (1.0 - blur).clamp(0.0, 1.0) * visible
+                        } else {
+                            blur * visible
+                        }
                     } else {
-                        let inv = 1.0 - eff_a;
-                        let r = (fg_rgb[0] * eff_a + ((dst >> 16) & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        let g = (fg_rgb[1] * eff_a + ((dst >> 8) & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        let b = (fg_rgb[2] * eff_a + (dst & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        self.pixels[row_start + sx] = (r << 16) | (g << 8) | b;
+                        visible
                     }
+                };
+                let eff_a = (base_alpha * cov * clip_cov).clamp(0.0, 1.0);
+                if eff_a <= 1.0 / 512.0 {
+                    continue;
                 }
-            }
-        } else {
-            let pad_phys = padding_logical.to_physical(self, scroll);
-            if pad_phys.w <= 0.0 || pad_phys.h <= 0.0 {
-                return;
-            }
-            let hole_phys = if blur_phys <= 0.05 {
-                let h_log = padding_logical.offset_and_spread(offset_x, offset_y, -spread_radius);
-                (h_log.w > 0.0 && h_log.h > 0.0).then(|| h_log.to_physical(self, scroll))
-            } else {
-                let h_phys = pad_phys.offset_and_spread(
-                    offset_x * self.scale,
-                    offset_y * self.scale,
-                    -spread_radius * self.scale,
-                );
-                (h_phys.w > 0.0 && h_phys.h > 0.0).then_some(h_phys)
-            };
-            let left = clamp_x(pad_phys.x.floor());
-            let top = clamp_y(pad_phys.y.floor());
-            let right = clamp_x((pad_phys.x + pad_phys.w).ceil());
-            let bottom = clamp_y((pad_phys.y + pad_phys.h).ceil());
-            if left >= right || top >= bottom {
-                return;
-            }
-            for sy in top..bottom {
-                let row_start = sy * stride;
-                for sx in left..right {
-                    let ux = sx as u32;
-                    let uy = sy as u32;
-                    if pad_phys.pixel_is_wholly_outside(ux, uy) {
-                        continue;
-                    }
-                    let clip_cov = if has_rclip {
-                        let c = self.rounded_clip_coverage(ux, uy);
-                        if c == 0 {
-                            continue;
-                        }
-                        f32::from(c) / 255.0
-                    } else {
-                        1.0
-                    };
-                    let cov = match hole_phys {
-                        None => {
-                            if pad_phys.pixel_is_wholly_inside(ux, uy) {
-                                1.0
-                            } else {
-                                let mut hits = 0u32;
-                                for dy in SUBSAMPLES_4X4 {
-                                    let py = sy as f32 + dy;
-                                    for dx in SUBSAMPLES_4X4 {
-                                        if pad_phys.contains_point(sx as f32 + dx, py) {
-                                            hits += 1;
-                                        }
-                                    }
-                                }
-                                hits as f32 * (1.0 / 16.0)
-                            }
-                        }
-                        Some(ref hole) if blur_phys <= 0.05 => {
-                            if hole.pixel_is_wholly_inside(ux, uy) {
-                                continue;
-                            }
-                            if pad_phys.pixel_is_wholly_inside(ux, uy)
-                                && hole.pixel_is_wholly_outside(ux, uy)
-                            {
-                                1.0
-                            } else {
-                                let mut hits = 0u32;
-                                for dy in SUBSAMPLES_4X4 {
-                                    let py = sy as f32 + dy;
-                                    for dx in SUBSAMPLES_4X4 {
-                                        let px = sx as f32 + dx;
-                                        if pad_phys.contains_point(px, py)
-                                            && !hole.contains_point(px, py)
-                                        {
-                                            hits += 1;
-                                        }
-                                    }
-                                }
-                                if hits == 0 {
-                                    continue;
-                                }
-                                hits as f32 * (1.0 / 16.0)
-                            }
-                        }
-                        Some(ref hole) => {
-                            let pad_in = if pad_phys.pixel_is_wholly_inside(ux, uy) {
-                                1.0
-                            } else {
-                                let mut hits = 0u32;
-                                for dy in SUBSAMPLES_4X4 {
-                                    let py = sy as f32 + dy;
-                                    for dx in SUBSAMPLES_4X4 {
-                                        if pad_phys.contains_point(sx as f32 + dx, py) {
-                                            hits += 1;
-                                        }
-                                    }
-                                }
-                                if hits == 0 {
-                                    continue;
-                                }
-                                hits as f32 * (1.0 / 16.0)
-                            };
-                            let hole_cov = blurred_rounded_rect_coverage(
-                                sx as f32 + 0.5,
-                                sy as f32 + 0.5,
-                                hole,
-                                sigma,
-                            );
-                            (1.0 - hole_cov).clamp(0.0, 1.0) * pad_in
-                        }
-                    };
-                    let eff_a = (base_alpha * cov * clip_cov).clamp(0.0, 1.0);
-                    if eff_a <= 1.0 / 512.0 {
-                        continue;
-                    }
-                    let dst = self.pixels[row_start + sx];
-                    if eff_a >= 1.0 {
-                        self.pixels[row_start + sx] = color & 0x00ff_ffff;
-                    } else {
-                        let inv = 1.0 - eff_a;
-                        let r = (fg_rgb[0] * eff_a + ((dst >> 16) & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        let g = (fg_rgb[1] * eff_a + ((dst >> 8) & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        let b = (fg_rgb[2] * eff_a + (dst & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        self.pixels[row_start + sx] = (r << 16) | (g << 8) | b;
-                    }
+                let dst = self.pixels[row_start + sx];
+                if eff_a >= 1.0 {
+                    self.pixels[row_start + sx] = color & 0x00ff_ffff;
+                } else {
+                    let inv = 1.0 - eff_a;
+                    let r = (fg_rgb[0] * eff_a + ((dst >> 16) & 255) as f32 * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u32;
+                    let g = (fg_rgb[1] * eff_a + ((dst >> 8) & 255) as f32 * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u32;
+                    let b = (fg_rgb[2] * eff_a + (dst & 255) as f32 * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u32;
+                    self.pixels[row_start + sx] = (r << 16) | (g << 8) | b;
                 }
             }
         }
@@ -1652,6 +1538,19 @@ fn gaussian_cdf_fast(z: f32) -> f32 {
         * t;
     let half_erfc = (0.5 * poly * (-x * x).exp()).clamp(0.0, 0.5);
     if z < 0.0 { half_erfc } else { 1.0 - half_erfc }
+}
+
+fn shadow_samples(sx: u32, sy: u32, contains: impl Fn(f32, f32) -> bool) -> f32 {
+    let mut hits = 0;
+    for dy in SUBSAMPLES_4X4 {
+        let y = sy as f32 + dy;
+        for dx in SUBSAMPLES_4X4 {
+            if contains(sx as f32 + dx, y) {
+                hits += 1;
+            }
+        }
+    }
+    hits as f32 * (1.0 / 16.0)
 }
 
 fn blurred_rounded_rect_coverage(px: f32, py: f32, rect: &RoundedRect, sigma: f32) -> f32 {
