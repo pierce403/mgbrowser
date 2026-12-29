@@ -481,3 +481,7 @@
 - When counting text work, include a long offscreen run with many
   hits. Measure copies before viewport clipping as well as visible
   pixels. Test the copy result with the same UTF-8 ranges.
+- Check the downloads dialog while a real request is pending.
+  Clear the list from one tab, finish the request, then verify
+  both tabs and the saved file. A new button must not take the
+  next Enter from Close.

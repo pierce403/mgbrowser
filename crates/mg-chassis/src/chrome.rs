@@ -1152,7 +1152,7 @@ impl Browser {
             );
             index += 1;
         }
-        if !self.downloads.is_empty() && w >= 360 {
+        if self.has_finished_downloads() && w >= 360 {
             self.dialog_button(
                 c,
                 (x + 176, fy),

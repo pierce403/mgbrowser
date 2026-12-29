@@ -2305,6 +2305,15 @@ pub fn run_with_data_dir(
     loop {
         let clear_notice = loop {
             // Complete a clear before a queued close can drop its initiating tab.
+            if desktop
+                .space
+                .tabs()
+                .any(|(_, app)| app.download_clear_requested())
+            {
+                for (_, app) in desktop.space.tabs_mut() {
+                    app.clear_finished_downloads();
+                }
+            }
             let clear = desktop
                 .space
                 .tabs_mut()

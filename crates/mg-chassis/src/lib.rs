@@ -363,6 +363,7 @@ pub struct Browser {
     dl_rx: mpsc::Receiver<downloads::FetchedDownload>,
     dl_inflight: usize,
     finished_downloads: Vec<u64>,
+    download_clear: bool,
     omnibox: omnibox::OmniboxState,
     search_engine: omnibox::SearchEngine,
     search_engine_change: Option<omnibox::SearchEngine>,
@@ -760,7 +761,8 @@ impl Browser {
                 self.downloads.len(),
                 |_| [],
                 Action::DownloadPage,
-                Some(Action::ClearDownloads),
+                self.has_finished_downloads()
+                    .then_some(Action::ClearDownloads),
             )
         } else if self.settings_open {
             let mut actions = vec![
@@ -1107,6 +1109,7 @@ impl Browser {
             dl_rx,
             dl_inflight: 0,
             finished_downloads: Vec::new(),
+            download_clear: false,
             omnibox: omnibox::OmniboxState::default(),
             search_engine: omnibox::SearchEngine::default(),
             search_engine_change: None,
@@ -4528,12 +4531,11 @@ impl Browser {
                 self.modal_focus = 0;
             }
             Action::ClearDownloads => {
-                self.downloads.clear();
-                self.download_page = 0;
                 self.downloads_open = true;
-                self.modal_focus = 0;
-                self.refresh_current_internal_page();
-                self.status = "Cleared downloads list".into();
+                self.download_page = 0;
+                self.clear_finished_downloads();
+                self.download_clear = true;
+                self.status = "Cleared finished downloads".into();
             }
             Action::ToggleBookmarksBar => {
                 let next = !self.bookmarks_bar;

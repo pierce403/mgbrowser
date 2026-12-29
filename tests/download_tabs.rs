@@ -278,3 +278,73 @@ fn later_saves_cannot_evict_an_outstanding_request_at_the_history_limit() {
     assert_eq!(results[0].saved_path.as_deref(), Some("slow.html"));
     assert_eq!(results[1].saved_path.as_deref(), Some("next.html"));
 }
+
+#[test]
+fn clearing_downloads_retains_files_awaiting_a_write() {
+    let mut app = tab(&Session::new());
+    let saved = save(&mut app);
+    app.complete_download(saved, Ok("done.html".into()));
+    let err = save(&mut app);
+    app.complete_download(err, Err("fixture failure".into()));
+    let pending = save(&mut app);
+    app.handle_key(Key::Character('j'), true, false, false);
+    app.handle_key(Key::Enter, false, false, false);
+    assert_eq!(app.downloads().len(), 1);
+    assert_eq!(app.downloads()[0].id, pending);
+    assert!(app.take_download_results().is_empty());
+    // Ctrl+S must not reach the page behind the still-open dialog.
+    app.handle_key(Key::Character('s'), true, false, false);
+    assert!(app.take_pending_downloads().is_empty());
+    app.complete_download(pending, Ok("later.html".into()));
+    let result = app.take_download_results();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].saved_path.as_deref(), Some("later.html"));
+}
+
+#[test]
+fn clear_requests_reach_other_tabs_once_and_keep_pending_writes() {
+    let session = Session::new();
+    let mut one = tab(&session);
+    let mut two = tab(&session);
+    let first = save(&mut one);
+    one.complete_download(first, Err("missing".into()));
+    two.merge_download(one.downloads()[0].clone());
+    let pending = save(&mut two);
+    assert!(!one.download_clear_requested());
+    one.handle_key(Key::Character('j'), true, false, false);
+    one.handle_key(Key::Enter, false, false, false);
+    assert!(one.download_clear_requested());
+    assert!(one.downloads().is_empty());
+    for app in [&mut one, &mut two] {
+        app.clear_finished_downloads();
+        assert!(!app.download_clear_requested());
+        assert!(app.take_download_results().is_empty());
+    }
+    assert_eq!(two.downloads().len(), 1);
+    assert_eq!(two.downloads()[0].id, pending);
+
+    // With only an active transfer left, the only button is Close.
+    two.handle_key(Key::Character('j'), true, false, false);
+    two.handle_key(Key::Enter, false, false, false);
+    assert!(!two.download_clear_requested());
+    two.complete_download(pending, Ok("pending.html".into()));
+    one.merge_download(two.take_download_results().pop().unwrap());
+    assert_eq!(one.downloads(), two.downloads());
+}
+
+#[test]
+fn completion_does_not_turn_close_into_clear() {
+    for repaint in [false, true] {
+        let mut app = tab(&Session::new());
+        let pending = save(&mut app);
+        app.handle_key(Key::Character('j'), true, false, false);
+        app.paint(); // Only Close is available.
+        app.complete_download(pending, Ok("done.html".into()));
+        if repaint {
+            app.paint();
+        }
+        app.handle_key(Key::Enter, false, false, false);
+        assert_eq!(app.downloads().len(), 1);
+        assert!(!app.download_clear_requested());
+    }
+}

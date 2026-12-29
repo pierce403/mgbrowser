@@ -176,8 +176,13 @@ The manager keeps up to 64 entries, newest requests first.
 It drops a finished entry before a request still in progress.
 If a tab already has 64 requests waiting for a response or a
 save, it reports that the queue is full. Wait for a request to
-finish before trying again. Clearing the list leaves saved files
-in place.
+finish before trying again.
+
+**Clear list** removes completed and failed entries across
+desktop tabs. Active transfers continue and saved files stay
+in place. The button appears only when an entry can be removed.
+If a file finishes while the dialog is open, keyboard focus
+moves to **Close**.
 
 ## Auto-width atomic height acceptance
 

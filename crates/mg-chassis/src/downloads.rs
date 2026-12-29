@@ -289,6 +289,32 @@ impl crate::Browser {
         self.set_downloads(entries);
     }
 
+    pub(crate) fn has_finished_downloads(&self) -> bool {
+        self.downloads
+            .iter()
+            .any(|row| row.state != DownloadState::InProgress)
+    }
+
+    pub fn download_clear_requested(&self) -> bool {
+        self.download_clear
+    }
+
+    /// Apply a list clear without canceling outstanding requests or writes.
+    pub fn clear_finished_downloads(&mut self) {
+        self.download_clear = false;
+        self.finished_downloads.clear();
+        if !self.has_finished_downloads() {
+            return;
+        }
+        self.downloads
+            .retain(|d| d.state == DownloadState::InProgress);
+        if self.downloads_open {
+            self.list_changed();
+        }
+        self.refresh_current_internal_page();
+        self.dirty = true;
+    }
+
     pub fn take_pending_downloads(&mut self) -> Vec<PendingDownload> {
         std::mem::take(&mut self.pending_downloads)
     }
@@ -325,6 +351,9 @@ impl crate::Browser {
                 self.finished_downloads.remove(0);
             }
             self.finished_downloads.push(id);
+            if self.downloads_open {
+                self.list_changed();
+            }
             self.refresh_current_internal_page();
             self.dirty = true;
         }
@@ -350,12 +379,7 @@ impl crate::Browser {
     fn download_queue_full(&mut self) -> bool {
         // Reserve a save slot for each link whose response is still pending.
         // An embedding host can take the files before completing the saves.
-        let active = self
-            .downloads
-            .iter()
-            .filter(|d| d.state == DownloadState::InProgress)
-            .count();
-        if active < MAX_DOWNLOAD_HISTORY
+        if (self.downloads.len() < MAX_DOWNLOAD_HISTORY || self.has_finished_downloads())
             && self.pending_downloads.len() + self.dl_inflight < MAX_DOWNLOAD_HISTORY
         {
             return false;
