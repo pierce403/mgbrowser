@@ -129,45 +129,29 @@ fn quarter_round(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
 
 pub use crate::page_session::platform::{base64_decode_forgiving, base64_encode};
 
-// --- Method Constants ---
+// --- Host methods ---
 
-pub(super) const STORAGE_GET_ITEM: &str = "host.m2.storage.getItem";
-pub(super) const STORAGE_SET_ITEM: &str = "host.m2.storage.setItem";
-pub(super) const STORAGE_REMOVE_ITEM: &str = "host.m2.storage.removeItem";
-pub(super) const STORAGE_CLEAR: &str = "host.m2.storage.clear";
-pub(super) const STORAGE_KEY: &str = "host.m2.storage.key";
-
-pub(super) const HISTORY_PUSH_STATE: &str = "host.m2.history.pushState";
-pub(super) const HISTORY_REPLACE_STATE: &str = "host.m2.history.replaceState";
-pub(super) const HISTORY_BACK: &str = "host.m2.history.back";
-pub(super) const HISTORY_FORWARD: &str = "host.m2.history.forward";
-pub(super) const HISTORY_GO: &str = "host.m2.history.go";
-pub(super) const NAVIGATOR_SEND_BEACON: &str = "host.navigator.sendBeacon";
-
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        "host.window.setInterval" => Some(("setInterval", 1)),
-        "host.window.clearInterval" => Some(("clearInterval", 0)),
-        "host.window.requestAnimationFrame" => Some(("requestAnimationFrame", 1)),
-        "host.window.cancelAnimationFrame" => Some(("cancelAnimationFrame", 1)),
-        "host.window.queueMicrotask" => Some(("queueMicrotask", 1)),
-        "host.window.structuredClone" => Some(("structuredClone", 1)),
-        "host.window.atob" => Some(("atob", 1)),
-        "host.window.btoa" => Some(("btoa", 1)),
-        "host.window.matchMedia" => Some(("matchMedia", 1)),
-        STORAGE_GET_ITEM => Some(("getItem", 1)),
-        STORAGE_SET_ITEM => Some(("setItem", 2)),
-        STORAGE_REMOVE_ITEM => Some(("removeItem", 1)),
-        STORAGE_CLEAR => Some(("clear", 0)),
-        STORAGE_KEY => Some(("key", 1)),
-        HISTORY_PUSH_STATE => Some(("pushState", 2)),
-        HISTORY_REPLACE_STATE => Some(("replaceState", 2)),
-        HISTORY_BACK => Some(("back", 0)),
-        HISTORY_FORWARD => Some(("forward", 0)),
-        HISTORY_GO => Some(("go", 0)),
-        NAVIGATOR_SEND_BEACON => Some(("sendBeacon", 1)),
-        _ => None,
-    }
+host_methods! {
+    "host.window.setInterval": 1,
+    "host.window.clearInterval": 0,
+    "host.window.requestAnimationFrame": 1,
+    "host.window.cancelAnimationFrame": 1,
+    "host.window.queueMicrotask": 1,
+    "host.window.structuredClone": 1,
+    "host.window.atob": 1,
+    "host.window.btoa": 1,
+    "host.window.matchMedia": 1,
+    STORAGE_GET_ITEM = "host.m2.storage.getItem": 1,
+    STORAGE_SET_ITEM = "host.m2.storage.setItem": 2,
+    STORAGE_REMOVE_ITEM = "host.m2.storage.removeItem": 1,
+    STORAGE_CLEAR = "host.m2.storage.clear": 0,
+    STORAGE_KEY = "host.m2.storage.key": 1,
+    HISTORY_PUSH_STATE = "host.m2.history.pushState": 2,
+    HISTORY_REPLACE_STATE = "host.m2.history.replaceState": 2,
+    HISTORY_BACK = "host.m2.history.back": 0,
+    HISTORY_FORWARD = "host.m2.history.forward": 0,
+    HISTORY_GO = "host.m2.history.go": 0,
+    NAVIGATOR_SEND_BEACON = "host.navigator.sendBeacon": 1,
 }
 
 // --- Native JsData Types for `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder` ---

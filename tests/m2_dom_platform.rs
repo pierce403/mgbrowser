@@ -1430,3 +1430,31 @@ fn block_control_tracks_clicks_and_live_display_and_sizing_changes() {
         "false,0,20,40|true,40,0,40|true,0,20,44"
     );
 }
+
+#[test]
+fn native_method_names_and_lengths_follow_public_interfaces() {
+    let (_, reply) = start(
+        r#"<div id="out"></div><script>
+        const d = document, el = d.getElementById('out');
+        const methods = [
+            d.createDocumentFragment, d.open, d.close, d.createElement('img').decode,
+            el.scrollBy, el.setAttributeNS, d.querySelectorAll, el.matches, el.closest,
+            d.dispatchEvent, window.dispatchEvent, d.createElement('form').requestSubmit,
+            new Event('click').stopImmediatePropagation, el.getBoundingClientRect,
+            window.scrollBy, getComputedStyle(el).getPropertyValue, window.setInterval,
+            window.queueMicrotask, localStorage.setItem, history.pushState, window.fetch,
+            new XMLHttpRequest().open, d.createElement('canvas').getContext,
+            d.createElement('canvas').toDataURL, el.getAnimations, d.getAnimations
+        ];
+        el.textContent = methods.map(f => f.name + '/' + f.length).join(' ');
+        </script>"#,
+    );
+    assert_eq!(
+        text_of(&reply, "#out"),
+        "createDocumentFragment/0 open/0 close/0 decode/0 scrollBy/0 setAttributeNS/3 \
+         querySelectorAll/1 matches/1 closest/1 dispatchEvent/1 dispatchEvent/1 \
+         requestSubmit/0 stopImmediatePropagation/0 getBoundingClientRect/0 scrollBy/0 \
+         getPropertyValue/1 setInterval/1 queueMicrotask/1 setItem/2 pushState/2 fetch/1 \
+         open/2 getContext/1 toDataURL/0 getAnimations/0 getAnimations/0"
+    );
+}

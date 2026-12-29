@@ -20,24 +20,27 @@ pub(super) const MAX_STANDALONE_LISTENERS: usize = 32;
 pub(super) const MAX_BROWSER_LISTENERS: usize = 2048;
 pub(super) const MAX_MODERN_EVENTS: usize = 512;
 
-pub(super) const DISPATCH_EVENT: &str = "host.m2.dispatchEvent";
-pub(super) const ELEMENT_CLICK: &str = "host.m2.click";
-pub(super) const ELEMENT_FOCUS: &str = "host.m2.focus";
-pub(super) const ELEMENT_BLUR: &str = "host.m2.blur";
-pub(super) const ELEMENT_SELECT: &str = "host.m2.select";
-pub(super) const ELEMENT_FORM_SUBMIT: &str = "host.m2.form.submit";
-pub(super) const ELEMENT_FORM_RESET: &str = "host.m2.form.reset";
-pub(super) const ELEMENT_FORM_REQUEST_SUBMIT: &str = "host.m2.form.requestSubmit";
-pub(super) const DOC_CREATE_EVENT: &str = "host.m2.createEvent";
-pub(super) const MEVENT_PREVENT_DEFAULT: &str = "host.m2.mevent.preventDefault";
-pub(super) const MEVENT_STOP_PROPAGATION: &str = "host.m2.mevent.stopPropagation";
-pub(super) const MEVENT_STOP_IMMEDIATE: &str = "host.m2.mevent.stopImmediatePropagation";
-pub(super) const MEVENT_COMPOSED_PATH: &str = "host.m2.mevent.composedPath";
-pub(super) const MEVENT_INIT_EVENT: &str = "host.m2.mevent.initEvent";
-pub(super) const MEVENT_INIT_UI_EVENT: &str = "host.m2.mevent.initUIEvent";
-pub(super) const MEVENT_INIT_MOUSE_EVENT: &str = "host.m2.mevent.initMouseEvent";
-pub(super) const MEVENT_INIT_CUSTOM_EVENT: &str = "host.m2.mevent.initCustomEvent";
-pub(super) const MEVENT_GET_MODIFIER_STATE: &str = "host.m2.mevent.getModifierState";
+host_methods! {
+    DISPATCH_EVENT = "host.m2.dispatchEvent": 1,
+    "host.window.dispatchEvent": 1,
+    ELEMENT_CLICK = "host.m2.click": 0,
+    ELEMENT_FOCUS = "host.m2.focus": 0,
+    ELEMENT_BLUR = "host.m2.blur": 0,
+    ELEMENT_SELECT = "host.m2.select": 0,
+    ELEMENT_FORM_SUBMIT = "host.m2.form.submit": 0,
+    ELEMENT_FORM_RESET = "host.m2.form.reset": 0,
+    ELEMENT_FORM_REQUEST_SUBMIT = "host.m2.form.requestSubmit": 0,
+    MEVENT_PREVENT_DEFAULT = "host.m2.mevent.preventDefault": 0,
+    MEVENT_STOP_PROPAGATION = "host.m2.mevent.stopPropagation": 0,
+    MEVENT_STOP_IMMEDIATE = "host.m2.mevent.stopImmediatePropagation": 0,
+    MEVENT_COMPOSED_PATH = "host.m2.mevent.composedPath": 0,
+    DOC_CREATE_EVENT = "host.m2.createEvent": 1,
+    MEVENT_INIT_EVENT = "host.m2.mevent.initEvent": 1,
+    MEVENT_INIT_UI_EVENT = "host.m2.mevent.initUIEvent": 1,
+    MEVENT_INIT_MOUSE_EVENT = "host.m2.mevent.initMouseEvent": 1,
+    MEVENT_INIT_CUSTOM_EVENT = "host.m2.mevent.initCustomEvent": 1,
+    MEVENT_GET_MODIFIER_STATE = "host.m2.mevent.getModifierState": 1,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EventFlavor {
@@ -253,30 +256,6 @@ pub(super) const WINDOW_HANDLER_PROPERTIES: &[&str] = &[
     "onpopstate",
     "onhashchange",
 ];
-
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        DISPATCH_EVENT | "host.window.dispatchEvent" => Some(("dispatchEvent", 1)),
-        ELEMENT_CLICK => Some(("click", 0)),
-        ELEMENT_FOCUS => Some(("focus", 0)),
-        ELEMENT_BLUR => Some(("blur", 0)),
-        ELEMENT_SELECT => Some(("select", 0)),
-        ELEMENT_FORM_SUBMIT => Some(("submit", 0)),
-        ELEMENT_FORM_RESET => Some(("reset", 0)),
-        ELEMENT_FORM_REQUEST_SUBMIT => Some(("requestSubmit", 0)),
-        MEVENT_PREVENT_DEFAULT => Some(("preventDefault", 0)),
-        MEVENT_STOP_PROPAGATION => Some(("stopPropagation", 0)),
-        MEVENT_STOP_IMMEDIATE => Some(("stopImmediatePropagation", 0)),
-        MEVENT_COMPOSED_PATH => Some(("composedPath", 0)),
-        DOC_CREATE_EVENT => Some(("createEvent", 1)),
-        MEVENT_INIT_EVENT => Some(("initEvent", 1)),
-        MEVENT_INIT_UI_EVENT => Some(("initUIEvent", 1)),
-        MEVENT_INIT_MOUSE_EVENT => Some(("initMouseEvent", 1)),
-        MEVENT_INIT_CUSTOM_EVENT => Some(("initCustomEvent", 1)),
-        MEVENT_GET_MODIFIER_STATE => Some(("getModifierState", 1)),
-        _ => None,
-    }
-}
 
 pub(super) fn register(context: &mut Context) -> Result<(), String> {
     let event_proto = ObjectInitializer::new(context)

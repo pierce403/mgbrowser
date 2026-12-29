@@ -26,29 +26,16 @@ const MAX_ABORT_SIGNALS: usize = 256;
 const MAX_XHR_INSTANCES: usize = 128;
 const MAX_PENDING_FETCHES: usize = 64;
 
-pub(super) const SIGNAL_THROW_IF_ABORTED: &str = "host.m2.signal.throwIfAborted";
-pub(super) const XHR_OPEN: &str = "host.m2.xhr.open";
-pub(super) const XHR_SET_REQUEST_HEADER: &str = "host.m2.xhr.setRequestHeader";
-pub(super) const XHR_SEND: &str = "host.m2.xhr.send";
-pub(super) const XHR_ABORT: &str = "host.m2.xhr.abort";
-pub(super) const XHR_GET_RESPONSE_HEADER: &str = "host.m2.xhr.getResponseHeader";
-pub(super) const XHR_GET_ALL_RESPONSE_HEADERS: &str = "host.m2.xhr.getAllResponseHeaders";
-pub(super) const XHR_OVERRIDE_MIME_TYPE: &str = "host.m2.xhr.overrideMimeType";
-pub(super) const WINDOW_FETCH: &str = "host.window.fetch";
-
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        SIGNAL_THROW_IF_ABORTED => Some(("throwIfAborted", 0)),
-        XHR_OPEN => Some(("open", 2)),
-        XHR_SET_REQUEST_HEADER => Some(("setRequestHeader", 2)),
-        XHR_SEND => Some(("send", 0)),
-        XHR_ABORT => Some(("abort", 0)),
-        XHR_GET_RESPONSE_HEADER => Some(("getResponseHeader", 1)),
-        XHR_GET_ALL_RESPONSE_HEADERS => Some(("getAllResponseHeaders", 0)),
-        XHR_OVERRIDE_MIME_TYPE => Some(("overrideMimeType", 1)),
-        WINDOW_FETCH => Some(("fetch", 1)),
-        _ => None,
-    }
+host_methods! {
+    SIGNAL_THROW_IF_ABORTED = "host.m2.signal.throwIfAborted": 0,
+    XHR_OPEN = "host.m2.xhr.open": 2,
+    XHR_SET_REQUEST_HEADER = "host.m2.xhr.setRequestHeader": 2,
+    XHR_SEND = "host.m2.xhr.send": 0,
+    XHR_ABORT = "host.m2.xhr.abort": 0,
+    XHR_GET_RESPONSE_HEADER = "host.m2.xhr.getResponseHeader": 1,
+    XHR_GET_ALL_RESPONSE_HEADERS = "host.m2.xhr.getAllResponseHeaders": 0,
+    XHR_OVERRIDE_MIME_TYPE = "host.m2.xhr.overrideMimeType": 1,
+    WINDOW_FETCH = "host.window.fetch": 1,
 }
 
 #[derive(Clone, Trace, Finalize)]

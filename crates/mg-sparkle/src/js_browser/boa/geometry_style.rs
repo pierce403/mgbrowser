@@ -20,22 +20,22 @@ use modern::boa_engine::{
 };
 use std::sync::Arc;
 
-pub(super) const GET_COMPUTED_STYLE: &str = "host.window.getComputedStyle";
-pub(super) const WINDOW_SCROLL_TO: &str = "host.window.scrollTo";
-pub(super) const WINDOW_SCROLL: &str = "host.window.scroll";
-pub(super) const WINDOW_SCROLL_BY: &str = "host.window.scrollBy";
-
-pub(super) const EL_GET_BCR: &str = "host.m2.getBoundingClientRect";
-pub(super) const EL_GET_CLIENT_RECTS: &str = "host.m2.getClientRects";
-pub(super) const EL_SCROLL_INTO_VIEW: &str = "host.m2.scrollIntoView";
-pub(super) const DOC_ELEMENT_FROM_POINT: &str = "host.m4.elementFromPoint";
-pub(super) const DOC_ELEMENTS_FROM_POINT: &str = "host.m4.elementsFromPoint";
-
-pub(super) const CS_GET_PROPERTY_VALUE: &str = "host.m2.cs.getPropertyValue";
-pub(super) const CS_GET_PROPERTY_PRIORITY: &str = "host.m2.cs.getPropertyPriority";
-pub(super) const CS_SET_PROPERTY: &str = "host.m2.cs.setProperty";
-pub(super) const CS_REMOVE_PROPERTY: &str = "host.m2.cs.removeProperty";
-pub(super) const CS_ITEM: &str = "host.m2.cs.item";
+host_methods! {
+    GET_COMPUTED_STYLE = "host.window.getComputedStyle": 1,
+    WINDOW_SCROLL_TO = "host.window.scrollTo": 0,
+    WINDOW_SCROLL = "host.window.scroll": 0,
+    WINDOW_SCROLL_BY = "host.window.scrollBy": 0,
+    EL_GET_BCR = "host.m2.getBoundingClientRect": 0,
+    EL_GET_CLIENT_RECTS = "host.m2.getClientRects": 0,
+    EL_SCROLL_INTO_VIEW = "host.m2.scrollIntoView": 0,
+    DOC_ELEMENT_FROM_POINT = "host.m4.elementFromPoint": 2,
+    DOC_ELEMENTS_FROM_POINT = "host.m4.elementsFromPoint": 2,
+    CS_GET_PROPERTY_VALUE = "host.m2.cs.getPropertyValue": 1,
+    CS_GET_PROPERTY_PRIORITY = "host.m2.cs.getPropertyPriority": 1,
+    CS_SET_PROPERTY = "host.m2.cs.setProperty": 2,
+    CS_REMOVE_PROPERTY = "host.m2.cs.removeProperty": 1,
+    CS_ITEM = "host.m2.cs.item": 1,
+}
 
 const COMPUTED_PROP_NAMES: &[&str] = &[
     "display",
@@ -112,26 +112,6 @@ pub(super) struct CachedLayout {
     pub boxes: Vec<LayoutBox>,
     pub borders: Vec<(usize, (f32, f32, f32, f32))>,
     pub scroll_height: f32,
-}
-
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        GET_COMPUTED_STYLE => Some(("getComputedStyle", 1)),
-        WINDOW_SCROLL_TO => Some(("scrollTo", 0)),
-        WINDOW_SCROLL => Some(("scroll", 0)),
-        WINDOW_SCROLL_BY => Some(("scrollBy", 0)),
-        EL_GET_BCR => Some(("getBoundingClientRect", 0)),
-        EL_GET_CLIENT_RECTS => Some(("getClientRects", 0)),
-        EL_SCROLL_INTO_VIEW => Some(("scrollIntoView", 0)),
-        DOC_ELEMENT_FROM_POINT => Some(("elementFromPoint", 2)),
-        DOC_ELEMENTS_FROM_POINT => Some(("elementsFromPoint", 2)),
-        CS_GET_PROPERTY_VALUE => Some(("getPropertyValue", 1)),
-        CS_GET_PROPERTY_PRIORITY => Some(("getPropertyPriority", 1)),
-        CS_SET_PROPERTY => Some(("setProperty", 2)),
-        CS_REMOVE_PROPERTY => Some(("removeProperty", 1)),
-        CS_ITEM => Some(("item", 1)),
-        _ => None,
-    }
 }
 
 pub(super) fn register(context: &mut Context) -> Result<(), String> {

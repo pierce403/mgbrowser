@@ -8,9 +8,11 @@ use modern::boa_engine::object::{
     builtins::{JsArray, JsArrayBuffer, JsTypedArray, JsUint8Array},
 };
 
-pub(super) const CANVAS_GET_CONTEXT: &str = "host.canvas.getContext";
-pub(super) const CANVAS_TO_DATA_URL: &str = "host.canvas.toDataURL";
-pub(super) const CANVAS_TO_BLOB: &str = "host.canvas.toBlob";
+host_methods! {
+    CANVAS_GET_CONTEXT = "host.canvas.getContext": 1,
+    CANVAS_TO_DATA_URL = "host.canvas.toDataURL": 0,
+    CANVAS_TO_BLOB = "host.canvas.toBlob": 1,
+}
 
 const DEFAULT_WIDTH: u32 = 300;
 const DEFAULT_HEIGHT: u32 = 150;
@@ -2283,15 +2285,6 @@ pub(super) fn install_globals(context: &mut Context) -> Result<(), String> {
         link_ctor_global(&global, ctor_name, &ctor, &proto, context)?;
     }
     Ok(())
-}
-
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        CANVAS_GET_CONTEXT => Some(("getContext", 1)),
-        CANVAS_TO_DATA_URL => Some(("toDataURL", 0)),
-        CANVAS_TO_BLOB => Some(("toBlob", 1)),
-        _ => None,
-    }
 }
 
 fn receiver_canvas_node(this: &JsValue, context: &mut Context) -> JsResult<usize> {

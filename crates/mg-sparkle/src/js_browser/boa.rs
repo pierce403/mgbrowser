@@ -36,6 +36,31 @@ use std::{
     time::{Duration, Instant},
 };
 
+// A native function normally exposes the last part of its internal path.
+// Resolve this at compile time, with an explicit name for exceptions.
+const fn host_method_name(path: &'static str) -> &'static str {
+    let mut start = path.len();
+    while start > 0 && path.as_bytes()[start - 1] != b'.' {
+        start -= 1;
+    }
+    path.split_at(start).1
+}
+
+macro_rules! host_methods {
+    (@name $path:literal as $name:literal) => { $name };
+    (@name $path:literal) => { const { super::host_method_name($path) } };
+    ($($($id:ident = )? $path:literal $(as $name:literal)? : $length:literal),+ $(,)?) => {
+        $($(pub(super) const $id: &str = $path;)?)+
+
+        pub(super) fn method_metadata(path: &str) -> Option<(&'static str, usize)> {
+            match path {
+                $($path => Some((host_methods!(@name $path $(as $name)?), $length)),)+
+                _ => None,
+            }
+        }
+    };
+}
+
 mod automation;
 mod canvas;
 mod console;
