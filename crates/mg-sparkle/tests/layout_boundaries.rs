@@ -1,10 +1,10 @@
 //! Generic layout boundary regressions, not website-specific acceptance.
 pub mod common;
 
-use common::{fonts, geometry, rect};
+use common::{geometry, rect};
 use mg_sparkle::{
     document::{Document, ResourceData, parse},
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 fn document(body: &str) -> Document {
@@ -17,18 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, scale: f32) -> Frame {
-    let mut fonts = fonts();
-    let frame = render_scaled(
-        document,
-        &mut fonts,
-        Viewport {
-            width: 320,
-            height: 200,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    );
+    let frame = common::render_at(document, 320, 200, 0, scale);
     assert!(
         !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
             diagnostic.kind,

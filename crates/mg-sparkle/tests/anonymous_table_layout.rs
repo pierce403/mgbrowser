@@ -4,7 +4,7 @@ pub mod common;
 use common::{fonts, geometry, hit, pixel, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Controls, Frame, Viewport, render_scaled},
+    render::Frame,
 };
 
 fn document(body: &str) -> Document {
@@ -17,17 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(doc: &Document, width: u32, scale: f32) -> Frame {
-    render_scaled(
-        doc,
-        &mut fonts(),
-        Viewport {
-            width,
-            height: 300,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    )
+    common::render_at(doc, width, 300, 0, scale)
 }
 
 fn styled(frame: &Frame) {

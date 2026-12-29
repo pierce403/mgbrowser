@@ -1,11 +1,8 @@
 //! Numeric positioned-context fixtures, not full CSS stacking or live evidence.
 pub mod common;
 
-use common::{fonts, hit, pixel};
-use mg_sparkle::{
-    document::parse,
-    render::{Controls, Frame, Viewport, render_scaled},
-};
+use common::{hit, pixel};
+use mg_sparkle::{document::parse, render::Frame};
 
 fn frame(body: &str, scale: f32) -> Frame {
     let doc = parse(
@@ -14,18 +11,7 @@ fn frame(body: &str, scale: f32) -> Frame {
         ),
         "https://fixture.example/",
     );
-    let mut fonts = fonts();
-    render_scaled(
-        &doc,
-        &mut fonts,
-        Viewport {
-            width: 320,
-            height: 200,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    )
+    common::render_at(&doc, 320, 200, 0, scale)
 }
 
 fn styled(frame: &Frame) {

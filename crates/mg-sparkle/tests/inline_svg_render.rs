@@ -1,10 +1,10 @@
 //! Public inline-SVG rendering, not screenshots or claims about a live site.
 pub mod common;
 
-use common::{fonts, geometry, hit, pixel, rect};
+use common::{geometry, hit, pixel, rect};
 use mg_sparkle::{
     document::{Document, ResourceData, parse},
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 fn document(body: &str) -> Document {
@@ -17,18 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, scroll: i32, scale: f32) -> Frame {
-    let mut fonts = fonts();
-    let frame = render_scaled(
-        document,
-        &mut fonts,
-        Viewport {
-            width: 320,
-            height: 200,
-            scroll,
-        },
-        &Controls::default(),
-        scale,
-    );
+    let frame = common::render_at(document, 320, 200, scroll, scale);
     assert!(
         !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
             diagnostic.kind,

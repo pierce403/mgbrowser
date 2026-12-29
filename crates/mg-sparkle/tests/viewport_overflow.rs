@@ -4,10 +4,10 @@
 //! for independently scrolling arbitrary elements or root scrollbar controls.
 pub mod common;
 
-use common::{fonts, pixel};
+use common::pixel;
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 fn document(root: &str, body: &str, contents: &str) -> Document {
@@ -20,18 +20,7 @@ fn document(root: &str, body: &str, contents: &str) -> Document {
 }
 
 fn frame(document: &Document, scroll: i32, scale: f32) -> Frame {
-    let mut fonts = fonts();
-    let frame = render_scaled(
-        document,
-        &mut fonts,
-        Viewport {
-            width: 320,
-            height: 200,
-            scroll,
-        },
-        &Controls::default(),
-        scale,
-    );
+    let frame = common::render_at(document, 320, 200, scroll, scale);
     assert!(
         !frame
             .diagnostics

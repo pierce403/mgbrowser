@@ -3,10 +3,10 @@
 //! The original atomic_inline.rs controls remain a separate frozen suite.
 pub mod common;
 
-use common::{contains, fonts, geometry, rect};
+use common::{contains, geometry, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 type Rect = (i32, i32, u32, u32);
@@ -66,17 +66,7 @@ fn sequence(
 }
 
 fn render(document: &Document, scale: f32) -> Frame {
-    let frame = render_scaled(
-        document,
-        &mut fonts(),
-        Viewport {
-            width: 400,
-            height: 160,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    );
+    let frame = common::render_at(document, 400, 160, 0, scale);
     assert_eq!(frame.diagnostics.omitted, 0);
     assert!(
         frame.diagnostics.entries.is_empty(),

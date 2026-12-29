@@ -3,10 +3,10 @@
 //! Existing atomic-inline and formatting-inline tests remain unchanged.
 pub mod common;
 
-use common::{contains, fonts, geometry, rect};
+use common::{contains, geometry, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 type Rect = (i32, i32, u32, u32);
@@ -48,17 +48,7 @@ fn single(context: &str, css: &str, line_css: &str, content: &str) -> Document {
 }
 
 fn render(document: &Document, scale: f32) -> Frame {
-    let frame = render_scaled(
-        document,
-        &mut fonts(),
-        Viewport {
-            width: 384,
-            height: 192,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    );
+    let frame = common::render_at(document, 384, 192, 0, scale);
     assert_eq!(frame.diagnostics.omitted, 0);
     assert!(
         frame.diagnostics.entries.is_empty(),

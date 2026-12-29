@@ -4,7 +4,7 @@ pub mod common;
 use common::{fonts, geometry, pixel, rect};
 use mg_sparkle::{
     document::{Document, ResourceData, parse},
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 fn document(body: &str) -> Document {
@@ -17,17 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, width: u32, height: u32, scroll: i32, scale: f32) -> Frame {
-    let frame = render_scaled(
-        document,
-        &mut fonts(),
-        Viewport {
-            width,
-            height,
-            scroll,
-        },
-        &Controls::default(),
-        scale,
-    );
+    let frame = common::render_at(document, width, height, scroll, scale);
     assert!(
         !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
             diagnostic.kind,

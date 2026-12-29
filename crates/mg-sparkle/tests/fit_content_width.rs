@@ -4,7 +4,7 @@ pub mod common;
 use common::{fonts, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Controls, Frame, Viewport, render_scaled},
+    render::Frame,
     style,
 };
 
@@ -17,17 +17,7 @@ fn document(body: &str) -> Document {
     )
 }
 fn frame(document: &Document, width: u32, scale: f32) -> Frame {
-    let frame = render_scaled(
-        document,
-        &mut fonts(),
-        Viewport {
-            width,
-            height: 300,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    );
+    let frame = common::render_at(document, width, 300, 0, scale);
     assert!(
         !frame
             .diagnostics
@@ -237,17 +227,7 @@ fn max_keyword_preservation_keeps_function_and_unresolved_grid_area_truthful() {
     let doc = document(
         "<div style='display:grid;grid-template-columns:1fr 1fr'><div style='width:200px;max-width:fit-content'>text</div></div>",
     );
-    let f = render_scaled(
-        &doc,
-        &mut fonts(),
-        Viewport {
-            width: 320,
-            height: 300,
-            scroll: 0,
-        },
-        &Controls::default(),
-        1.0,
-    );
+    let f = common::render_at(&doc, 320, 300, 0, 1.0);
     assert!(
         f.diagnostics
             .entries
@@ -324,17 +304,7 @@ fn min_keyword_is_typed_but_function_and_grid_area_remain_explicit_boundaries() 
     let doc = document(
         "<div style='display:grid;grid-template-columns:1fr 1fr'><div style='min-width:fit-content'>text</div></div>",
     );
-    let f = render_scaled(
-        &doc,
-        &mut fonts(),
-        Viewport {
-            width: 320,
-            height: 300,
-            scroll: 0,
-        },
-        &Controls::default(),
-        1.0,
-    );
+    let f = common::render_at(&doc, 320, 300, 0, 1.0);
     assert!(
         f.diagnostics
             .entries

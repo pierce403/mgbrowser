@@ -1,10 +1,10 @@
 //! Generic horizontal-LTR synthesized column baselines, not a WPT rewrite.
 pub mod common;
 
-use common::{fonts, rect};
+use common::rect;
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 fn document(body: &str) -> Document {
@@ -17,18 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, scale: f32) -> Frame {
-    let mut fonts = fonts();
-    render_scaled(
-        document,
-        &mut fonts,
-        Viewport {
-            width: 300,
-            height: 200,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    )
+    common::render_at(document, 300, 200, 0, scale)
 }
 
 fn styled(frame: &Frame) {

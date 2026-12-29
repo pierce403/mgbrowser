@@ -1,10 +1,10 @@
 //! Public-render checks for used gradient boxes, not just style snapshots.
 pub mod common;
 
-use common::{fonts, pixel};
+use common::pixel;
 use mg_sparkle::{
     document::parse,
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 fn frame(body: &str, scale: f32, scroll: i32) -> Frame {
@@ -14,18 +14,7 @@ fn frame(body: &str, scale: f32, scroll: i32) -> Frame {
         ),
         "https://fixture.example/",
     );
-    let mut fonts = fonts();
-    let frame = render_scaled(
-        &document,
-        &mut fonts,
-        Viewport {
-            width: 40,
-            height: 24,
-            scroll,
-        },
-        &Controls::default(),
-        scale,
-    );
+    let frame = common::render_at(&document, 40, 24, scroll, scale);
     assert!(
         frame.diagnostics.entries.is_empty(),
         "{:?}",

@@ -1,10 +1,10 @@
 //! End-to-end Milestone 3 CSS & Layout fidelity regressions.
 pub mod common;
 
-use common::{fonts, rect as box_of};
+use common::rect as box_of;
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Controls, Frame, Viewport, render_scaled},
+    render::Frame,
 };
 
 fn render_doc(html: &str, width: u32, height: u32, scroll: i32) -> (Document, Frame) {
@@ -14,17 +14,7 @@ fn render_doc(html: &str, width: u32, height: u32, scroll: i32) -> (Document, Fr
         ),
         "https://fixture.example/",
     );
-    let f = render_scaled(
-        &doc,
-        &mut fonts(),
-        Viewport {
-            width,
-            height,
-            scroll,
-        },
-        &Controls::default(),
-        1.0,
-    );
+    let f = common::render_at(&doc, width, height, scroll, 1.0);
     assert!(
         f.diagnostics.entries.is_empty(),
         "unexpected diagnostics: {:?}",

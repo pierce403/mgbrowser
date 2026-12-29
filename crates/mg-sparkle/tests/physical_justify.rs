@@ -2,10 +2,10 @@
 //! No upstream bytes, script runtime, network resources or WPT pass claims.
 pub mod common;
 
-use common::{fonts, geometry, rect};
+use common::{geometry, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Action, Controls, Frame, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 type Rect = (i32, i32, u32, u32);
@@ -25,18 +25,7 @@ fn document(body: &str) -> Document {
 }
 
 fn render(document: &Document, scale: f32) -> Frame {
-    let mut fonts = fonts();
-    render_scaled(
-        document,
-        &mut fonts,
-        Viewport {
-            width: 360,
-            height: 240,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    )
+    common::render_at(document, 360, 240, 0, scale)
 }
 
 fn clean_frame(document: &Document, scale: f32) -> Frame {

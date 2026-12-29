@@ -3,7 +3,7 @@
 use mg_sparkle::{
     document::Document,
     paint::Fonts,
-    render::{Action, Frame, Hit, LayoutBox},
+    render::{Action, Controls, Frame, Hit, LayoutBox, Viewport, render_scaled},
 };
 
 pub fn fonts() -> Fonts {
@@ -15,6 +15,20 @@ pub fn fonts() -> Fonts {
         .unwrap(),
     )
     .unwrap()
+}
+
+pub fn render_at(document: &Document, width: u32, height: u32, scroll: i32, scale: f32) -> Frame {
+    render_scaled(
+        document,
+        &mut fonts(),
+        Viewport {
+            width,
+            height,
+            scroll,
+        },
+        &Controls::default(),
+        scale,
+    )
 }
 
 pub fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
