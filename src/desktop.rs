@@ -536,23 +536,13 @@ impl Desktop {
         blank: bool,
         debugging: bool,
     ) -> Result<App, String> {
-        let fonts = platform::load_fonts().map_err(|error| error.to_string())?;
+        let fonts = platform::load_fonts()?;
         let active = self
             .space
             .active_tab()
             .and_then(|tab| self.space.get(tab))
             .ok_or("No active native tab")?;
-        let scripts = std::sync::Arc::new(if self.interactive_scripts {
-            platform::LinuxScripts::interactive()
-        } else {
-            platform::LinuxScripts::default()
-        });
-        let mut app = if blank {
-            App::new_blank_with_session(fonts, scripts, self.session.clone())
-        } else {
-            App::new_with_session(fonts, scripts, self.session.clone())
-        };
-        app.set_build_info(env!("CARGO_PKG_VERSION"), crate::COMPILED, crate::REVISION);
+        let mut app = tab_with_session(fonts, &self.session, self.interactive_scripts, blank);
         app.set_theme_preference(active.theme_preference());
         app.set_scale_preference(active.scale_preference());
         app.set_search_engine(active.search_engine());
@@ -565,10 +555,7 @@ impl Desktop {
         app.set_scripts_enabled(self.scripts);
         app.set_debugging(debugging);
         app.set_host_clipboard_enabled(true);
-        match bookmarks.load() {
-            Ok(entries) => app.set_bookmarks(entries),
-            Err(error) => app.set_bookmark_status(error),
-        }
+        load_bookmarks(&mut app, bookmarks);
         Ok(app)
     }
 
@@ -1754,60 +1741,102 @@ fn save_cdp_or_user_download(
     res
 }
 
-struct HeadlessRuntime {
-    initial: String,
-    has_initial_url: bool,
-    restore_tabs: Vec<String>,
-    scripts: bool,
-    interactive_scripts: bool,
-    cdp: Option<BrowserCdp>,
-    remote_debugging_pipe: bool,
-    no_startup_window: bool,
-    session: mg_chassis::net::Session,
-    bookmarks: crate::bookmarks::BookmarkStore,
-    history: crate::history::HistoryStore,
-    downloads: crate::downloads::DownloadStore,
-}
-
-fn new_headless_page(
+fn tab_with_session(
+    fonts: Fonts,
     session: &mg_chassis::net::Session,
-    bookmarks: &crate::bookmarks::BookmarkStore,
-    scripts: bool,
     interactive_scripts: bool,
-    debugging: bool,
     blank: bool,
-) -> Result<App, String> {
-    let fonts = platform::load_fonts().map_err(|error| error.to_string())?;
-    let runtime = std::sync::Arc::new(if interactive_scripts {
+) -> App {
+    let scripts = std::sync::Arc::new(if interactive_scripts {
         platform::LinuxScripts::interactive()
     } else {
         platform::LinuxScripts::default()
     });
-    let mut page = if blank {
-        App::new_blank_with_session(fonts, runtime, session.clone())
+    let mut app = if blank {
+        App::new_blank_with_session(fonts, scripts, session.clone())
     } else {
-        App::new_with_session(fonts, runtime, session.clone())
+        App::new_with_session(fonts, scripts, session.clone())
     };
-    page.set_build_info(env!("CARGO_PKG_VERSION"), crate::COMPILED, crate::REVISION);
-    page.set_chrome(false);
-    page.resize_surface(1280, 720);
-    page.set_scripts_enabled(scripts);
-    page.set_debugging(debugging);
+    app.set_build_info(env!("CARGO_PKG_VERSION"), crate::COMPILED, crate::REVISION);
+
+    app
+}
+
+fn load_bookmarks(app: &mut App, bookmarks: &crate::bookmarks::BookmarkStore) {
     match bookmarks.load() {
-        Ok(entries) => page.set_bookmarks(entries),
-        Err(error) => page.set_bookmark_status(error),
+        Ok(entries) => app.set_bookmarks(entries),
+        Err(error) => app.set_bookmark_status(error),
     }
-    Ok(page)
+}
+
+fn load_preferences(
+    app: &mut App,
+    history: &crate::history::HistoryStore,
+    settings: &Settings,
+    previous_session: &[mg_chassis::SessionTab],
+) {
+    app.set_previous_session(previous_session.to_vec());
+    if let Ok(entries) = history.load() {
+        app.set_browsing_history(entries);
+    }
+    match settings.load() {
+        Ok(preferences) => {
+            app.set_theme_preference(preferences.theme);
+            app.set_scale_preference(preferences.scale);
+            app.set_search_engine(preferences.search_engine);
+            app.set_bookmarks_bar(preferences.bookmarks_bar);
+        }
+        Err(error) => {
+            eprintln!("SETTINGS: {error}");
+            app.set_settings_status(error);
+        }
+    }
+}
+
+struct HeadlessRuntime {
+    initial: String,
+    has_initial_url: bool,
+    restore_tabs: Vec<String>,
+    cdp: Option<BrowserCdp>,
+    remote_debugging_pipe: bool,
+    no_startup_window: bool,
+    downloads: crate::downloads::DownloadStore,
+    tabs: HeadlessTabs,
+}
+
+struct HeadlessTabs {
+    session: mg_chassis::net::Session,
+    bookmarks: crate::bookmarks::BookmarkStore,
+    history: crate::history::HistoryStore,
+    selected: Option<(Settings, Vec<mg_chassis::SessionTab>)>,
+    scripts: bool,
+    interactive_scripts: bool,
+    debugging: bool,
+}
+
+impl HeadlessTabs {
+    fn open(&self, blank: bool) -> Result<App, String> {
+        let fonts = platform::load_fonts()?;
+        let mut page = tab_with_session(fonts, &self.session, self.interactive_scripts, blank);
+        page.set_chrome(false);
+        page.resize_surface(1280, 720);
+        page.set_scripts_enabled(self.scripts);
+        page.set_debugging(self.debugging);
+        load_bookmarks(&mut page, &self.bookmarks);
+        if let Some((settings, previous_session)) = &self.selected {
+            load_preferences(&mut page, &self.history, settings, previous_session);
+        }
+        Ok(page)
+    }
 }
 
 fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box<dyn Error>> {
     let mut pages: BTreeMap<u64, App> = BTreeMap::new();
     let mut next_id: u64 = 1;
-    let debugging = rt.cdp.is_some();
     if !rt.no_startup_window || rt.has_initial_url {
         initial_app.set_chrome(false);
         initial_app.resize_surface(1280, 720);
-        initial_app.set_debugging(debugging);
+        initial_app.set_debugging(rt.tabs.debugging);
         initial_app.navigate(rt.initial.clone(), None, true);
         let id = next_id;
         next_id += 1;
@@ -1817,14 +1846,7 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
         if pages.len() >= Limits::default().tabs {
             break;
         }
-        let mut page = new_headless_page(
-            &rt.session,
-            &rt.bookmarks,
-            rt.scripts,
-            rt.interactive_scripts,
-            debugging,
-            false,
-        )?;
+        let mut page = rt.tabs.open(false)?;
         page.navigate(url, None, true);
         let id = next_id;
         next_id += 1;
@@ -1839,14 +1861,7 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
             let new_tab = pages.get_mut(&id).and_then(App::take_new_tab_request_full);
             if let Some(req) = new_tab
                 && pages.len() < Limits::default().tabs
-                && let Ok(mut page) = new_headless_page(
-                    &rt.session,
-                    &rt.bookmarks,
-                    rt.scripts,
-                    rt.interactive_scripts,
-                    debugging,
-                    false,
-                )
+                && let Ok(mut page) = rt.tabs.open(false)
             {
                 page.navigate(req.url, None, true);
                 let new_id = next_id;
@@ -1858,7 +1873,7 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
                 .map(App::take_history_changes)
                 .unwrap_or_default();
             if !hist_changes.is_empty()
-                && let Ok(updated) = rt.history.apply_batch(&hist_changes)
+                && let Ok(updated) = rt.tabs.history.apply_batch(&hist_changes)
             {
                 for page in pages.values_mut() {
                     page.set_browsing_history(updated.clone());
@@ -1903,14 +1918,7 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
                         if pages.len() >= Limits::default().tabs {
                             Err("Maximum16 tabs reached".into())
                         } else {
-                            match new_headless_page(
-                                &rt.session,
-                                &rt.bookmarks,
-                                rt.scripts,
-                                rt.interactive_scripts,
-                                true,
-                                true,
-                            ) {
+                            match rt.tabs.open(true) {
                                 Ok(mut page) => {
                                     let id = next_id;
                                     next_id += 1;
@@ -1978,7 +1986,20 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
     }
 }
 
-pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
+pub fn run(app: App, options: Options) -> Result<(), Box<dyn Error>> {
+    run_with_data_dir(app, options, None)
+}
+
+/// Use the same explicit profile for desktop stores, headless tabs and relaunch.
+pub fn run_with_data_dir(
+    mut app: App,
+    options: Options,
+    data_dir: Option<&std::path::Path>,
+) -> Result<(), Box<dyn Error>> {
+    use crate::{bookmarks::BookmarkStore, history::HistoryStore, session_store::SessionStore};
+    if data_dir.is_some_and(|dir| !dir.is_absolute()) {
+        return Err("Expected an absolute user data directory".into());
+    }
     let Options {
         initial,
         has_initial_url,
@@ -1994,31 +2015,14 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
         no_startup_window,
         session,
     } = options;
-    let settings = Settings::user();
-    let bookmarks = crate::bookmarks::BookmarkStore::user();
-    let history = crate::history::HistoryStore::user();
+    let file = |name: &str| data_dir.map(|dir| dir.join(name));
+    let settings = file("settings.json").map_or_else(Settings::user, Settings::at_path);
+    let bookmarks = file("bookmarks.json").map_or_else(BookmarkStore::user, BookmarkStore::at_path);
+    let history = file("history.json").map_or_else(HistoryStore::user, HistoryStore::at_path);
+    let session_store = file("session.json").map_or_else(SessionStore::user, SessionStore::at_path);
     let downloads = crate::downloads::DownloadStore::user();
-    let session_store = crate::session_store::SessionStore::user();
-    app.set_previous_session(previous_session.clone());
-    match bookmarks.load() {
-        Ok(entries) => app.set_bookmarks(entries),
-        Err(error) => app.set_bookmark_status(error),
-    }
-    if let Ok(entries) = history.load() {
-        app.set_browsing_history(entries);
-    }
-    match settings.load() {
-        Ok(preferences) => {
-            app.set_theme_preference(preferences.theme);
-            app.set_scale_preference(preferences.scale);
-            app.set_search_engine(preferences.search_engine);
-            app.set_bookmarks_bar(preferences.bookmarks_bar);
-        }
-        Err(error) => {
-            eprintln!("SETTINGS: {error}");
-            app.set_settings_status(error);
-        }
-    }
+    load_bookmarks(&mut app, &bookmarks);
+    load_preferences(&mut app, &history, &settings, &previous_session);
     let (update_tx, update_rx) = std::sync::mpsc::channel();
     let mut update_running = false;
     let mut restart_ready = false;
@@ -2049,14 +2053,18 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                 initial,
                 has_initial_url,
                 restore_tabs,
-                scripts: restart_scripts,
-                interactive_scripts,
+                tabs: HeadlessTabs {
+                    session,
+                    bookmarks,
+                    history,
+                    selected: data_dir.map(|_| (settings, previous_session)),
+                    scripts: restart_scripts,
+                    interactive_scripts,
+                    debugging: cdp.is_some(),
+                },
                 cdp,
                 remote_debugging_pipe,
                 no_startup_window,
-                session,
-                bookmarks,
-                history,
                 downloads,
             },
         );
@@ -2744,7 +2752,13 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                     }
                 })
                 .collect::<Vec<_>>();
-            match crate::restart::launch_tabs(&executable, &urls, restart_scripts, auto_update) {
+            match crate::restart::launch_in_profile(
+                &executable,
+                &urls,
+                restart_scripts,
+                auto_update,
+                data_dir,
+            ) {
                 Ok(child) => {
                     eprintln!("RESTART: launched pid={}", child.id());
                     return Ok(());
@@ -2941,5 +2955,50 @@ mod display_coordinate_tests {
         let plan = space.prepare_detach(replacement).unwrap();
         space.commit_detach(plan).unwrap();
         assert!(!membership_changed(&mut previous, &space));
+    }
+}
+
+#[cfg(test)]
+mod headless_tests {
+    use super::*;
+    #[test]
+    fn selected_tabs_start_with_their_profiles_history_and_preferences() {
+        use mg_chassis::{history::HistoryChange, omnibox::SearchEngine};
+        let dir = std::env::temp_dir().join(format!("mg-headless-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let settings = Settings::at_path(dir.join("settings.json"));
+        settings
+            .save(Preferences {
+                search_engine: SearchEngine::Wikipedia,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut tabs = HeadlessTabs {
+            session: mg_chassis::net::Session::new(),
+            bookmarks: crate::bookmarks::BookmarkStore::at_path(dir.join("bookmarks.json")),
+            history: crate::history::HistoryStore::at_path(dir.join("history.json")),
+            scripts: false,
+            interactive_scripts: false,
+            debugging: true,
+            selected: Some((settings, Vec::new())),
+        };
+        let visits = tabs
+            .history
+            .apply_batch(&[HistoryChange::Record {
+                url: "https://fixture.example/".into(),
+                title: "Marker".into(),
+                timestamp_secs: 123,
+            }])
+            .unwrap();
+        for blank in [true, false] {
+            let page = tabs.open(blank).unwrap();
+            assert_eq!(page.browsing_history(), &visits);
+            assert_eq!(page.search_engine(), SearchEngine::Wikipedia);
+        }
+        tabs.selected = None;
+        let page = tabs.open(true).unwrap();
+        assert!(page.browsing_history().is_empty());
+        assert_ne!(page.search_engine(), SearchEngine::Wikipedia);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -173,7 +173,8 @@ autocomplete dropdown (`Up`/`Down`/`Enter`/click across bookmarks, history, and
 `chrome://bookmarks`, `chrome://downloads`, `chrome://settings`, and
 `chrome://version` pages; Find in Page (`Ctrl+F` / `F3` / `Shift+F3`) with live
 match counter, active/inactive highlights, and scroll-into-view; persistent
-user-local `$XDG_CONFIG_HOME/mgbrowser/history.json` (`O_NOFOLLOW`, `0o600`,
+user-local `history.json` in the [selected profile](docs/RUNNING.md#choosing-a-profile-directory)
+or the default configuration directory (`O_NOFOLLOW`, `0o600`,
 advisory `flock`, up to 512 distinct URLs, newest first, within 2 MiB
 of serialized history, `Ctrl+H`) and Clear Browsing Data
 (`Ctrl+Shift+Delete`); pure-Rust file downloads (`Content-Disposition:

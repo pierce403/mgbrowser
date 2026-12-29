@@ -8,7 +8,11 @@ static ALLOCATOR: platform::worker_memory::WorkerAllocator =
     platform::worker_memory::WorkerAllocator;
 fn main() -> Result<(), Box<dyn Error>> {
     // Worker dispatch must precede fonts, display, networking and debug-server setup.
-    match std::env::args().nth(1).as_deref() {
+    match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+    {
         Some("--about") => {
             println!(
                 "mgbrowser {}\nCompiled: {COMPILED}\nCommit: {REVISION}\nExperimental Preview : Apache-2.0",
@@ -32,7 +36,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "Ctrl+T: new tab; Ctrl+Shift+T: reopen closed tab; Ctrl+N: new window.\nCtrl+W: close tab; Ctrl+Shift+W: close window; Ctrl+1..9 / Ctrl+Tab: switch tabs; F11: fullscreen.\nInternal pages: chrome://newtab, chrome://history, chrome://bookmarks, chrome://downloads, chrome://settings, chrome://version.\nDrag tabs to reorder, detach into windows or split left/right; middle-click or right-click tabs.\nMenu > Settings: theme, browser size, search engine and bookmarks bar (saved automatically).\nSize defaults to the desktop DPI; Ctrl+plus/minus changes size, Ctrl+0 restores System.\nAlt+plus/minus/0 or Ctrl+Wheel zooms the current tab (25%..500%) without scaling chrome.\nMenu > About: version, compile time and commit.\n  --about                      Print build details\n  --update                     Check, verify and install a newer release\n  --restore-session            Reopen tabs saved from the previous desktop session\n  --no-auto-update             Disable background updates for this launch\nMGBROWSER_NO_AUTO_UPDATE=1 also disables background checks.\n"
             );
             println!(
-                "mgbrowser {} : Experimental Preview\nUsage: mgbrowser [URL] [OPTIONS]\nExample: mgbrowser https://example.com/\n\n  --profile [URL]              Profile page load, external scripts, and render cache\n  --disable-scripts             Disable isolated Boa page JavaScript\n  --enable-scripts              Explicitly enable isolated Boa page JavaScript (default)\n  --remote-debugging-port PORT  Enable partial loopback CDP (0: free port)\n  --script-worker-selftest      Check restricted worker isolation\n  --version                    Print version\n  --help                       Show this help\n\nRequires Linux x86_64, X11/XWayland and a DejaVu/Liberation font.\nSet MGBROWSER_FONT to a TrueType/OpenType font file if needed.\nCtrl+L address; Enter navigate; Tab fields; Alt+Left back; wheel scroll.\nModern-web compatibility is poor. Do not use for sensitive browsing.",
+                "mgbrowser {} : Experimental Preview\nUsage: mgbrowser [URL] [OPTIONS]\nExample: mgbrowser https://example.com/\n\n  --user-data-dir DIR           Keep desktop settings and browsing data in DIR\n  --profile [URL]              Profile page load, external scripts, and render cache\n  --disable-scripts             Disable isolated Boa page JavaScript\n  --enable-scripts              Explicitly enable isolated Boa page JavaScript (default)\n  --remote-debugging-port PORT  Enable partial loopback CDP (0: free port)\n  --script-worker-selftest      Check restricted worker isolation\n  --version                    Print version\n  --help                       Show this help\n\nRequires Linux x86_64, X11/XWayland and a DejaVu/Liberation font.\nSet MGBROWSER_FONT to a TrueType/OpenType font file if needed.\nCtrl+L address; Enter navigate; Tab fields; Alt+Left back; wheel scroll.\nModern-web compatibility is poor. Do not use for sensitive browsing.",
                 env!("CARGO_PKG_VERSION")
             );
             return Ok(());
@@ -72,7 +76,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut journey = JourneyOptions::default();
     let executable = std::env::current_exe()?;
     let mut auto_update = updater::automatic_enabled(&executable);
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|s| {
+            s.into_string()
+                .map_err(|_| "Expected UTF-8 command-line arguments")
+        })
+        .collect::<Result<_, _>>()?;
+    let value_arg = |i: usize| {
+        args.get(i)
+            .filter(|s| s.as_str() != "--user-data-dir" && !s.starts_with("--user-data-dir="))
+    };
     let automation_mode = args.iter().any(|arg| {
         matches!(
             arg.as_str(),
@@ -110,19 +124,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--no-startup-window" => no_startup_window = true,
             "--enable-automation" => {}
             "--user-data-dir" => {
-                if let Some(next) = args.get(i + 1)
-                    && !next.starts_with('-')
-                {
-                    user_data_dir = Some(std::path::PathBuf::from(next));
-                    i += 1;
-                }
+                i += 1;
+                let dir = args
+                    .get(i)
+                    .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                    .ok_or("--user-data-dir requires a directory")?;
+                user_data_dir = Some(dir.into());
             }
             value if value.starts_with("--user-data-dir=") => {
-                if let Some((_, dir)) = value.split_once('=')
-                    && !dir.is_empty()
-                {
-                    user_data_dir = Some(std::path::PathBuf::from(dir));
+                let dir = value.strip_prefix("--user-data-dir=").unwrap();
+                if dir.is_empty() {
+                    return Err("--user-data-dir requires a directory".into());
                 }
+                user_data_dir = Some(dir.into());
             }
             "--profile" => {
                 profile_mode = true;
@@ -170,7 +184,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--smoke-search" => {
                 i += 1;
                 journey.query = Some(
-                    args.get(i)
+                    value_arg(i)
                         .ok_or("--smoke-search requires a query")?
                         .clone(),
                 );
@@ -182,8 +196,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--exit-after-smoke" => journey.exit_after = true,
             "--evidence-dir" => {
                 i += 1;
-                journey.evidence_dir = args
-                    .get(i)
+                journey.evidence_dir = value_arg(i)
                     .ok_or("--evidence-dir requires a directory")?
                     .clone();
             }
@@ -271,36 +284,30 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
         return Ok(());
     }
-    let abs_user_data_dir = user_data_dir.and_then(|dir| {
-        if dir.is_absolute() {
-            Some(dir)
-        } else {
-            std::env::current_dir().ok().map(|cwd| cwd.join(dir))
-        }
-    });
+    let abs_user_data_dir = user_data_dir.map(std::path::absolute).transpose()?;
     let allow_default_profile = !headless || std::env::var_os("XDG_CONFIG_HOME").is_some();
-    if let Some(dir) = &abs_user_data_dir {
-        let store = std::sync::Arc::new(mg_browser::local_storage::LocalStorageStore::at_path(
-            dir.join("local_storage.json"),
-        ));
-        if let Ok(snapshot) = store.load() {
-            session.load_local_storage_snapshot(snapshot);
-        }
-        session.set_storage_persistence(Some(store));
-    } else if allow_default_profile {
-        let store = std::sync::Arc::new(mg_browser::local_storage::LocalStorageStore::user());
+    use mg_browser::{local_storage::LocalStorageStore, session_store::SessionStore};
+    if abs_user_data_dir.is_some() || allow_default_profile {
+        let store = std::sync::Arc::new(
+            abs_user_data_dir
+                .as_ref()
+                .map_or_else(LocalStorageStore::user, |dir| {
+                    LocalStorageStore::at_path(dir.join("local_storage.json"))
+                }),
+        );
         if let Ok(snapshot) = store.load() {
             session.load_local_storage_snapshot(snapshot);
         }
         session.set_storage_persistence(Some(store));
     }
-    let session_store = if let Some(dir) = &abs_user_data_dir {
-        mg_browser::session_store::SessionStore::at_path(dir.join("session.json"))
-    } else {
-        mg_browser::session_store::SessionStore::user()
-    };
     let mut previous_session = if abs_user_data_dir.is_some() || allow_default_profile {
-        session_store.load().unwrap_or_default()
+        abs_user_data_dir
+            .as_ref()
+            .map_or_else(SessionStore::user, |dir| {
+                SessionStore::at_path(dir.join("session.json"))
+            })
+            .load()
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -323,7 +330,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         auto_update = false;
     }
     app.configure_journey(journey);
-    desktop::run(
+    desktop::run_with_data_dir(
         app,
         desktop::Options {
             initial,
@@ -340,5 +347,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             no_startup_window,
             session,
         },
+        abs_user_data_dir.as_deref(),
     )
 }

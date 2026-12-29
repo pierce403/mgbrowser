@@ -50,6 +50,12 @@ fn json_bytes(value: &impl serde::Serialize) -> Result<u64, String> {
 }
 
 impl HistoryStore {
+    pub(crate) fn at_path(path: PathBuf) -> Self {
+        Self {
+            path: path.is_absolute().then_some(path),
+        }
+    }
+
     pub fn user() -> Self {
         Self {
             path: crate::store_file::user_path("history.json"),

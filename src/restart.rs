@@ -18,7 +18,17 @@ pub fn launch_tabs(
     scripts: bool,
     auto_update: bool,
 ) -> Result<Child, String> {
-    restart_command(target, urls, scripts, auto_update)?
+    launch_in_profile(target, urls, scripts, auto_update, None)
+}
+
+pub(crate) fn launch_in_profile(
+    target: &Path,
+    urls: &[String],
+    scripts: bool,
+    auto_update: bool,
+    data_dir: Option<&Path>,
+) -> Result<Child, String> {
+    restart_command(target, urls, scripts, auto_update, data_dir)?
         .spawn()
         .map_err(|e| format!("Restart failed; this window remains open: {e}"))
 }
@@ -28,6 +38,7 @@ fn restart_command(
     urls: &[String],
     scripts: bool,
     auto_update: bool,
+    data_dir: Option<&Path>,
 ) -> Result<Command, String> {
     if !target.is_absolute() {
         return Err("Restart target must be an absolute executable path".into());
@@ -55,6 +66,12 @@ fn restart_command(
     }
     if !auto_update {
         command.arg("--no-auto-update");
+    }
+    if let Some(dir) = data_dir {
+        let name = dir
+            .to_str()
+            .ok_or("Restart requires a UTF-8 profile directory")?;
+        command.arg("--user-data-dir").arg(name);
     }
     Ok(command)
 }
@@ -93,7 +110,8 @@ mod tests {
             "http://localhost:7878/search?q=Rust%20%26%20caf%C3%A9".into(),
             "https://example.com/quote'and;semicolon".into(),
         ];
-        let command = restart_command(Path::new("/tmp/mgbrowser"), &urls, true, false).unwrap();
+        let command =
+            restart_command(Path::new("/tmp/mgbrowser"), &urls, true, false, None).unwrap();
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_str().unwrap())
@@ -111,6 +129,25 @@ mod tests {
             ]
         );
         assert!(!args.iter().any(|arg| arg.contains("remote-debugging")));
+
+        let dir = Path::new("/tmp/selected = profile");
+        let selected =
+            restart_command(Path::new("/tmp/mgbrowser"), &urls, true, false, Some(dir)).unwrap();
+        let mut expected = args;
+        expected.extend(["--user-data-dir", dir.to_str().unwrap()]);
+        assert!(selected.get_args().eq(expected));
+        use std::os::unix::ffi::OsStrExt;
+        let invalid = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/\xff"));
+        assert!(
+            restart_command(
+                Path::new("/tmp/mgbrowser"),
+                &urls,
+                true,
+                false,
+                Some(invalid)
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -124,9 +161,9 @@ mod tests {
             vec!["https://example.com/\0".into()],
             vec!["https://example.com/\n".into()],
         ] {
-            assert!(restart_command(target, &urls, false, true).is_err());
+            assert!(restart_command(target, &urls, false, true, None).is_err());
         }
         let valid = vec!["https://example.com/".into(); 16];
-        assert!(restart_command(target, &valid, false, true).is_ok());
+        assert!(restart_command(target, &valid, false, true, None).is_ok());
     }
 }

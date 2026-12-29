@@ -389,3 +389,6 @@
 - Two suites may use the same realm checks with different authored
   pages. Keep page and URL local, then compare every script and
   test body as well as the set of names Cargo actually ran.
+- For explicit profile selection, seed two separate directories
+  with different markers and check both reads and writes. Include
+  the first target of a headless launch with no startup window.

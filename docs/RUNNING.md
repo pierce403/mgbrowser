@@ -105,7 +105,26 @@ HTTP(S) uses our own HTTP/1.1 transport and the selected experimental RustCrypto
 TLS provider, with public trust roots and certificate verification. Cookies are
 memory-only. HTML zero-delay refreshes are bounded. The script worker has a
 restricted process boundary, but the browser's renderer/network do not. There is
-no credential store, HTTP/2, proxy configuration or persistent browsing profile.
+no credential store, HTTP/2 or proxy configuration.
+
+## Choosing a profile directory
+
+Pass `--user-data-dir DIR` or `--user-data-dir=DIR` to keep desktop
+preferences, bookmarks, browsing history, the open-tab snapshot and
+local storage together. The files are `settings.json`, `bookmarks.json`,
+`history.json`, `session.json` and `local_storage.json` directly in DIR.
+For example, run `mgbrowser --user-data-dir "reading profile" chrome://newtab`.
+Relative paths resolve against the starting working directory. A desktop
+restart keeps the selected directory. An empty or missing value is an error.
+Use UTF-8 paths for the command line and restart.
+
+Without the flag the desktop uses `$XDG_CONFIG_HOME/mgbrowser` or
+`$HOME/.config/mgbrowser`. Headless mode also honors a selected directory
+for history and local storage. It reads the same bookmarks, settings
+and previous session when it creates tabs, including when the browser
+starts with no windows. It does not write the desktop's open-tab snapshot.
+Cookies stay in memory. Downloads keep their own destination. The separate
+`--profile` performance measurement exits before desktop startup.
 
 ## Auto-width atomic height acceptance
 
