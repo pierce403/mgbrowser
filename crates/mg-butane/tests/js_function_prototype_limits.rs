@@ -6,9 +6,12 @@ mod support;
 
 #[path = "support/allocation.rs"]
 pub mod allocation;
+#[path = "support/exhaustion.rs"]
+pub mod exhaustion;
 
-use allocation::{LIMIT, deltas, report};
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
+use allocation::{deltas, leave as leave_budget, report};
+use exhaustion::{failure, latch};
+use mg_butane::runtime::{AllocationPhase, Runtime, Value};
 use support::NoIo;
 
 const CALL: u64 = 265;
@@ -23,50 +26,6 @@ fn invoke(runtime: &mut Runtime, function: Value, args: Vec<Value>) -> Result<Va
 fn invoke_global(runtime: &mut Runtime, name: &str) -> Result<Value, String> {
     let function = runtime.get_global(name);
     invoke(runtime, function, vec![])
-}
-
-fn leave_budget(runtime: &mut Runtime, desired: u64) {
-    runtime.set_global("padding", Value::String(Vec::new()));
-    let remaining = LIMIT - report(runtime).accepted_bytes;
-    assert!(remaining > desired + 2);
-    let units = ((remaining - desired) / 2) as usize;
-    runtime.set_global("padding", Value::String(vec![b'p' as u16; units]));
-    let after = report(runtime);
-    assert!(after.first_rejected.is_none());
-    assert!((desired..=desired + 1).contains(&(LIMIT - after.accepted_bytes)));
-}
-
-fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
-    assert_eq!(
-        runtime
-            .execute("var forbidden_later=true;", &mut NoIo)
-            .unwrap_err(),
-        error
-    );
-    assert_eq!(runtime.get_global("forbidden_later"), Value::Undefined);
-    assert_eq!(
-        invoke(runtime, Value::Native("Number".into()), vec![]).unwrap_err(),
-        error
-    );
-    runtime.set_global("forbidden_ingress", Value::text("not admitted"));
-    assert_eq!(runtime.get_global("forbidden_ingress"), Value::Undefined);
-    assert_eq!(report(runtime), first);
-}
-
-fn failure(
-    runtime: &Runtime,
-    error: &str,
-    phase: AllocationPhase,
-    request: u64,
-) -> AllocationReport {
-    assert!(error.contains("allocation budget exhausted"), "{error}");
-    let first = report(runtime);
-    let rejected = first.first_rejected.unwrap();
-    assert_eq!(rejected.phase, phase);
-    assert_eq!(rejected.accepted_bytes, first.accepted_bytes);
-    assert_eq!(rejected.requested_bytes, request);
-    assert!(request > LIMIT - first.accepted_bytes);
-    first
 }
 
 fn reader_realm() -> Runtime {

@@ -6,9 +6,12 @@ mod support;
 
 #[path = "support/allocation.rs"]
 pub mod allocation;
+#[path = "support/exhaustion.rs"]
+pub mod exhaustion;
 
-use allocation::{LIMIT, report, runtime_only};
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
+use allocation::{leave as leave_budget, report, runtime_only};
+use exhaustion::{allocation_failure, latch};
+use mg_butane::runtime::{AllocationPhase, Runtime, Value};
 use support::NoIo;
 
 const UNREAD_CALL: u64 = 128 + 128 + "arguments".len() as u64;
@@ -30,47 +33,6 @@ fn call_cost(parameters: &str, body: &str, args: Vec<Value>) -> (Value, u64) {
     let before = report(&runtime);
     let value = call(&mut runtime, function, args).unwrap();
     (value, runtime_only(before, report(&runtime)))
-}
-
-fn leave_budget(runtime: &mut Runtime, desired: u64) {
-    // Existing public global-property ingress pays its real UTF-16 payload.
-    // The empty property metadata is admitted before calculating the padding.
-    runtime.set_global("padding", Value::String(Vec::new()));
-    let remaining = LIMIT - report(runtime).accepted_bytes;
-    assert!(remaining > desired + 2);
-    let units = ((remaining - desired) / 2) as usize;
-    runtime.set_global("padding", Value::String(vec![b'p' as u16; units]));
-    let after = report(runtime);
-    assert!(after.first_rejected.is_none());
-    assert!((desired..=desired + 1).contains(&(LIMIT - after.accepted_bytes)));
-}
-
-fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
-    assert_eq!(
-        runtime
-            .execute("var forbidden_later=true;", &mut NoIo)
-            .unwrap_err(),
-        error
-    );
-    assert_eq!(runtime.get_global("forbidden_later"), Value::Undefined);
-    assert_eq!(
-        call(runtime, Value::Native("Number".into()), vec![]).unwrap_err(),
-        error
-    );
-    runtime.set_global("forbidden_ingress", Value::text("not admitted"));
-    assert_eq!(runtime.get_global("forbidden_ingress"), Value::Undefined);
-    assert_eq!(report(runtime), first);
-}
-
-fn allocation_failure(runtime: &Runtime, error: &str, request: u64) -> AllocationReport {
-    assert!(error.contains("allocation budget exhausted"), "{error}");
-    let first = report(runtime);
-    let failure = first.first_rejected.unwrap();
-    assert_eq!(failure.phase, AllocationPhase::Runtime);
-    assert_eq!(failure.accepted_bytes, first.accepted_bytes);
-    assert_eq!(failure.requested_bytes, request);
-    assert!(request > LIMIT - first.accepted_bytes);
-    first
 }
 
 #[test]

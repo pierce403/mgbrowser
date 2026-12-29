@@ -511,3 +511,5 @@
   when its text fits. Check labels with the same font and size
   used to paint each row. Keep live frame timings out of static
   pixel comparisons.
+- Preserve the first global property admission as well as the final
+  padding in budget checks. Verify which phase each caller rejects.
