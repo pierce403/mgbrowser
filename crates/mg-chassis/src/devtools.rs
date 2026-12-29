@@ -2208,6 +2208,24 @@ impl Browser {
             self.dirty = true;
             return;
         }
+        if let Some(movement) = crate::clipboard::CaretMove::from_keysym(sym) {
+            if movement == crate::clipboard::CaretMove::Right
+                && !shift
+                && let Some(rest) = self.console_completion_suffix()
+            {
+                self.console_insert_text(rest);
+                return;
+            }
+            movement.apply(
+                &self.devtools.console_input,
+                &mut self.devtools.console_cursor,
+                &mut self.devtools.console_anchor,
+                ctrl,
+                shift,
+            );
+            self.dirty = true;
+            return;
+        }
         match sym {
             0xff0d => {
                 if shift {
@@ -2254,92 +2272,6 @@ impl Browser {
                     self.devtools.console_anchor = anc;
                     self.dirty = true;
                 }
-            }
-            0xff51 => {
-                let mut cur = self.devtools.console_cursor;
-                let mut anc = self.devtools.console_anchor;
-                let target = if !shift
-                    && let Some((b0, _)) =
-                        crate::clipboard::normalized_range(&self.devtools.console_input, cur, anc)
-                {
-                    b0
-                } else if ctrl {
-                    crate::clipboard::prev_word_boundary(&self.devtools.console_input, cur)
-                } else {
-                    crate::clipboard::prev_char_boundary(&self.devtools.console_input, cur)
-                };
-                crate::clipboard::edit_move_cursor(
-                    &self.devtools.console_input,
-                    &mut cur,
-                    &mut anc,
-                    target,
-                    shift,
-                );
-                self.devtools.console_cursor = cur;
-                self.devtools.console_anchor = anc;
-                self.dirty = true;
-            }
-            0xff53 => {
-                let mut cur = self.devtools.console_cursor;
-                let mut anc = self.devtools.console_anchor;
-                if !shift
-                    && anc.is_none()
-                    && cur >= self.devtools.console_input.len()
-                    && let Some(rest) = self.console_completion_suffix()
-                {
-                    let owned = rest.to_owned();
-                    self.console_insert_text(&owned);
-                    return;
-                }
-                let target = if !shift
-                    && let Some((_, b1)) =
-                        crate::clipboard::normalized_range(&self.devtools.console_input, cur, anc)
-                {
-                    b1
-                } else if ctrl {
-                    crate::clipboard::next_word_boundary(&self.devtools.console_input, cur)
-                } else {
-                    crate::clipboard::next_char_boundary(&self.devtools.console_input, cur)
-                };
-                crate::clipboard::edit_move_cursor(
-                    &self.devtools.console_input,
-                    &mut cur,
-                    &mut anc,
-                    target,
-                    shift,
-                );
-                self.devtools.console_cursor = cur;
-                self.devtools.console_anchor = anc;
-                self.dirty = true;
-            }
-            0xff50 => {
-                let mut cur = self.devtools.console_cursor;
-                let mut anc = self.devtools.console_anchor;
-                crate::clipboard::edit_move_cursor(
-                    &self.devtools.console_input,
-                    &mut cur,
-                    &mut anc,
-                    0,
-                    shift,
-                );
-                self.devtools.console_cursor = cur;
-                self.devtools.console_anchor = anc;
-                self.dirty = true;
-            }
-            0xff57 => {
-                let end = self.devtools.console_input.len();
-                let mut cur = self.devtools.console_cursor;
-                let mut anc = self.devtools.console_anchor;
-                crate::clipboard::edit_move_cursor(
-                    &self.devtools.console_input,
-                    &mut cur,
-                    &mut anc,
-                    end,
-                    shift,
-                );
-                self.devtools.console_cursor = cur;
-                self.devtools.console_anchor = anc;
-                self.dirty = true;
             }
             0xff52 => {
                 if !self.devtools.console_history.is_empty() {
@@ -2414,6 +2346,13 @@ impl Browser {
             .field_anchor
             .filter(|(k, _)| *k == kind)
             .map(|(_, a)| a);
+        if let Some(movement) = crate::clipboard::CaretMove::from_keysym(sym) {
+            let (buf, cur, _) = self.field_state_mut(kind);
+            movement.apply(buf, cur, &mut anc, ctrl, shift);
+            self.devtools.field_anchor = anc.map(|a| (kind, a));
+            self.dirty = true;
+            return;
+        }
         match sym {
             0xff0d => {
                 match kind {
@@ -2455,57 +2394,6 @@ impl Browser {
                     }
                     self.dirty = true;
                 }
-            }
-            0xff51 => {
-                {
-                    let (buf, cur, _) = self.field_state_mut(kind);
-                    let target = if !shift
-                        && let Some((b0, _)) = crate::clipboard::normalized_range(buf, *cur, anc)
-                    {
-                        b0
-                    } else if ctrl {
-                        crate::clipboard::prev_word_boundary(buf, *cur)
-                    } else {
-                        crate::clipboard::prev_char_boundary(buf, *cur)
-                    };
-                    crate::clipboard::edit_move_cursor(buf, cur, &mut anc, target, shift);
-                }
-                self.devtools.field_anchor = anc.map(|a| (kind, a));
-                self.dirty = true;
-            }
-            0xff53 => {
-                {
-                    let (buf, cur, _) = self.field_state_mut(kind);
-                    let target = if !shift
-                        && let Some((_, b1)) = crate::clipboard::normalized_range(buf, *cur, anc)
-                    {
-                        b1
-                    } else if ctrl {
-                        crate::clipboard::next_word_boundary(buf, *cur)
-                    } else {
-                        crate::clipboard::next_char_boundary(buf, *cur)
-                    };
-                    crate::clipboard::edit_move_cursor(buf, cur, &mut anc, target, shift);
-                }
-                self.devtools.field_anchor = anc.map(|a| (kind, a));
-                self.dirty = true;
-            }
-            0xff50 => {
-                {
-                    let (buf, cur, _) = self.field_state_mut(kind);
-                    crate::clipboard::edit_move_cursor(buf, cur, &mut anc, 0, shift);
-                }
-                self.devtools.field_anchor = anc.map(|a| (kind, a));
-                self.dirty = true;
-            }
-            0xff57 => {
-                {
-                    let (buf, cur, _) = self.field_state_mut(kind);
-                    let end = buf.len();
-                    crate::clipboard::edit_move_cursor(buf, cur, &mut anc, end, shift);
-                }
-                self.devtools.field_anchor = anc.map(|a| (kind, a));
-                self.dirty = true;
             }
             _ => {
                 if !ctrl && !alt {

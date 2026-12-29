@@ -188,22 +188,58 @@ pub(crate) fn normalized_range(
     (a != c).then_some((a.min(c), a.max(c)))
 }
 
-pub(crate) fn edit_move_cursor(
-    s: &str,
-    cursor: &mut usize,
-    anchor: &mut Option<usize>,
-    target: usize,
-    shift: bool,
-) {
-    let cur = clamp_utf8(s, *cursor);
-    let dst = clamp_utf8(s, target);
-    if shift {
-        let anc = anchor.map_or(cur, |a| clamp_utf8(s, a));
-        *cursor = dst;
-        *anchor = (anc != dst).then_some(anc);
-    } else {
-        *cursor = dst;
-        *anchor = None;
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum CaretMove {
+    Home,
+    Left,
+    Right,
+    End,
+}
+
+impl CaretMove {
+    pub(crate) fn from_keysym(sym: u32) -> Option<Self> {
+        match sym {
+            0xff50 => Some(Self::Home),
+            0xff51 => Some(Self::Left),
+            0xff53 => Some(Self::Right),
+            0xff57 => Some(Self::End),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn apply(
+        self,
+        text: &str,
+        cursor: &mut usize,
+        anchor: &mut Option<usize>,
+        ctrl: bool,
+        shift: bool,
+    ) {
+        let cur = clamp_utf8(text, *cursor);
+        // Without Shift, an arrow collapses a selection to that edge,
+        // even when Ctrl would otherwise move by a word.
+        let selection = if shift {
+            None
+        } else {
+            normalized_range(text, cur, *anchor)
+        };
+        let target = match (self, selection) {
+            (Self::Home, _) => 0,
+            (Self::End, _) => text.len(),
+            (Self::Left, Some((start, _))) => start,
+            (Self::Right, Some((_, end))) => end,
+            (Self::Left, _) if ctrl => prev_word_boundary(text, cur),
+            (Self::Right, _) if ctrl => next_word_boundary(text, cur),
+            (Self::Left, _) => prev_char_boundary(text, cur),
+            (Self::Right, _) => next_char_boundary(text, cur),
+        };
+        *cursor = target;
+        *anchor = if shift {
+            let fixed = anchor.map_or(cur, |a| clamp_utf8(text, a));
+            (fixed != target).then_some(fixed)
+        } else {
+            None
+        };
     }
 }
 
@@ -1343,6 +1379,18 @@ impl Browser {
 
     fn handle_address_edit_key(&mut self, sym: u32, ctrl: bool, shift: bool) -> bool {
         self.ensure_address_range_synced();
+        if let Some(movement) = CaretMove::from_keysym(sym) {
+            movement.apply(
+                &self.address,
+                &mut self.selection.address_cursor,
+                &mut self.selection.address_anchor,
+                ctrl,
+                shift,
+            );
+            self.sync_address_selection_flags();
+            self.dirty = true;
+            return true;
+        }
         let mut cur = self.selection.address_cursor;
         let mut anc = self.selection.address_anchor;
         match sym {
@@ -1366,55 +1414,6 @@ impl Browser {
                 }
                 true
             }
-            0xff51 => {
-                let target =
-                    if !shift && let Some((b0, _)) = normalized_range(&self.address, cur, anc) {
-                        b0
-                    } else if ctrl {
-                        prev_word_boundary(&self.address, cur)
-                    } else {
-                        prev_char_boundary(&self.address, cur)
-                    };
-                edit_move_cursor(&self.address, &mut cur, &mut anc, target, shift);
-                self.selection.address_cursor = cur;
-                self.selection.address_anchor = anc;
-                self.sync_address_selection_flags();
-                self.dirty = true;
-                true
-            }
-            0xff53 => {
-                let target =
-                    if !shift && let Some((_, b1)) = normalized_range(&self.address, cur, anc) {
-                        b1
-                    } else if ctrl {
-                        next_word_boundary(&self.address, cur)
-                    } else {
-                        next_char_boundary(&self.address, cur)
-                    };
-                edit_move_cursor(&self.address, &mut cur, &mut anc, target, shift);
-                self.selection.address_cursor = cur;
-                self.selection.address_anchor = anc;
-                self.sync_address_selection_flags();
-                self.dirty = true;
-                true
-            }
-            0xff50 => {
-                edit_move_cursor(&self.address, &mut cur, &mut anc, 0, shift);
-                self.selection.address_cursor = cur;
-                self.selection.address_anchor = anc;
-                self.sync_address_selection_flags();
-                self.dirty = true;
-                true
-            }
-            0xff57 => {
-                let end = self.address.len();
-                edit_move_cursor(&self.address, &mut cur, &mut anc, end, shift);
-                self.selection.address_cursor = cur;
-                self.selection.address_anchor = anc;
-                self.sync_address_selection_flags();
-                self.dirty = true;
-                true
-            }
             _ => false,
         }
     }
@@ -1430,6 +1429,18 @@ impl Browser {
             return false;
         };
         self.ensure_input_range_synced(node);
+        if let Some(movement) = CaretMove::from_keysym(sym) {
+            movement.apply(
+                self.values.get(&node).unwrap_or(&default),
+                &mut self.selection.input_cursor,
+                &mut self.selection.input_anchor,
+                ctrl,
+                shift,
+            );
+            self.sync_input_selection_flags(node);
+            self.dirty = true;
+            return true;
+        }
         let mut cur = self.selection.input_cursor;
         let mut anc = self.selection.input_anchor;
         match sym {
@@ -1461,57 +1472,6 @@ impl Browser {
                     self.edit_versions.insert(node, self.next_edit);
                     self.dirty = true;
                 }
-                true
-            }
-            0xff51 => {
-                let val = self.current_input_value(node).unwrap_or_default();
-                let target = if !shift && let Some((b0, _)) = normalized_range(&val, cur, anc) {
-                    b0
-                } else if ctrl {
-                    prev_word_boundary(&val, cur)
-                } else {
-                    prev_char_boundary(&val, cur)
-                };
-                edit_move_cursor(&val, &mut cur, &mut anc, target, shift);
-                self.selection.input_cursor = cur;
-                self.selection.input_anchor = anc;
-                self.sync_input_selection_flags(node);
-                self.dirty = true;
-                true
-            }
-            0xff53 => {
-                let val = self.current_input_value(node).unwrap_or_default();
-                let target = if !shift && let Some((_, b1)) = normalized_range(&val, cur, anc) {
-                    b1
-                } else if ctrl {
-                    next_word_boundary(&val, cur)
-                } else {
-                    next_char_boundary(&val, cur)
-                };
-                edit_move_cursor(&val, &mut cur, &mut anc, target, shift);
-                self.selection.input_cursor = cur;
-                self.selection.input_anchor = anc;
-                self.sync_input_selection_flags(node);
-                self.dirty = true;
-                true
-            }
-            0xff50 => {
-                let val = self.current_input_value(node).unwrap_or_default();
-                edit_move_cursor(&val, &mut cur, &mut anc, 0, shift);
-                self.selection.input_cursor = cur;
-                self.selection.input_anchor = anc;
-                self.sync_input_selection_flags(node);
-                self.dirty = true;
-                true
-            }
-            0xff57 => {
-                let val = self.current_input_value(node).unwrap_or_default();
-                let end = val.len();
-                edit_move_cursor(&val, &mut cur, &mut anc, end, shift);
-                self.selection.input_cursor = cur;
-                self.selection.input_anchor = anc;
-                self.sync_input_selection_flags(node);
-                self.dirty = true;
                 true
             }
             _ => false,
@@ -2152,5 +2112,73 @@ mod tests {
             page_labels,
             vec!["Copy", "Select all", "Inspect element", "Close"]
         );
+    }
+
+    #[test]
+    fn arrow_collapse_and_console_completion_respect_the_selected_utf8_range() {
+        let mut app = app();
+        let s = "é🙂con";
+        app.document = document::parse("<input id=i>", "https://fixture.example/");
+        let id = app.document.query_selector(0, "#i").unwrap().unwrap();
+        let kind = FieldKind::ElementsSearch;
+        let right = 0xff53;
+
+        app.address = s.into();
+        app.focus = Focus::Address;
+        app.selection.address_cursor = 2;
+        app.selection.address_anchor = Some(6);
+        assert!(app.handle_address_edit_key(right, true, false));
+        assert_eq!(
+            (app.selection.address_cursor, app.selection.address_anchor),
+            (6, None)
+        );
+
+        app.focus = Focus::Input(id);
+        app.values.insert(id, s.into());
+        app.selection.input_node = Some(id);
+        app.selection.input_cursor = 2;
+        app.selection.input_anchor = Some(6);
+        assert!(app.handle_page_input_edit_key(id, right, true, false));
+        assert_eq!(
+            (app.selection.input_cursor, app.selection.input_anchor),
+            (6, None)
+        );
+        assert_eq!(app.values[&id], s);
+        assert!(!app.edit_versions.contains_key(&id));
+
+        app.focus = Focus::FindInput;
+        app.find.query = s.into();
+        app.find.cursor = 2;
+        app.find.anchor = Some(6);
+        assert!(app.handle_find_edit_key(right, true, false));
+        assert_eq!((app.find.cursor, app.find.anchor), (6, None));
+
+        app.focus = Focus::DevToolsField(kind);
+        app.devtools.elements_search = s.into();
+        app.devtools.elements_search_cursor = 2;
+        app.devtools.field_anchor = Some((kind, 6));
+        app.handle_console_key(right, true, false, false);
+        assert_eq!(
+            (
+                app.devtools.elements_search_cursor,
+                app.devtools.field_anchor
+            ),
+            (6, None)
+        );
+
+        app.focus = Focus::ConsoleInput;
+        app.devtools.console_input = s.into();
+        app.devtools.console_cursor = 2;
+        app.devtools.console_anchor = Some(6);
+        app.handle_console_key(right, true, false, false);
+        assert_eq!(
+            (app.devtools.console_cursor, app.devtools.console_anchor),
+            (6, None)
+        );
+        app.handle_console_key(0xff57, false, false, false);
+        app.handle_console_key(right, false, true, false);
+        assert_eq!(app.devtools.console_input, s);
+        app.handle_console_key(right, false, false, false);
+        assert_eq!(app.devtools.console_input, "é🙂console.log(");
     }
 }

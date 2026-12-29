@@ -1,9 +1,8 @@
 //! Find-in-page (`Ctrl+F`, `F3`, `Shift+F3`, `Ctrl+G`) state, matching, and highlights.
 
 use crate::clipboard::{
-    self, DocTextRun, clamp_utf8, edit_delete_backward, edit_delete_forward, edit_move_cursor,
-    edit_replace_selection_or_insert, next_char_boundary, next_word_boundary, normalized_range,
-    prev_char_boundary, prev_word_boundary,
+    self, CaretMove, DocTextRun, clamp_utf8, edit_delete_backward, edit_delete_forward,
+    edit_replace_selection_or_insert,
 };
 use crate::{Browser, Focus};
 
@@ -254,6 +253,18 @@ impl Browser {
             self.find.anchor = Some(0);
             self.find.cursor = self.find.query.len();
         }
+        if let Some(movement) = CaretMove::from_keysym(sym) {
+            movement.apply(
+                &self.find.query,
+                &mut self.find.cursor,
+                &mut self.find.anchor,
+                ctrl,
+                shift,
+            );
+            self.select_all = false;
+            self.dirty = true;
+            return true;
+        }
         let mut cur = self.find.cursor;
         let mut anc = self.find.anchor;
         match sym {
@@ -275,55 +286,6 @@ impl Browser {
                     self.find.active = 0;
                     self.recompute_find_matches(true);
                 }
-                true
-            }
-            0xff51 => {
-                let target =
-                    if !shift && let Some((b0, _)) = normalized_range(&self.find.query, cur, anc) {
-                        b0
-                    } else if ctrl {
-                        prev_word_boundary(&self.find.query, cur)
-                    } else {
-                        prev_char_boundary(&self.find.query, cur)
-                    };
-                edit_move_cursor(&self.find.query, &mut cur, &mut anc, target, shift);
-                self.find.cursor = cur;
-                self.find.anchor = anc;
-                self.select_all = false;
-                self.dirty = true;
-                true
-            }
-            0xff53 => {
-                let target =
-                    if !shift && let Some((_, b1)) = normalized_range(&self.find.query, cur, anc) {
-                        b1
-                    } else if ctrl {
-                        next_word_boundary(&self.find.query, cur)
-                    } else {
-                        next_char_boundary(&self.find.query, cur)
-                    };
-                edit_move_cursor(&self.find.query, &mut cur, &mut anc, target, shift);
-                self.find.cursor = cur;
-                self.find.anchor = anc;
-                self.select_all = false;
-                self.dirty = true;
-                true
-            }
-            0xff50 => {
-                edit_move_cursor(&self.find.query, &mut cur, &mut anc, 0, shift);
-                self.find.cursor = cur;
-                self.find.anchor = anc;
-                self.select_all = false;
-                self.dirty = true;
-                true
-            }
-            0xff57 => {
-                let end = self.find.query.len();
-                edit_move_cursor(&self.find.query, &mut cur, &mut anc, end, shift);
-                self.find.cursor = cur;
-                self.find.anchor = anc;
-                self.select_all = false;
-                self.dirty = true;
                 true
             }
             _ => false,

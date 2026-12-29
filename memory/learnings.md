@@ -410,3 +410,6 @@
 - When changing a control’s sizing box, compare checked pixels at
   and below twice the indicator inset. Test the last clickable pixel
   and the adjacent miss independently of the layout rectangle.
+- Compare movement through every editor, including selection
+  collapse, fields with inline completion and invalid byte offsets.
+  Keep a separate test for moving twice in succession.
