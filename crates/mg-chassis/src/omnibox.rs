@@ -633,24 +633,6 @@ impl crate::Browser {
             self.devtools.close();
         }
         let canonical = page.canonical_url().to_owned();
-        let theme_summary = format!(
-            "{:?} (effective {:?})",
-            self.theme_preference,
-            self.effective_theme()
-        );
-        let html = render_internal_html_with_session(
-            page,
-            &self.about_lines,
-            &self.bookmarks,
-            &self.browsing_history,
-            &self.downloads,
-            self.search_engine,
-            &theme_summary,
-            self.effective_scale_percent(),
-            self.scripts_enabled,
-            self.page_zoom_percent,
-            &self.previous_session,
-        );
         self.address = canonical.clone();
         self.selection.address_cursor = self.address.len();
         self.selection.address_anchor = None;
@@ -662,19 +644,10 @@ impl crate::Browser {
         self.open_select = None;
         self.edit_versions.clear();
         self.devtools.new_navigation_to(&canonical);
-        self.devtools.set_page_source(&html);
-        self.raw_page_html = if html.len() <= mg_sparkle::js_browser::MAX_SOURCE {
-            html.clone()
-        } else {
-            String::new()
-        };
-        self.document = mg_sparkle::document::parse(&html, &canonical);
+        self.install_internal_document(page);
         self.page_url = canonical.clone();
         self.page_mime = "text/html".into();
         self.page_loader = self.generation;
-        self.dom_epoch += 1;
-        self.frame_cache = None;
-        self.style_cache.clear();
         self.last_load_ok = true;
         self.status = format!("Internal page · {canonical}");
         if self.cdp_enabled {
@@ -730,7 +703,10 @@ impl crate::Browser {
         if page == InternalPage::Blank {
             return;
         }
-        let canonical = page.canonical_url().to_owned();
+        self.install_internal_document(page);
+    }
+
+    fn install_internal_document(&mut self, page: InternalPage) {
         let theme_summary = format!(
             "{:?} (effective {:?})",
             self.theme_preference,
@@ -750,7 +726,13 @@ impl crate::Browser {
             &self.previous_session,
         );
         self.devtools.set_page_source(&html);
-        self.document = mg_sparkle::document::parse(&html, &canonical);
+        self.document = mg_sparkle::document::parse(&html, page.canonical_url());
+        self.page_source_bytes = html.len();
+        self.raw_page_html = if html.len() <= mg_sparkle::js_browser::MAX_SOURCE {
+            html
+        } else {
+            String::new()
+        };
         self.dom_epoch += 1;
         self.frame_cache = None;
         self.style_cache.clear();

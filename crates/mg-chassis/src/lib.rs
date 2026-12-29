@@ -365,6 +365,7 @@ pub struct Browser {
     dl_inflight: usize,
     finished_downloads: Vec<u64>,
     download_clear: bool,
+    download_warning: Option<&'static str>,
     omnibox: omnibox::OmniboxState,
     search_engine: omnibox::SearchEngine,
     search_engine_change: Option<omnibox::SearchEngine>,
@@ -422,6 +423,8 @@ pub struct Browser {
     automation_recovered_generation: Option<u64>,
     automation_revoked: bool,
     raw_page_html: String,
+    // Decoded size of the committed document, independent of preview limits.
+    page_source_bytes: usize,
     last_synced_viewport: Option<ViewportState>,
     child_pool: Arc<dyn scripts::ScriptRuntime>,
     page_session: Option<Box<dyn scripts::ScriptSession>>,
@@ -1111,6 +1114,7 @@ impl Browser {
             dl_inflight: 0,
             finished_downloads: Vec::new(),
             download_clear: false,
+            download_warning: None,
             omnibox: omnibox::OmniboxState::default(),
             search_engine: omnibox::SearchEngine::default(),
             search_engine_change: None,
@@ -1170,6 +1174,7 @@ impl Browser {
             automation_after_script_failure: false,
             automation_recovered_generation: None,
             automation_revoked: false,
+            page_source_bytes: 0,
             raw_page_html: if blank {
                 String::new()
             } else {
@@ -1783,6 +1788,7 @@ impl Browser {
                         self.history[self.history_at] = self.address.clone();
                     }
                     let source = decode_text(&response.body, &response.content_type);
+                    self.page_source_bytes = source.len();
                     self.devtools.set_page_source(&source);
                     let is_html =
                         response.content_type.contains("html") || response.content_type.is_empty();
@@ -2016,6 +2022,7 @@ impl Browser {
                         "<title>Load failed</title><h1>Could not load this page</h1><p>{}</p>",
                         escape(&error)
                     );
+                    self.page_source_bytes = fail_html.len();
                     self.raw_page_html = fail_html.clone();
                     self.document = document::parse(&fail_html, &self.address);
                     eprintln!("LOAD_ERROR {error}");

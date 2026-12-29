@@ -194,6 +194,13 @@ in place. The button appears only when an entry can be removed.
 If a file finishes while the dialog is open, keyboard focus
 moves to **Close**.
 
+Ctrl+S saves the complete decoded page source in UTF-8.
+Stylesheets, images and later script changes stay separate.
+The desktop can save retained HTML up to 8 MiB. The default
+automation profile retains up to 1 MiB. The Sources panel
+shows at most 256 KiB. If the browser no longer has the
+complete source, it reports the problem and writes no file.
+
 ## Auto-width atomic height acceptance
 
 The bounded correction in [AUTO_INLINE_HEIGHT.md](AUTO_INLINE_HEIGHT.md) keeps

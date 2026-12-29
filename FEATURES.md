@@ -186,7 +186,7 @@ advisory `flock`, up to 512 distinct URLs, newest first, within 2 MiB
 of serialized history, `Ctrl+H`) and Clear Browsing Data
 ([`Ctrl+Shift+Delete`](docs/RUNNING.md#clearing-saved-browsing-data)
 with per-store failure reporting), pure-Rust file downloads (`Content-Disposition:
-attachment`, `<a download>`, `Save link as...`, `Ctrl+S` Save Page, `Ctrl+J`,
+attachment`, `<a download>`, `Save link as...`, [`Ctrl+S` Save Page](docs/RUNNING.md#downloads-in-multiple-tabs), `Ctrl+J`,
 `~/Downloads` with `create_new(true)` + `(1)` collision numbering up to `8 MiB`);
 toggleable Bookmarks Bar (`Ctrl+Shift+B`); Hard Reload (`Ctrl+Shift+R`), Stop
 Loading (`Escape` / toolbar `×`), `Ctrl+U` View Page Source, `Ctrl+Shift+T`

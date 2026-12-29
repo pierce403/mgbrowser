@@ -348,3 +348,142 @@ fn completion_does_not_turn_close_into_clear() {
         assert!(!app.download_clear_requested());
     }
 }
+
+fn response_page(mime: &str, body: &[u8]) -> Browser {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    let mut app = tab(&Session::new());
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/page.html", server.local_addr().unwrap());
+    app.navigate(url.clone(), None, true);
+    let timeout = Duration::from_secs(5);
+    let deadline = Instant::now() + timeout;
+    let mut stream = loop {
+        match server.accept() {
+            Ok((s, _)) => break s,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(e) => panic!("missing page request: {e}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(timeout)).unwrap();
+    stream.set_write_timeout(Some(timeout)).unwrap();
+    let mut reader = BufReader::new(&stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.starts_with("GET /page.html "));
+    loop {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    write!(&stream,"HTTP/1.1 200 OK\r\nContent-Type: {mime}; charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).unwrap();
+    stream.write_all(body).unwrap();
+    drop(stream);
+    while app.is_loading() && Instant::now() < deadline {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !app.is_loading() && app.last_load_succeeded(),
+        "{}",
+        app.status()
+    );
+    assert_eq!(app.page_url(), url);
+    app
+}
+
+fn saved_body(app: &mut Browser) -> Vec<u8> {
+    app.handle_key(Key::Character('s'), true, false, false);
+    let mut pending = app.take_pending_downloads();
+    assert_eq!(pending.len(), 1, "{}", app.status());
+    let file = pending.pop().unwrap();
+    assert_eq!(file.url, app.page_url());
+    assert_eq!(file.body.len(), app.downloads().last().unwrap().bytes);
+    file.body
+}
+
+#[test]
+fn save_page_writes_the_complete_decoded_html_across_the_preview_limit() {
+    let cap = 256 * 1024;
+    for size in [0, cap, cap + 1, 1024 * 1024] {
+        let body = if size == 0 {
+            String::new()
+        } else {
+            format!("<!--{}--><p>end</p>", "x".repeat(size - 17))
+        };
+        assert_eq!(body.len(), size);
+        let mut app = response_page("text/html", body.as_bytes());
+        let saved = saved_body(&mut app);
+        assert_eq!(saved.len(), size);
+        assert!(saved == body.as_bytes());
+    }
+}
+
+#[test]
+fn save_page_keeps_the_character_split_by_the_preview_boundary() {
+    let body = format!("<!--{}🍎--><p>end</p>", "x".repeat(256 * 1024 - 5));
+    let mut app = response_page("text/html", body.as_bytes());
+    let saved = saved_body(&mut app);
+    assert_eq!(saved.len(), body.len());
+    assert!(saved == body.as_bytes());
+}
+
+#[test]
+fn save_page_reports_unavailable_source_without_enqueuing_partial_files() {
+    let body = format!("<!--{}-->", "x".repeat(1024 * 1024));
+    for mime in ["text/html", "text/plain"] {
+        let mut app = response_page(mime, body.as_bytes());
+        app.handle_key(Key::Character('s'), true, false, false);
+        assert!(app.take_pending_downloads().is_empty(), "{mime}");
+        assert!(app.downloads().is_empty());
+        assert!(app.status().contains("complete source"), "{}", app.status());
+        assert_eq!(app.take_download_warning(), Some(app.status()));
+        assert!(app.take_download_warning().is_none());
+    }
+    let mut app = response_page("text/plain", b"plain source");
+    assert_eq!(saved_body(&mut app), b"plain source");
+}
+
+#[test]
+fn save_page_uses_the_current_internal_document_after_clear() {
+    let mut app = tab(&Session::new());
+    let previous = save(&mut app);
+    app.complete_download(previous, Ok("earlier.html".into()));
+    app.navigate("chrome://downloads".into(), None, false);
+    app.clear_finished_downloads();
+    let html = String::from_utf8(saved_body(&mut app)).unwrap();
+    assert!(html.contains("Downloads (0)"));
+    assert!(!html.contains("earlier.html"));
+}
+
+#[test]
+fn save_page_tracks_refreshes_beyond_the_inspector_preview() {
+    use mg_chassis::history::HistoryEntry;
+
+    let entries = |last: &str| {
+        (0..48)
+            .map(|i| {
+                let url = format!("https://example.test/{i}/{}", "a".repeat(3200));
+                let title = if i == 47 { last } else { "Example" };
+                HistoryEntry::new(&url, title, 0, 1).unwrap()
+            })
+            .collect()
+    };
+    let mut app = tab(&Session::new());
+    app.set_browsing_history(entries("before"));
+    app.navigate("chrome://history".into(), None, false);
+    app.set_browsing_history(entries("latest"));
+    let html = String::from_utf8(saved_body(&mut app)).unwrap();
+    assert!(html.len() > 256 * 1024);
+    assert!(html.contains(">latest</a>"));
+    assert!(!html.contains(">before</a>"));
+    assert!(html.ends_with("</body>"));
+}

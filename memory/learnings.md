@@ -499,3 +499,7 @@
   without a paint after navigation. Compare the submitted
   clipboard text as well as the highlight and scroll position.
   A keyboard event can arrive before the next desktop paint.
+- Compare Ctrl+S output bytes with complete decoded source at
+  the preview and retention limits. Include a multibyte scalar
+  across the preview boundary. Verify a refused save while a
+  previous success message would still be visible.

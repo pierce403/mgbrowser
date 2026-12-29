@@ -2538,6 +2538,9 @@ pub fn run_with_data_dir(
                 app.complete_download(pending.id, result.map(|path| path.display().to_string()));
                 desktop.notify(message);
             }
+            if let Some(message) = desktop.space.get_mut(id).unwrap().take_download_warning() {
+                desktop.notify(message);
+            }
             for done in desktop.space.get_mut(id).unwrap().take_download_results() {
                 for (tid, other) in desktop.space.tabs_mut() {
                     if tid != id {

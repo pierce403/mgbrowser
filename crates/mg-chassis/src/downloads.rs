@@ -384,8 +384,7 @@ impl crate::Browser {
         {
             return false;
         }
-        self.status = "Download queue is full".into();
-        self.dirty = true;
+        self.warn_download("Download queue is full");
         true
     }
 
@@ -501,18 +500,33 @@ impl crate::Browser {
         }
     }
 
+    fn warn_download(&mut self, message: &'static str) {
+        self.status = message.into();
+        self.download_warning = Some(message);
+        self.dirty = true;
+    }
+
+    /// Replace any earlier desktop notice when a save cannot start.
+    pub fn take_download_warning(&mut self) -> Option<&'static str> {
+        self.download_warning.take()
+    }
+
     pub(crate) fn save_current_page(&mut self) {
         if self.page_url == "about:blank" {
-            self.status = "Nothing to save on about:blank".into();
-            self.dirty = true;
+            self.warn_download("Nothing to save on about:blank");
             return;
         }
-        let html = if !self.devtools.page_source.is_empty() {
-            self.devtools.page_source.clone()
+        let source = if self.devtools.page_source.len() == self.page_source_bytes {
+            &self.devtools.page_source
+        } else if (self.page_mime.is_empty() || self.page_mime.contains("html"))
+            && self.raw_page_html.len() == self.page_source_bytes
+        {
+            &self.raw_page_html
         } else {
-            self.serialize_outer_html(0)
+            self.warn_download("Cannot save page: complete source unavailable");
+            return;
         };
-        let bytes = html.into_bytes();
+        let bytes = source.as_bytes().to_vec();
         self.enqueue_loaded_download(&self.page_url.clone(), None, "text/html", bytes);
     }
 
