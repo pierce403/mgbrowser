@@ -590,3 +590,8 @@
   list visible in the first tab and compare its rows with the
   same input typed afresh. A cleared profile file or updated
   document alone cannot verify the native menu.
+- For native input at fractional scale, click the first and
+  last painted pixels of the control as well as its center.
+  At 125%, logical row 129 starts at device pixel 161.
+  Dividing that pixel by 1.25 and rounding down selects
+  the preceding row.

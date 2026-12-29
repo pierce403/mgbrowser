@@ -278,8 +278,10 @@ impl Browser {
             } else {
                 self.find.input_rect = None;
             }
-            if self.omnibox.open && self.focus == Focus::Address && self.height >= 280 {
-                self.paint_omnibox_dropdown(c, 196, aw);
+            if self.omnibox.open && self.focus == Focus::Address {
+                // Extend left from the field's right edge on narrow windows.
+                let w = aw.max(280);
+                self.paint_omnibox_dropdown(c, 196 - (w - aw) as i32, w);
             }
         } else {
             self.find.input_rect = None;
@@ -796,26 +798,22 @@ impl Browser {
     }
 
     fn paint_omnibox_dropdown(&mut self, c: &mut Canvas, x: i32, w: u32) {
-        if self.omnibox.suggestions.is_empty() || w < 120 {
-            return;
-        }
-        let p = self.effective_theme().palette();
-        let row_h = 30i32;
-        let max_rows = ((self.height as i32 - 90) / row_h).clamp(1, 6) as usize;
-        let count = self.omnibox.suggestions.len().min(max_rows);
+        let count = self.omnibox.suggestions.len() as u32;
         if count == 0 {
             return;
         }
+        let p = self.effective_theme().palette();
         let y = SUGGESTION_TOP;
-        let h = count as u32 * row_h as u32 + 4;
-        c.rect(x, y, w, h, p.border);
-        c.rect(x + 1, y + 1, w - 2, h - 2, p.panel);
-        for idx in 0..count {
-            let ry = y + 2 + idx as i32 * row_h;
+        // At 360x240 there is room for six 25px rows above the status bar.
+        let available = self.height - self.page_footer() - y as u32 - 4;
+        let row_h = (available / count).min(30);
+        let h = count * row_h + 4;
+        self.overlay_panel(c, x, y, w, h);
+        for (idx, suggestion) in self.omnibox.suggestions.iter().enumerate() {
+            let ry = y + 2 + idx as i32 * row_h as i32;
             let selected = self.omnibox.selected == Some(idx);
-            let suggestion = self.omnibox.suggestions[idx].clone();
             if selected {
-                c.rect(x + 2, ry, w - 4, row_h as u32, p.selection);
+                c.rect(x + 2, ry, w - 4, row_h, p.selection);
             }
             let prefix = match suggestion.kind {
                 omnibox::SuggestionKind::Search => "? ",
@@ -826,15 +824,36 @@ impl Browser {
             };
             let full = format!("{prefix}{}", suggestion.label);
             let shown = fit_head(&mut self.fonts, &full, 13., w as f32 - 20.);
-            c.text(&mut self.fonts, x + 10, ry + 7, &shown, 13., p.ink);
+            c.text(
+                &mut self.fonts,
+                x + 10,
+                ry + (row_h as i32 - 16) / 2,
+                &shown,
+                13.,
+                p.ink,
+            );
             self.hits.push(Hit {
                 x: x + 2,
                 y: ry,
                 w: w - 4,
-                h: row_h as u32,
-                action: Action::OmniboxSelect(suggestion.target),
+                h: row_h,
+                action: Action::OmniboxSelect(suggestion.target.clone()),
             });
         }
+    }
+
+    fn overlay_panel(&mut self, c: &mut Canvas, x: i32, y: i32, w: u32, h: u32) {
+        let p = self.effective_theme().palette();
+        c.rect(x, y, w, h, p.border);
+        c.rect(x + 1, y + 1, w - 2, h - 2, p.panel);
+        // Cover the page and bookmark bar even between the controls.
+        self.hits.push(Hit {
+            x,
+            y,
+            w,
+            h,
+            action: Action::OverlayBackground,
+        });
     }
 
     fn paint_find_bar(&mut self, c: &mut Canvas) {
@@ -848,8 +867,7 @@ impl Browser {
         let h = 36u32;
         let x = (page_w as i32 - w as i32 - 14).max(6);
         let y = self.page_top() + 8;
-        c.rect(x, y, w, h, p.border);
-        c.rect(x + 1, y + 1, w - 2, h - 2, p.panel);
+        self.overlay_panel(c, x, y, w, h);
 
         let btn_area = 94u32;
         let count_str = if self.find.query.is_empty() {

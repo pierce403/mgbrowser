@@ -1786,8 +1786,14 @@ fn scaled_dimension(logical: u32, percent: u16) -> u32 {
 }
 
 fn logical_coordinate(physical: i16, percent: u16) -> i32 {
-    // Floor, rather than truncate, so a negative coordinate stays outside.
-    (i32::from(physical) * 100).div_euclid(i32::from(percent.clamp(75, 300)))
+    let percent = percent.clamp(75, 300);
+    if physical < 0 {
+        return (i32::from(physical) * 100).div_euclid(i32::from(percent));
+    }
+    // Canvas rounds each edge. Find the last logical edge whose scaled
+    // position is strictly below the physical pixel's center.
+    let scale = f64::from(f32::from(percent) / 100.);
+    ((f64::from(physical) + 0.5) / scale).ceil() as i32 - 1
 }
 
 fn set_size_hints<C: Connection>(
@@ -3083,6 +3089,21 @@ mod display_coordinate_tests {
             baseline,
             "same-window focus must still open the menu"
         );
+    }
+
+    #[test]
+    fn native_pixels_belong_to_the_logical_cell_that_painted_them() {
+        for percent in 75..=300 {
+            let canvas = Canvas::new_scaled(1, 1, 0, f32::from(percent) / 100.);
+            for pixel in 0..1024 {
+                let x = i64::from(logical_coordinate(pixel, percent));
+                let p = i64::from(pixel);
+                assert!(
+                    canvas.physical_edge(x) <= p && p < canvas.physical_edge(x + 1),
+                    "physical {p} mapped to {x} at {percent}%"
+                );
+            }
+        }
     }
 
     #[test]

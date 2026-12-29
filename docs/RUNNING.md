@@ -43,6 +43,11 @@ address if it moves. If it disappears, the menu drops the
 highlight and Enter uses the text you typed. Clearing history
 keeps matching bookmarks.
 
+All six choices fit above the status bar at the minimum
+360 × 240 logical window size. In narrow windows the list
+extends to the left of the address field. Clicking the border
+of the list or Find bar leaves covered links and bookmarks alone.
+
 Changing or dismissing the choices, opening Find or tabbing
 into a page field cancels a press on a suggestion. Click again
 once the new choices or page are visible. Dragging from a

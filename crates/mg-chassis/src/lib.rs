@@ -170,6 +170,7 @@ enum Action {
     ViewPageSource,
     ToggleBookmarksBar,
     CycleSearchEngine,
+    OverlayBackground,
     OmniboxSelect(String),
     FindBar,
     FindStep(bool),
@@ -3909,6 +3910,7 @@ impl Browser {
                 | Action::ClipboardPaste { .. }
                 | Action::ClipboardSelectAll
                 | Action::CopyText(_)
+                | Action::OverlayBackground
                 | Action::Input(_)
         ) {
             self.select_all = false;
@@ -4577,6 +4579,7 @@ impl Browser {
                     self.modal_focus = 7;
                 }
             }
+            Action::OverlayBackground => {}
             Action::OmniboxSelect(target) => {
                 self.submit_omnibox(&target);
             }
@@ -7790,7 +7793,8 @@ impl Browser {
         if matches!(
             hit,
             Some(
-                Action::OmniboxSelect(_)
+                Action::OverlayBackground
+                    | Action::OmniboxSelect(_)
                     | Action::FindBar
                     | Action::FindStep(_)
                     | Action::FindClose
