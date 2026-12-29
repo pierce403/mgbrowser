@@ -82,6 +82,13 @@ Browser teardown already cancels and reaps its workers.
 
 The endpoint grants control of this browser session to local clients. The transport checks loopback Host values; an Origin must be absent or the same loopback HTTP origin and port. Other web origins are rejected. It limits clients, message sizes, pending commands, and output queues; an oversized or stalled client is disconnected. It is not a remote hosting service or an authentication mechanism for other local users.
 
+On Linux a debugger pause and resume can interrupt a timed socket read.
+The transport retries interrupted reads while preserving partial HTTP
+headers and WebSocket messages. A retry keeps the original two-second
+handshake deadline and five-minute command idle limit. To exercise this
+with a private headless browser child, run
+`cargo test --locked -p mg-browser --test cdp_resume`.
+
 ## Initial subset
 
 The initial local CDP journey passed on 2026-09-07: the external WebSocket client loaded the fixture, entered a Unicode search, submitted the hidden form field, rejected the old document's node ID, clicked the first local result, loaded its destination, and decoded a 1100×683 PNG. A separate browser connection attached, inspected the same page through a flattened session, and detached. The client reported `CDP_JOURNEY_OK`. This verifies that local workflow; it does not establish full protocol or third-party client compatibility.

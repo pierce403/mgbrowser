@@ -452,9 +452,12 @@ fn read_request(socket: &mut TcpStream) -> Result<Request, String> {
             .set_read_timeout(Some(remaining))
             .map_err(|error| error.to_string())?;
         let mut buffer = [0; 1024];
-        let count = socket
-            .read(&mut buffer)
-            .map_err(|error| error.to_string())?;
+        // A process resume can interrupt a timed read on Linux. Preserve
+        // the partial request and recompute the original deadline.
+        let count = match socket.read(&mut buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            other => other.map_err(|error| error.to_string())?,
+        };
         if count == 0 {
             return Err("Incomplete debugging handshake".into());
         }
@@ -765,7 +768,9 @@ fn websocket_loop(
             Err(tungstenite::Error::Io(error))
                 if matches!(
                     error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
                 ) => {}
             Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                 return Ok(());

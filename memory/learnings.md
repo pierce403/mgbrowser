@@ -405,3 +405,5 @@
 - Queue a second native command immediately after a profile action.
   Check the surviving tab, the notice and persisted bytes with a busy
   store and after retry. A blank in-memory view cannot prove deletion.
+- For timed socket reads, test a process pause during a partial message.
+  Verify both the original connection and the original timeout.
