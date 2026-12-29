@@ -2372,7 +2372,7 @@ pub fn run_with_data_dir(
     .to_string();
     let mut update_progress = None;
     let mut last_tabs = Vec::new();
-    let mut last_saved_session: Vec<mg_chassis::SessionTab> = Vec::new();
+    let mut last_seen_session: Vec<mg_chassis::SessionTab> = Vec::new();
     loop {
         let clear_notice = loop {
             // Complete a clear before a queued close can drop its initiating tab.
@@ -2620,12 +2620,15 @@ pub fn run_with_data_dir(
             }
         }
         let current_session = desktop.session_tabs();
-        if current_session != last_saved_session {
+        if current_session != last_seen_session {
             if clear_notice.is_some() {
-                last_saved_session = current_session;
+                last_seen_session = current_session;
             } else if !current_session.is_empty() {
-                let _ = session_store.save(&current_session);
-                last_saved_session = current_session;
+                if let Err(error) = session_store.save(&current_session) {
+                    eprintln!("SESSION: {error}");
+                    desktop.notify("Could not save open tabs");
+                }
+                last_seen_session = current_session;
             }
         }
         while let Ok(theme) = system_themes.try_recv() {

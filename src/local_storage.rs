@@ -5,7 +5,7 @@
 //! rename with `sync_all`, and a strict `<= 512 KiB` total file size cap.
 
 use crate::store_file::StoreFile;
-use std::{collections::BTreeMap, fs, io::Write, path::PathBuf};
+use std::{collections::BTreeMap, io::Write, path::PathBuf};
 
 pub const MAX_LOCAL_STORAGE_FILE_BYTES: usize = 512 * 1024;
 const MAX_ORIGINS: usize = 256;
@@ -71,12 +71,9 @@ impl LocalStorageStore {
             .ok_or("No absolute HOME or XDG_CONFIG_HOME; localStorage cannot be saved")?;
         let parent = path.parent().ok_or("Invalid localStorage path")?;
         STORE.ensure_private_parent(parent)?;
-        if let Ok(meta) = fs::symlink_metadata(path)
-            && !meta.is_file()
-        {
-            return Err("Cannot replace non-regular localStorage file".into());
-        }
         let lock = STORE.lock(parent)?;
+        // A failed load at startup is not permission to replace the file.
+        self.load()?;
         let mut origins: BTreeMap<String, Vec<(String, String)>> = snapshot
             .iter()
             .filter(|(_, items)| !items.is_empty())
@@ -131,7 +128,7 @@ impl mg_chassis::net::LocalStoragePersistence for LocalStorageStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     fn scratch_store() -> (PathBuf, LocalStorageStore) {
         let dir = std::env::temp_dir().join(format!(

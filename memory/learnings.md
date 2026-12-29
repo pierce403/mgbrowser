@@ -544,3 +544,6 @@
 - A loading tab may still display its last document. Test the
   saved session both before and after cancellation. Clearing
   data in between can reveal a spurious write on Escape.
+- A profile writer can encounter a different file than the one
+  seen at startup. Test a replacement after launch and recheck
+  the current contents under the writer lock before publishing.

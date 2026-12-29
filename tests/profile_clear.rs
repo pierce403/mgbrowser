@@ -54,3 +54,88 @@ fn a_non_directory_is_not_a_missing_store() {
     assert_eq!(fs::read(parent).unwrap(), b"keep");
     fs::remove_dir_all(&root).unwrap();
 }
+
+fn rejected_snapshots(
+    path: &std::path::Path,
+    valid: &str,
+    max_bytes: usize,
+    too_many: serde_json::Value,
+    load: impl Fn() -> Result<(), String>,
+    save: impl Fn() -> Result<(), String>,
+    clear: impl Fn() -> Result<(), String>,
+) {
+    let mut oversized = valid.as_bytes().to_vec();
+    oversized.resize(max_bytes + 1, b' ');
+    for original in [
+        b"{".to_vec(),
+        valid.replace("\"version\":1", "\"version\":2").into_bytes(),
+        valid.replacen("{", "{\"unknown\":true,", 1).into_bytes(),
+        too_many.to_string().into_bytes(),
+        oversized,
+    ] {
+        fs::write(path, &original).unwrap();
+        let reason = load().unwrap_err();
+        assert_eq!(save().unwrap_err(), reason);
+        assert!(fs::read(path).unwrap() == original);
+        clear().unwrap();
+        assert!(!path.exists());
+        save().unwrap();
+        load().unwrap();
+        save().unwrap();
+    }
+}
+
+#[test]
+fn session_save_preserves_snapshots_that_would_not_load() {
+    let root = std::env::temp_dir().join(format!("mg-session-unknown-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let path = root.join("session.json");
+    let store = SessionStore::at_path(path.clone());
+    let tab = mg_chassis::SessionTab {
+        url: "https://example.test/".into(),
+        title: "Recorded".into(),
+    };
+    let entry = serde_json::json!({"url": tab.url, "title": tab.title});
+    rejected_snapshots(
+        &path,
+        r#"{"version":1,"tabs":[]}"#,
+        256 * 1024,
+        serde_json::json!({"version":1,"tabs":vec![entry;17]}),
+        || store.load().map(drop),
+        || store.save(std::slice::from_ref(&tab)).map(drop),
+        || store.clear(),
+    );
+    assert_eq!(store.load().unwrap(), [tab]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn local_storage_save_preserves_snapshots_that_would_not_load() {
+    let root = std::env::temp_dir().join(format!("mg-storage-unknown-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let path = root.join("local_storage.json");
+    let store = LocalStorageStore::at_path(path.clone());
+    let origins: BTreeMap<_, _> = (0..257)
+        .map(|n| {
+            (
+                format!("https://{n}.example.test"),
+                Vec::<(String, String)>::new(),
+            )
+        })
+        .collect();
+    let current = BTreeMap::from([(
+        "https://example.test".to_owned(),
+        vec![("key".to_owned(), "value".to_owned())],
+    )]);
+    rejected_snapshots(
+        &path,
+        r#"{"version":1,"origins":{}}"#,
+        512 * 1024,
+        serde_json::json!({"version":1,"origins":origins}),
+        || store.load().map(drop),
+        || store.save_snapshot(&current),
+        || store.clear_file(),
+    );
+    assert_eq!(store.load().unwrap(), current);
+    fs::remove_dir_all(root).unwrap();
+}

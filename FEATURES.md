@@ -52,6 +52,8 @@ The [desktop session restore](docs/RUNNING.md#restoring-a-saved-session)
 keeps unplaced addresses available for retry in the running browser
 when all 16 tab slots are full. While a navigation is pending,
 the saved session keeps the displayed page in its tab position.
+Automatic session and local storage writes preserve files rejected
+by the corresponding [profile readers](docs/RUNNING.md#choosing-a-profile-directory).
 
 The [text overflow regression](docs/SITE_COMPATIBILITY.md#text-overflow)
 covers Unicode custom property names and quoted markers in inline

@@ -149,6 +149,14 @@ starts with no windows. It does not write the desktop's open-tab snapshot.
 Cookies stay in memory. Downloads keep their own destination. The separate
 `--profile` performance measurement exits before desktop startup.
 
+Automatic saves leave `session.json` and `local_storage.json` in
+place if the browser cannot read their format or they exceed the
+file limits. The desktop shows **Could not save open tabs** if
+the session write fails. Check the terminal for details, including
+local storage errors. Keep a copy of any data you want to recover
+before clearing it. The next change to the open pages or local
+storage can be saved once the affected file is readable or removed.
+
 ### Clearing saved browsing data
 
 The History dialog's **Clear all** button requests the same profile

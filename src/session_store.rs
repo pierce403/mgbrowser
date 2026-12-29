@@ -6,7 +6,7 @@
 
 use crate::store_file::StoreFile;
 use mg_chassis::SessionTab;
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 pub const MAX_SESSION_TABS: usize = 16;
 const MAX_SESSION_BYTES: u64 = 256 * 1024;
@@ -112,12 +112,9 @@ impl SessionStore {
             .ok_or("No absolute HOME or XDG_CONFIG_HOME; session cannot be saved")?;
         let parent = path.parent().ok_or("Invalid session path")?;
         STORE.ensure_private_parent(parent)?;
-        if let Ok(meta) = fs::symlink_metadata(path)
-            && !meta.is_file()
-        {
-            return Err("Cannot replace non-regular session file".into());
-        }
         let lock = STORE.lock(parent)?;
+        // A failed load at startup is not permission to replace the file.
+        self.load()?;
         let sanitized: Vec<SessionTab> = tabs
             .iter()
             .filter_map(|t| sanitize_session_tab(&t.url, &t.title))
@@ -145,7 +142,7 @@ impl SessionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     fn scratch_store() -> (PathBuf, SessionStore) {
         let dir = std::env::temp_dir().join(format!(
