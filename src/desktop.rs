@@ -2363,7 +2363,7 @@ pub fn run_with_data_dir(
         for (_, app) in desktop.space.tabs_mut() {
             app.poll();
         }
-        x11_clipboard.expire_stale(Instant::now());
+        x11_clipboard.expire_stale(&conn, Instant::now())?;
         let clip_tabs = desktop.space.tabs().map(|(id, _)| id).collect::<Vec<_>>();
         for id in clip_tabs {
             if let Some(update) = desktop.space.get_mut(id).unwrap().take_clipboard_update() {

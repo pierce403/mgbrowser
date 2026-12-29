@@ -21,6 +21,8 @@ const PASTE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug)]
 struct PendingPaste<T> {
+    requestor: Window,
+    time: Timestamp,
     target: T,
     and_go: bool,
     selection: Atom,
@@ -52,26 +54,31 @@ pub struct X11Clipboard<T> {
     pending: Option<PendingPaste<T>>,
 }
 
+fn selection_window<C: Connection>(conn: &C, root: Window) -> Result<Window, Box<dyn Error>> {
+    let window = conn.generate_id()?;
+    conn.create_window(
+        x11rb::COPY_FROM_PARENT as u8,
+        window,
+        root,
+        -10,
+        -10,
+        1,
+        1,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        x11rb::COPY_FROM_PARENT,
+        &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+    )?;
+
+    Ok(window)
+}
+
 impl<T: Copy + PartialEq> X11Clipboard<T> {
     pub fn new<C: Connection + RequestConnection>(
         conn: &C,
         root: Window,
     ) -> Result<Self, Box<dyn Error>> {
-        let window = conn.generate_id()?;
-        conn.create_window(
-            x11rb::COPY_FROM_PARENT as u8,
-            window,
-            root,
-            -10,
-            -10,
-            1,
-            1,
-            0,
-            WindowClass::INPUT_OUTPUT,
-            x11rb::COPY_FROM_PARENT,
-            &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-        )?;
-
+        let window = selection_window(conn, root)?;
         let clipboard_ck = conn.intern_atom(false, b"CLIPBOARD")?;
         let targets_ck = conn.intern_atom(false, b"TARGETS")?;
         let timestamp_ck = conn.intern_atom(false, b"TIMESTAMP")?;
@@ -115,14 +122,31 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         }
     }
 
-    pub fn expire_stale(&mut self, now: Instant) {
+    fn finish_request<C: Connection>(
+        &mut self,
+        conn: &C,
+    ) -> Result<Option<PendingPaste<T>>, Box<dyn Error>> {
+        let request = self.pending.take();
+        if let Some(active) = &request {
+            conn.destroy_window(active.requestor)?;
+            conn.flush()?;
+        }
+        Ok(request)
+    }
+
+    pub fn expire_stale<C: Connection>(
+        &mut self,
+        conn: &C,
+        now: Instant,
+    ) -> Result<(), Box<dyn Error>> {
         if self
             .pending
             .as_ref()
-            .is_some_and(|pending| now >= pending.deadline)
+            .is_some_and(|active| now >= active.deadline)
         {
-            self.pending = None;
+            self.finish_request(conn)?;
         }
+        Ok(())
     }
 
     pub fn apply_update<C: Connection + RequestConnection>(
@@ -177,6 +201,8 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         target: T,
         req: PasteRequest,
     ) -> Result<Option<(T, String, bool)>, Box<dyn Error>> {
+        // Supersede an in-flight transfer even on a local hit or no owner.
+        self.finish_request(conn)?;
         let (selection, owned_text) = match req.source {
             PasteSource::Clipboard => (
                 self.clipboard,
@@ -207,9 +233,11 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
             return Ok(fallback.map(|text| (target, text, req.and_go)));
         }
 
-        conn.delete_property(self.window, self.data_prop)?;
+        // Requests can share the same timestamp, selection and property.
+        // Only the latest reply window stays live, including for INCR.
+        let requestor = selection_window(conn, self.window)?;
         conn.convert_selection(
-            self.window,
+            requestor,
             selection,
             self.utf8_string,
             self.data_prop,
@@ -217,6 +245,8 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         )?;
         conn.flush()?;
         self.pending = Some(PendingPaste {
+            requestor,
+            time: self.last_timestamp,
             target,
             and_go: req.and_go,
             selection,
@@ -345,36 +375,46 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         conn: &C,
         event: SelectionNotifyEvent,
     ) -> Result<Option<(T, String, bool)>, Box<dyn Error>> {
-        self.note_timestamp(event.time);
+        self.expire_stale(conn, Instant::now())?;
         let Some(pending) = &mut self.pending else {
             return Ok(None);
         };
-        if event.requestor != self.window || event.selection != pending.selection {
+        let expected = if pending.tried_string_fallback {
+            AtomEnum::STRING.into()
+        } else {
+            self.utf8_string
+        };
+        if event.requestor != pending.requestor
+            || event.selection != pending.selection
+            || event.target != expected
+            || pending.incr_active
+            || (event.property != x11rb::NONE && event.property != self.data_prop)
+        {
             return Ok(None);
         }
 
         if event.property == x11rb::NONE {
-            if !pending.tried_string_fallback && event.target == self.utf8_string {
+            if !pending.tried_string_fallback {
                 pending.tried_string_fallback = true;
                 pending.deadline = Instant::now() + PASTE_TIMEOUT;
                 conn.convert_selection(
-                    self.window,
+                    event.requestor,
                     pending.selection,
                     AtomEnum::STRING.into(),
                     self.data_prop,
-                    self.last_timestamp,
+                    pending.time,
                 )?;
                 conn.flush()?;
                 return Ok(None);
             }
-            self.pending = None;
+            self.finish_request(conn)?;
             return Ok(None);
         }
 
         let reply = conn
             .get_property(
                 true,
-                self.window,
+                event.requestor,
                 event.property,
                 GetPropertyType::ANY,
                 0,
@@ -390,7 +430,7 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
             return Ok(None);
         }
 
-        let finished = self.pending.take().unwrap();
+        let finished = self.finish_request(conn)?.unwrap();
         let decoded = decode_selection_bytes(&reply.value, reply.type_);
         Ok(Some((finished.target, decoded, finished.and_go)))
     }
@@ -400,12 +440,12 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         conn: &C,
         event: PropertyNotifyEvent,
     ) -> Result<Option<(T, String, bool)>, Box<dyn Error>> {
-        self.note_timestamp(event.time);
+        self.expire_stale(conn, Instant::now())?;
         let Some(pending) = &mut self.pending else {
             return Ok(None);
         };
         if !pending.incr_active
-            || event.window != self.window
+            || event.window != pending.requestor
             || event.atom != self.data_prop
             || event.state != Property::NEW_VALUE
         {
@@ -415,7 +455,7 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         let reply = conn
             .get_property(
                 true,
-                self.window,
+                event.window,
                 self.data_prop,
                 GetPropertyType::ANY,
                 0,
@@ -425,7 +465,7 @@ impl<T: Copy + PartialEq> X11Clipboard<T> {
         conn.flush()?;
 
         if reply.value.is_empty() {
-            let finished = self.pending.take().unwrap();
+            let finished = self.finish_request(conn)?.unwrap();
             let decoded = decode_selection_bytes(&finished.incr_buf, self.utf8_string);
             return Ok(Some((finished.target, decoded, finished.and_go)));
         }
@@ -474,7 +514,11 @@ fn decode_selection_bytes(bytes: &[u8], prop_type: Atom) -> String {
 }
 
 #[cfg(test)]
+mod test_display;
+
+#[cfg(test)]
 mod tests {
+    use super::test_display::clipboard_display;
     use super::*;
     use x11rb::{protocol::Event, rust_connection::RustConnection};
 
@@ -489,58 +533,6 @@ mod tests {
         );
         let truncated = truncate_utf8("ab🚀cd", 4);
         assert_eq!(truncated, "ab");
-    }
-
-    struct ClipboardDisplay(std::process::Child);
-
-    impl Drop for ClipboardDisplay {
-        fn drop(&mut self) {
-            // -terminate lets Xvfb remove its sockets when the last client
-            // disconnects. Bound cleanup even if client setup failed.
-            for _ in 0..50 {
-                match self.0.try_wait() {
-                    Ok(Some(_)) => return,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                    Err(_) => break,
-                }
-            }
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    // Never claim CLIPBOARD or PRIMARY on the caller's display, even if
-    // DISPLAY is set. Ask Xvfb to choose a free display and report its number.
-    fn clipboard_display() -> (ClipboardDisplay, String) {
-        use std::io::{BufRead, BufReader, Read};
-        use std::os::{fd::OwnedFd, unix::net::UnixStream};
-
-        let (read, write) = UnixStream::pair().unwrap();
-        read.set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        let child = std::process::Command::new("Xvfb")
-            .args([
-                "-displayfd",
-                "1",
-                "-terminate",
-                "-nolisten",
-                "tcp",
-                "-screen",
-                "0",
-                "640x480x24",
-            ])
-            .stdout(OwnedFd::from(write))
-            .spawn()
-            .expect("install Xvfb to run the X11 clipboard test");
-        let display = ClipboardDisplay(child);
-        let mut line = String::new();
-        BufReader::new(read.take(16)).read_line(&mut line).unwrap();
-        let number: u16 = line
-            .strip_suffix('\n')
-            .expect("Xvfb did not start")
-            .parse()
-            .unwrap();
-        (display, format!(":{number}"))
     }
 
     #[test]

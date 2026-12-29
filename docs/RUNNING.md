@@ -900,6 +900,14 @@ and primary selection alone. A missing server fails the test.
 To run just this check, use
 `cargo test --locked -p mg-browser --lib x11_clipboard_and_primary_roundtrip_between_two_clients`.
 
+Only one external text paste can be pending at once. A new paste
+supersedes it, including a middle click using text the browser owns.
+Each conversion has its own reply window so a late reply cannot
+complete a newer paste or Paste and go. The browser keeps its
+selection owner window throughout. Check overlapping requests,
+timeouts and text fallback with
+`cargo test --locked -p mg-browser --test clipboard_requests`.
+
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --workspace --features legacy-test-engine --all-targets

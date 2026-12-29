@@ -417,3 +417,5 @@
   editing. A select-all flag alone loses the active endpoint.
 - A no-op input test should include a fresh page projection.
   A local copy of the default with no edit version can hide it.
+- Test replies held across a second paste and across expiry. Check
+  both the receiving field and the lifetime of the reply window.
