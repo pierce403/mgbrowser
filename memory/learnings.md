@@ -532,3 +532,6 @@
 - A fresh tab has no previous Back or Forward entries even when
   the saved History list persists. Check the browser's actual
   per-URL visit counts after a restart to tell the two apart.
+- A timeout can end a process before its interpreter starts.
+  Check the actual leader handle and require a real child PID
+  when testing descendant cleanup. Keep production timers intact.

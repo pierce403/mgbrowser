@@ -236,6 +236,13 @@ Future script/testharness work must use the reviewed restricted
 worker path and preserve its assertions; adopting a new resource profile requires
 an explicit review.
 
+The synthetic timeout tests read the leader PID from the actual cleanup
+call. The descendant test waits up to one second during fixture launch
+for the leader to record its child PID. The 200 ms deadline still runs
+during startup. A slow launch can therefore return after that deadline.
+The test requires confirmed cleanup and termination of the recorded
+child. No such wait applies to page or build commands.
+
 ## Reproduce and publish
 
 Run from the repository root with Rust 1.91.1, Python 3 and DejaVu Sans installed:
