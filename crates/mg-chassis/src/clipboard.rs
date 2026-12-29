@@ -1081,34 +1081,30 @@ impl Browser {
             .is_some_and(|sel| sel.epoch == self.dom_epoch && sel.anchor != sel.focus)
     }
 
+    fn page_selection_bounds(&self) -> Option<(TextPos, TextPos)> {
+        let sel = self.selection.page_sel?;
+        if sel.epoch != self.dom_epoch || sel.anchor == sel.focus {
+            return None;
+        }
+        let start = sel.anchor.min(sel.focus);
+        let mut end = sel.anchor.max(sel.focus);
+        end.run = end.run.min(self.selection.page_runs.len().checked_sub(1)?);
+        (start.run <= end.run).then_some((start, end))
+    }
+
     /// Extract selected page prose in reading order, preserving spaces and line breaks.
     pub fn selected_page_text(&self) -> Option<String> {
-        let sel = self.selection.page_sel?;
-        if sel.epoch != self.dom_epoch
-            || sel.anchor == sel.focus
-            || self.selection.page_runs.is_empty()
-        {
-            return None;
-        }
-        let (start, end) = if sel.anchor <= sel.focus {
-            (sel.anchor, sel.focus)
-        } else {
-            (sel.focus, sel.anchor)
-        };
-        let end_run = end.run.min(self.selection.page_runs.len() - 1);
-        if start.run > end_run {
-            return None;
-        }
+        let (start, end) = self.page_selection_bounds()?;
         let mut out = String::new();
         let mut prev_run: Option<&DocTextRun> = None;
-        for idx in start.run..=end_run {
+        for idx in start.run..=end.run {
             let run = &self.selection.page_runs[idx];
             let b0 = if idx == start.run {
                 clamp_utf8(&run.text, start.byte)
             } else {
                 0
             };
-            let b1 = if idx == end_run {
+            let b1 = if idx == end.run {
                 clamp_utf8(&run.text, end.byte)
             } else {
                 run.text.len()
@@ -1167,7 +1163,7 @@ impl Browser {
             }
         }
         let (_, idx) = best?;
-        let run = self.selection.page_runs[idx].clone();
+        let run = &self.selection.page_runs[idx];
         let ry0 = run.doc_y;
         let ry1 = run.doc_y + run.height as i32;
         let byte = if doc_y < ry0 - 4 {
@@ -1189,72 +1185,69 @@ impl Browser {
 
     #[cfg(feature = "chrome")]
     pub(crate) fn paint_page_selection(&mut self, canvas: &mut Canvas) {
-        let Some(sel) = self.selection.page_sel else {
+        let Some((start, end)) = self.page_selection_bounds() else {
             return;
         };
-        if sel.epoch != self.dom_epoch
-            || sel.anchor == sel.focus
-            || self.selection.page_runs.is_empty()
-        {
-            return;
+        for idx in start.run..=end.run {
+            let from = if idx == start.run { start.byte } else { 0 };
+            let to = if idx == end.run {
+                end.byte
+            } else {
+                self.selection.page_runs[idx].text.len()
+            };
+            self.paint_text_highlight(canvas, idx, from..to, 0x2563eb, 76);
         }
-        let (start, end) = if sel.anchor <= sel.focus {
-            (sel.anchor, sel.focus)
-        } else {
-            (sel.focus, sel.anchor)
+    }
+
+    #[cfg(feature = "chrome")]
+    pub(crate) fn paint_text_highlight(
+        &mut self,
+        canvas: &mut Canvas,
+        idx: usize,
+        bytes: std::ops::Range<usize>,
+        color: u32,
+        alpha: u32,
+    ) {
+        let Some(run) = self.selection.page_runs.get(idx) else {
+            return;
         };
-        let end_run = end.run.min(self.selection.page_runs.len() - 1);
-        if start.run > end_run {
-            return;
-        }
         let top = self.page_top();
-        let view_h = self.viewport_height() as i32;
-        let page_w = self.page_viewport_width() as i32;
-        for idx in start.run..=end_run {
-            let run = self.selection.page_runs[idx].clone();
-            let ry = run.doc_y - self.scroll + top;
-            let rh = run.height as i32;
-            if ry + rh <= top || ry >= top + view_h {
-                continue;
-            }
-            let b0 = if idx == start.run {
-                clamp_utf8(&run.text, start.byte)
-            } else {
-                0
-            };
-            let b1 = if idx == end_run {
-                clamp_utf8(&run.text, end.byte)
-            } else {
-                run.text.len()
-            };
-            if b1 <= b0 {
-                continue;
-            }
-            let x0 = if b0 == 0 {
-                run.x
-            } else {
-                run.x + self.fonts.width(&run.text[..b0], run.font_size).floor() as i32
-            };
-            let x1 = if b1 >= run.text.len() {
-                run.x + run.width as i32
-            } else {
-                run.x + self.fonts.width(&run.text[..b1], run.font_size).ceil() as i32
-            };
-            let cx0 = x0.clamp(0, page_w);
-            let cx1 = x1.clamp(0, page_w);
-            let cy0 = ry.max(top);
-            let cy1 = (ry + rh).min(top + view_h);
-            if cx1 > cx0 && cy1 > cy0 {
-                devtools::blend_rect_pub(
-                    canvas,
-                    cx0,
-                    cy0,
-                    (cx1 - cx0) as u32,
-                    (cy1 - cy0) as u32,
-                    0x2563eb,
-                    76,
-                );
-            }
+        let y = run.doc_y.saturating_sub(self.scroll).saturating_add(top);
+        let y0 = y.max(top);
+        let y1 = y
+            .saturating_add_unsigned(run.height)
+            .min(top + self.viewport_height() as i32);
+        if y1 <= y0 {
+            return;
+        }
+        let start = clamp_utf8(&run.text, bytes.start);
+        let end = clamp_utf8(&run.text, bytes.end);
+        if end <= start {
+            return;
+        }
+        let width = self.page_viewport_width() as i32;
+        let left = if start == 0 {
+            0
+        } else {
+            self.fonts.width(&run.text[..start], run.font_size).floor() as u32
+        };
+        let right = if end == run.text.len() {
+            run.width
+        } else {
+            self.fonts.width(&run.text[..end], run.font_size).ceil() as u32
+        };
+        let x0 = run.x.saturating_add_unsigned(left).max(0);
+        let x1 = run.x.saturating_add_unsigned(right).min(width);
+        if x1 > x0 {
+            devtools::blend_rect_pub(
+                canvas,
+                x0,
+                y0,
+                (x1 - x0) as u32,
+                (y1 - y0) as u32,
+                color,
+                alpha,
+            );
         }
     }
 

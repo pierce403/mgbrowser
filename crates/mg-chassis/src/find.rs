@@ -311,54 +311,15 @@ impl Browser {
         if self.find.matches.is_empty() {
             return;
         }
-        let top = self.page_top();
-        let view_h = self.viewport_height() as i32;
-        let page_w = self.page_viewport_width() as i32;
-        let active_idx = self.find.active.min(self.find.matches.len() - 1);
-        for (idx, m) in self.find.matches.clone().into_iter().enumerate() {
-            let Some(run) = self.selection.page_runs.get(m.run).cloned() else {
-                continue;
-            };
-            let ry = run.doc_y - self.scroll + top;
-            let rh = run.height as i32;
-            if ry + rh <= top || ry >= top + view_h {
-                continue;
-            }
-            let b0 = clamp_utf8(&run.text, m.byte_start);
-            let b1 = clamp_utf8(&run.text, m.byte_end);
-            if b1 <= b0 {
-                continue;
-            }
-            let x0 = if b0 == 0 {
-                run.x
+        let active = self.find.active.min(self.find.matches.len() - 1);
+        for idx in 0..self.find.matches.len() {
+            let m = self.find.matches[idx];
+            let (color, alpha) = if idx == active {
+                (0xf97316, 155)
             } else {
-                run.x + self.fonts.width(&run.text[..b0], run.font_size).floor() as i32
+                (0xfacc15, 110)
             };
-            let x1 = if b1 >= run.text.len() {
-                run.x + run.width as i32
-            } else {
-                run.x + self.fonts.width(&run.text[..b1], run.font_size).ceil() as i32
-            };
-            let cx0 = x0.clamp(0, page_w);
-            let cx1 = x1.clamp(0, page_w);
-            let cy0 = ry.max(top);
-            let cy1 = (ry + rh).min(top + view_h);
-            if cx1 > cx0 && cy1 > cy0 {
-                let (color, alpha) = if idx == active_idx {
-                    (0xf97316, 155)
-                } else {
-                    (0xfacc15, 110)
-                };
-                crate::devtools::blend_rect_pub(
-                    canvas,
-                    cx0,
-                    cy0,
-                    (cx1 - cx0) as u32,
-                    (cy1 - cy0) as u32,
-                    color,
-                    alpha,
-                );
-            }
+            self.paint_text_highlight(canvas, m.run, m.byte_start..m.byte_end, color, alpha);
         }
     }
 }

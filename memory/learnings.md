@@ -478,3 +478,6 @@
   Exercise both HTTP failure and success. A file save callback
   cannot deliver the error for a response that had no file.
   Fill the queue with a mix of pending fetches and ready bodies.
+- When counting text work, include a long offscreen run with many
+  hits. Measure copies before viewport clipping as well as visible
+  pixels. Test the copy result with the same UTF-8 ranges.
