@@ -1882,12 +1882,54 @@ fn scan_decl_value_end(raw: &[u8], val_start: usize) -> usize {
 }
 
 /// Alias legacy vendor-prefixed declaration property names dropped by modern
-/// Stylo (`-moz-border-radius*`, `-moz-box-sizing`, `-webkit-box-sizing`,
-/// `-moz-opacity`, `-moz-box-shadow`) and Stylo-disabled `text-overflow`
-/// (`13` bytes -> `--mg-txt-ovfl`, `13` bytes) into space-padded names of the
-/// exact same byte length so 1-based line and column offsets stay identical.
+/// Stylo, text-overflow and the supported mask properties. Keep the same
+/// byte length so line and column offsets stay identical.
 fn normalize_legacy_vendor_css(css: &str) -> std::borrow::Cow<'_, str> {
     normalize_css_declarations(css, false)
+}
+
+fn declaration_alias(name: &str, tail: &str) -> Option<&'static str> {
+    // Only scan the value for aliases that depend on it. Prefixes and
+    // property names are ASCII case-insensitive, values keep their spelling.
+    let value = || &tail[..scan_decl_value_end(tail.as_bytes(), 0)];
+    if name.eq_ignore_ascii_case("text-overflow") || name.eq_ignore_ascii_case("-o-text-overflow") {
+        return is_supported_text_overflow_decl_value(value()).then_some("--mg-txt-ovfl");
+    }
+
+    const MASKS: &[(&str, &str)] = &[
+        ("mask", "--mg"),
+        ("mask-image", "--mg-mskim"),
+        ("mask-size", "--mg-msks"),
+        ("mask-position", "--mg-mskposit"),
+    ];
+    let standard = match name.split_at_checked(8) {
+        Some((prefix, rest)) if prefix.eq_ignore_ascii_case("-webkit-") => rest,
+        _ => name,
+    };
+    if let Some(&(_, alias)) = MASKS
+        .iter()
+        .find(|(key, _)| standard.eq_ignore_ascii_case(key))
+    {
+        return (!value().trim().is_empty()).then_some(alias);
+    }
+
+    const LEGACY: &[(&str, &str)] = &[
+        ("-moz-border-radius", "border-radius"),
+        ("-moz-border-radius-topleft", "border-top-left-radius"),
+        ("-moz-border-radius-topright", "border-top-right-radius"),
+        (
+            "-moz-border-radius-bottomright",
+            "border-bottom-right-radius",
+        ),
+        ("-moz-border-radius-bottomleft", "border-bottom-left-radius"),
+        ("-moz-box-sizing", "box-sizing"),
+        ("-webkit-box-sizing", "box-sizing"),
+        ("-moz-opacity", "opacity"),
+        ("-moz-box-shadow", "box-shadow"),
+    ];
+    LEGACY
+        .iter()
+        .find_map(|&(key, alias)| name.eq_ignore_ascii_case(key).then_some(alias))
 }
 
 fn normalize_css_declarations(css: &str, in_declaration_list: bool) -> std::borrow::Cow<'_, str> {
@@ -1950,7 +1992,7 @@ fn normalize_css_declarations(css: &str, in_declaration_list: bool) -> std::borr
             i += 1;
             continue;
         }
-        if brace_depth > 0 && expect_prop && (b == b'-' || b == b't' || b == b'T') {
+        if brace_depth > 0 && expect_prop && matches!(b, b'-' | b't' | b'T' | b'm' | b'M') {
             let start = i;
             while i < raw.len() && (raw[i].is_ascii_alphanumeric() || raw[i] == b'-') {
                 i += 1;
@@ -1973,70 +2015,14 @@ fn normalize_css_declarations(css: &str, in_declaration_list: bool) -> std::borr
             expect_prop = false;
             if probe < raw.len() && raw[probe] == b':' {
                 let name = &css[start..ident_end];
-                let replacement: Option<&[u8]> = if name.eq_ignore_ascii_case("-moz-border-radius")
-                {
-                    Some(b"     border-radius")
-                } else if name.eq_ignore_ascii_case("-moz-border-radius-topleft") {
-                    Some(b"    border-top-left-radius")
-                } else if name.eq_ignore_ascii_case("-moz-border-radius-topright") {
-                    Some(b"    border-top-right-radius")
-                } else if name.eq_ignore_ascii_case("-moz-border-radius-bottomright") {
-                    Some(b"    border-bottom-right-radius")
-                } else if name.eq_ignore_ascii_case("-moz-border-radius-bottomleft") {
-                    Some(b"    border-bottom-left-radius")
-                } else if name.eq_ignore_ascii_case("-moz-box-sizing") {
-                    Some(b"     box-sizing")
-                } else if name.eq_ignore_ascii_case("-webkit-box-sizing") {
-                    Some(b"        box-sizing")
-                } else if name.eq_ignore_ascii_case("-moz-opacity") {
-                    Some(b"     opacity")
-                } else if name.eq_ignore_ascii_case("-moz-box-shadow") {
-                    Some(b"     box-shadow")
-                } else if name.eq_ignore_ascii_case("text-overflow")
-                    || name.eq_ignore_ascii_case("-o-text-overflow")
-                {
-                    let val_start = probe + 1;
-                    let vj = scan_decl_value_end(raw, val_start);
-                    if is_supported_text_overflow_decl_value(&css[val_start..vj]) {
-                        if name.len() == 16 {
-                            Some(b"   --mg-txt-ovfl".as_slice())
-                        } else {
-                            Some(b"--mg-txt-ovfl".as_slice())
-                        }
-                    } else {
-                        None
-                    }
-                } else if matches!(name.len(), 4 | 9 | 10 | 12 | 13 | 17 | 18 | 21) {
-                    let val_start = probe + 1;
-                    let vj = scan_decl_value_end(raw, val_start);
-                    if css[val_start..vj].trim().is_empty() {
-                        None
-                    } else if name.eq_ignore_ascii_case("mask-image") {
-                        Some(b"--mg-mskim".as_slice())
-                    } else if name.eq_ignore_ascii_case("-webkit-mask-image") {
-                        Some(b"        --mg-mskim".as_slice())
-                    } else if name.eq_ignore_ascii_case("mask") {
-                        Some(b"--mg".as_slice())
-                    } else if name.eq_ignore_ascii_case("-webkit-mask") {
-                        Some(b"        --mg".as_slice())
-                    } else if name.eq_ignore_ascii_case("mask-size") {
-                        Some(b"--mg-msks".as_slice())
-                    } else if name.eq_ignore_ascii_case("-webkit-mask-size") {
-                        Some(b"        --mg-msks".as_slice())
-                    } else if name.eq_ignore_ascii_case("mask-position") {
-                        Some(b"--mg-mskposit".as_slice())
-                    } else if name.eq_ignore_ascii_case("-webkit-mask-position") {
-                        Some(b"        --mg-mskposit".as_slice())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                if let Some(rep) = replacement {
-                    debug_assert_eq!(rep.len(), ident_end - start);
+                if let Some(alias) = declaration_alias(name, &css[probe + 1..]) {
+                    // Right-align the alias to preserve the original byte
+                    // offsets of values, diagnostics and later declarations.
+                    debug_assert!(alias.len() <= name.len());
                     let buf = out.get_or_insert_with(|| raw.to_vec());
-                    buf[start..ident_end].copy_from_slice(rep);
+                    let split = ident_end - alias.len();
+                    buf[start..split].fill(b' ');
+                    buf[split..ident_end].copy_from_slice(alias.as_bytes());
                 }
             }
             continue;

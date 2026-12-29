@@ -998,6 +998,49 @@ fn css_mask_image_and_webkit_mask_paint_tinted_alpha_icon() {
 }
 
 #[test]
+fn standard_and_prefixed_mask_declarations_place_the_same_alpha_icon() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><rect x="8" y="8" width="24" height="24"/></svg>"#;
+    for declaration in [
+        "-webkit-mask-image:url(icon.svg);-webkit-mask-size:20px 20px;-webkit-mask-position:center",
+        "mask-image:url(icon.svg);mask-size:20px 20px;mask-position:center",
+        "MASK-IMAGE/**/:url(icon.svg);Mask-Size:20px 20px;mask-Position:center",
+        "-webkit-mask-image:url(icon.svg);mask-size:20px 20px;mask-position:10px 10px",
+        "mask:url(icon.svg) center / 20px 20px no-repeat",
+        "-webkit-mask:url(icon.svg) center / 20px 20px no-repeat",
+    ] {
+        for inline in [false, true] {
+            let (sheet, attr) = if inline {
+                ("", declaration)
+            } else {
+                (declaration, "")
+            };
+            let html = format!(
+                r#"<!doctype html><style>body{{margin:0;background:white}}div{{height:40px;width:40px;background:#1a73e8;{sheet}}}</style><div style="{attr}"></div>"#
+            );
+            let mut doc = parse(&html, "https://example.test/ui/");
+            doc.resources.insert(
+                "https://example.test/ui/icon.svg".into(),
+                document::ResourceData {
+                    bytes: svg.to_vec(),
+                    content_type: "image/svg+xml".into(),
+                },
+            );
+            let frame = render_doc(&doc);
+            for y in 0..40 {
+                for x in 0..40 {
+                    let ink = (14..26).contains(&x) && (14..26).contains(&y);
+                    assert_eq!(
+                        frame.canvas.pixels[y * frame.canvas.width as usize + x],
+                        if ink { 0x1a73e8 } else { 0xffffff },
+                        "{declaration} inline={inline} at ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn webp_sniff_and_large_interactive_image_normalize_into_renderable_bounds() {
     // Minimal lossless VP8L 2x2 green WebP container.
     let webp_2x2: [u8; 36] = [

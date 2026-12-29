@@ -522,3 +522,7 @@
 - An HTTP fixture can loop at EOF with a read timeout set.
   Bound accept separately. Require the full terminator and
   fail immediately on a zero-byte read before it arrives.
+- Test both the standard and prefixed property spellings against
+  pixel expectations. A property can have an alias mapping while
+  an earlier name check still skips it. Use a source with a
+  different natural size to expose ignored sizing and position.

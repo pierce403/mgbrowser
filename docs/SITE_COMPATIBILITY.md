@@ -49,6 +49,17 @@ Account actions, personalization, Reddit posting/voting and full interactive
 Google News remain later work. Reading success does not complete full web
 compatibility, Playwright, JavaScript, WPT or the formal MVP.
 
+## Alpha icon masks
+
+The single-image tint path accepts `mask`, `mask-image`, `mask-position`
+and `mask-size`, including the corresponding `-webkit-` names. The
+regression in `tests/real_site_compat.rs` renders a local SVG with a
+transparent border. It checks the size, position, background color and
+transparent pixels for both inline styles and stylesheet rules.
+
+This is a local icon check. It gives no live-site score and does not
+cover multiple mask layers, compositing modes or general mask repeats.
+
 ## v0.9.34 desktop reading and Top-10 live status
 
 v0.9.34 adds pure-Rust WebP image decoding (`image-webp` 0.2.4, including

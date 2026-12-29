@@ -25,6 +25,10 @@ Signed-out desktop visual and JavaScript UI parity across modern large-bundle we
 - [x] Default `boa-page-process-v1` limits, WPT static reftests (`558 PASS / 391 FAIL / 62 UNSUPPORTED` of `1,011`), and WPT Window (`16/16` files, `79/79` subtests) pass unchanged.
 - [x] Component boundary, dependency guard, license inventory, no-chrome embedding, workspace/JSPLAN, `< 8 MiB` packaged archive, versioned release, and public installer/updater checks pass.
 
+The [alpha icon check](docs/SITE_COMPATIBILITY.md#alpha-icon-masks)
+compares standard and WebKit mask declarations in both stylesheets
+and inline styles. The original v0.9.34 test used WebKit names only.
+
 ## F-033 : CSS visual parity, responsive Grid, HTML5 Canvas 2D, ES modules & desktop session UX
 
 Stability: stable
