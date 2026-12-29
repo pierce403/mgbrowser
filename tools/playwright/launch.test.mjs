@@ -307,3 +307,53 @@ test('keyboard replacement at the UTF-8 limit excludes only the selected bytes',
     server.close();
   }
 });
+
+test('single Unicode key values do not trigger named editing commands', { timeout: 30000 }, async () => {
+  const executablePath = await resolveExecutable();
+  const submissions = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (url.pathname === '/') {
+      res.end('<!doctype html><form action="/read"><input name=q><button>Send</button></form>');
+    } else if (url.pathname === '/read') {
+      submissions.push(url.searchParams.get('q'));
+      res.end('<title>Received</title>');
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath, headless: true, timeout: 15000 });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto('http://127.0.0.1:' + server.address().port + '/');
+    await page.keyboard.press('Tab');
+    await page.keyboard.insertText('a');
+    const cdp = await page.context().newCDPSession(page);
+    const send = (type, key, text) => cdp.send('Input.dispatchKeyEvent', { type, key, text });
+    await send('rawKeyDown', '（'); // U+FF08 overlaps Backspace.
+    await send('char', '（', '（');
+    await send('keyUp', '（');
+    await send('keyDown', '🙂');
+    await send('keyDown', '𐐷', 'z');
+    await send('keyDown', '🙂', '');
+    await assert.rejects(send('keyDown', '🙂', '\x01'), /8191/);
+    await assert.rejects(send('keyDown', '🙂', 'x'.repeat(8192)), /8191/);
+    await send('keyDown', '－'); // U+FF0D overlaps Enter.
+    await page.keyboard.insertText('!');
+    await Promise.all([
+      page.waitForURL(u => u.pathname === '/read'),
+      page.keyboard.press('Enter'),
+    ]);
+    assert.deepEqual(submissions, ['a（🙂z－!']);
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});

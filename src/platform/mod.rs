@@ -205,7 +205,7 @@ pub fn translate_keysym(sym: u32) -> Option<Key> {
                 sym
             };
             let ch = char::from_u32(code)?;
-            if ch.is_control() || (0xff00..=0xffff).contains(&code) {
+            if ch.is_control() || (0xff00..=0xffff).contains(&sym) {
                 return None;
             }
             Key::Character(ch)

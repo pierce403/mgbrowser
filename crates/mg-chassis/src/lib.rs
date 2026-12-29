@@ -5198,15 +5198,8 @@ impl Browser {
             0xff54 if self.focus == Focus::Page => self.scroll_by(70),
             _ => {
                 if !ctrl && !alt {
-                    let code = if sym & 0xff000000 == 0x01000000 {
-                        sym & 0xffffff
-                    } else {
-                        sym
-                    };
-                    if let Some(ch) = char::from_u32(code) {
-                        if !ch.is_control() && code < 0xff00 {
-                            self.type_text(&ch.to_string());
-                        }
+                    if let Some(ch) = key_character(sym) {
+                        self.type_text(&ch.to_string());
                     }
                 }
             }
@@ -7094,6 +7087,15 @@ pub fn tls_client_config(
 
 type App = Browser;
 
+fn key_character(sym: u32) -> Option<char> {
+    let code = match sym {
+        0..=0xfeff => sym,
+        0x01000000..=0x0110ffff => sym & 0xffffff,
+        _ => return None,
+    };
+    char::from_u32(code).filter(|ch| !ch.is_control())
+}
+
 /// Platform-neutral keyboard input. Text entry may also use Browser::type_text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -8153,6 +8155,8 @@ impl Browser {
     pub fn handle_key(&mut self, key: Key, ctrl: bool, shift: bool, alt: bool) {
         let sym = match key {
             Key::Escape => 0xff1b,
+            // Keep scalars in the command range distinct from named keys.
+            Key::Character(ch) if ch as u32 >= 0xff00 => 0x01000000 | ch as u32,
             Key::Character(ch) => ch as u32,
             Key::Enter => 0xff0d,
             Key::Backspace => 0xff08,

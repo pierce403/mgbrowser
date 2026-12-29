@@ -2300,15 +2300,7 @@ impl Browser {
             0xff56 => self.inspector_scroll(6),
             _ => {
                 if !ctrl && !alt {
-                    let code = if sym & 0xff000000 == 0x01000000 {
-                        sym & 0xffffff
-                    } else {
-                        sym
-                    };
-                    if let Some(ch) = char::from_u32(code)
-                        && !ch.is_control()
-                        && code < 0xff00
-                    {
+                    if let Some(ch) = key_character(sym) {
                         self.console_insert_text(&ch.to_string());
                     }
                 }
@@ -2388,15 +2380,7 @@ impl Browser {
             }
             _ => {
                 if !ctrl && !alt {
-                    let code = if sym & 0xff000000 == 0x01000000 {
-                        sym & 0xffffff
-                    } else {
-                        sym
-                    };
-                    if let Some(ch) = char::from_u32(code)
-                        && !ch.is_control()
-                        && code < 0xff00
-                    {
+                    if let Some(ch) = key_character(sym) {
                         self.devtools_field_insert_text(kind, &ch.to_string());
                     }
                 }

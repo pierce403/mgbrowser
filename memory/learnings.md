@@ -467,3 +467,7 @@
   other finishes. A valid file in the destination directory
   does not prove the history entry has its own path, and fixing
   ID reuse alone can expose a missing pending entry.
+- Exercise text keys with fullwidth punctuation and supplementary
+  scalars. U+FF08, U+FF09 and U+FF0D share numbers with X11
+  Backspace, Tab and Return. Check submitted values as well as
+  displayed glyphs and distinguish an explicit empty text field.

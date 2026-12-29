@@ -2891,6 +2891,7 @@ fn dispatch_key(app: &mut App, p: &Value, auto_attached: bool) -> Result<(), (i3
         return Ok(());
     }
     let key = p.get("key").and_then(Value::as_str).unwrap_or("");
+    let ctrl = modifiers & 2 != 0;
     let sym = match key {
         "Enter" => 0xff0d,
         "Backspace" => 0xff08,
@@ -2914,32 +2915,28 @@ fn dispatch_key(app: &mut App, p: &Value, auto_attached: bool) -> Result<(), (i3
             _ if auto_attached => return Ok(()),
             _ => return Err(invalid("Provide a supported key or virtual key code")),
         },
-        value if value.chars().count() == 1 => value.chars().next().unwrap() as u32,
+        value if value.chars().count() == 1 => {
+            // A printable scalar can share a number with a named key.
+            if !ctrl {
+                let text = p.get("text").and_then(Value::as_str).unwrap_or(value);
+                return if kind == "rawKeyDown" || text.is_empty() {
+                    Ok(())
+                } else {
+                    app.insert_cdp_text(text)
+                };
+            }
+            value.chars().next().unwrap() as u32
+        }
         _ if auto_attached => return Ok(()),
         _ => return Err(invalid("Unsupported key")),
     };
-    let ctrl = modifiers & 2 != 0;
     if ctrl && !matches!(sym, 65 | 97) {
         if auto_attached {
             return Ok(());
         }
         return Err(invalid("Only Control+A is implemented for page input"));
     }
-    if kind == "rawKeyDown" && !ctrl && sym < 0xff00 {
-        return Ok(());
-    }
-    if !ctrl && sym < 0xff00 && p.get("text").is_some() {
-        let text = string(p, "text")?;
-        if !text.is_empty() {
-            app.insert_cdp_text(text)?;
-        }
-    } else if !ctrl && sym < 0xff00 {
-        app.insert_cdp_text(
-            &char::from_u32(sym)
-                .ok_or_else(|| invalid("Invalid character key"))?
-                .to_string(),
-        )?;
-    } else if sym == 0xff0d {
+    if sym == 0xff0d {
         app.enter_checked().map_err(failed)?;
     } else {
         app.key(sym, ctrl, modifiers & 8 != 0, false);

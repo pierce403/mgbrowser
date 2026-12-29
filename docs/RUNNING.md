@@ -27,6 +27,13 @@ Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes.
 Middle-click pastes the X11 primary selection into an editable field.
 See [clipboard timing](#clipboard-timing).
 
+An explicit Unicode keysym in the X11 layout types its character
+even when the scalar shares a number with a control key. This
+includes fullwidth punctuation and supplementary characters.
+Glyph coverage depends on the chosen font. Compose sequences,
+input methods and dynamic keyboard layout updates remain outside
+this key mapping.
+
 Right-click and choose **Inspect element** or toggle DevTools with **F12**
 or **Ctrl+Shift+I**. Use **Ctrl+Shift+J** for Console, **Ctrl+Shift+E** for
 Network and **Ctrl+Shift+C** for the element picker. Escape cancels the picker.
