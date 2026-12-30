@@ -2,7 +2,15 @@
 
 <img src="assets/mgbrowser.svg" width="112" alt="Burning magnesium Mg tile">
 
-## Current source preview: v0.9.35
+## Current source preview: v0.9.36
+
+v0.9.36 publishes the whole feature stack that had been waiting in pull requests.
+Pages lay out much closer to the CSS specifications, and the desktop keeps tabs,
+history, downloads and pasted text more reliably. The static WPT selection rises
+from 558 to 706 passes out of 1,011. The Window lane stays at 16/16 files. rustls
+moves to 0.23.46. [Release notes](docs/RELEASE-v0.9.36.md).
+
+## Previous release: v0.9.35
 
 v0.9.35 publishes the project's social sharing preview: links to mgbrowser.org
 now carry a burning-magnesium Mg card and static Open Graph/Twitter metadata.
