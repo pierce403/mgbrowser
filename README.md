@@ -2,7 +2,15 @@
 
 <img src="assets/mgbrowser.svg" width="112" alt="Burning magnesium Mg tile">
 
-## Current source preview: v0.9.34
+## Current source preview: v0.9.35
+
+v0.9.35 publishes the project's social sharing preview: links to mgbrowser.org
+now carry a burning-magnesium Mg card and static Open Graph/Twitter metadata.
+That is a website feature. The browser engine, desktop interface, dependencies
+and resource limits are the same as in v0.9.34, and both WPT lanes are
+unchanged. [Release notes](docs/RELEASE-v0.9.35.md).
+
+## Previous release: v0.9.34
 
 v0.9.34 delivers Top-10 desktop website visual and JavaScript UI parity across
 modern large-bundle sites (`google.com`, `youtube.com`, `wikipedia.org`,
