@@ -465,6 +465,7 @@ pub struct LayoutStyle {
     /// adapter must reject this snapshot, not interpret its fallback as support.
     pub unsupported: bool,
     pub(crate) outer_calc_only: bool,
+    pub(crate) block_fallback: bool,
 }
 impl Default for LayoutStyle {
     fn default() -> Self {
@@ -509,6 +510,7 @@ impl Default for LayoutStyle {
             grid: None,
             unsupported: false,
             outer_calc_only: false,
+            block_fallback: false,
         }
     }
 }
@@ -3102,7 +3104,6 @@ fn report_unsupported(
     source: &str,
     diagnostics: &mut StyleDiagnostics,
 ) {
-    use style::values::computed::Display as D;
     use style_traits::ToCss;
     let box_style = values.get_box();
     if rendered.display == Display::None {
@@ -3170,7 +3171,7 @@ fn report_unsupported(
     // Represented formatting contexts are implemented by the bounded layout
     // adapter. Rejected snapshots and actual layout failures report their own
     // specific reasons; admitting a display value alone is not success.
-    if rendered.display == Display::Block && box_style.display != D::Block {
+    if rendered.layout.block_fallback {
         diagnostics.record(
             "css-unsupported",
             format_args!(
@@ -4199,6 +4200,7 @@ fn renderer_layout(
         aspect_ratio,
         aspect_ratio_auto: p.aspect_ratio.auto,
         original_was_inline_level,
+        block_fallback: display == Display::Block && b.display != D::Block,
         float,
         clear,
         position,

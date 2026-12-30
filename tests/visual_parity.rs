@@ -5841,6 +5841,81 @@ fn reversed_line_overflow_depends_on_the_remaining_items_after_collapse() {
 }
 
 #[test]
+fn adjoining_block_edges_share_a_margin_with_their_siblings() {
+    for (outer, inner, adjacent, space, style, expected) in [
+        (12, 5, 6, "", "", (58, 20, 58, 90)),
+        (3, 9, 6, " ", "", (55, 20, 55, 84)),
+        (-5, -3, 0, "", "", (35, 20, 35, 50)),
+        (3, 9, 6, "", "padding-top:1px", (52, 30, 62, 91)),
+        (3, 9, 6, "", "padding-bottom:1px", (55, 30, 55, 91)),
+        (3, 9, 6, "", "border:2px solid", (52, 42, 63, 100)),
+        (3, 9, 6, "", "overflow:hidden", (52, 38, 61, 96)),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>section{{margin:30px;overflow:hidden}}\
+                 #prev,#tail{{height:10px;margin:{adjacent}px 0}}\
+                 #wrap{{margin:{outer}px 0;{style}}}\
+                 #item{{margin:{inner}px 0;height:20px}}</style>\
+                 <section><div id=prev></div><div id=wrap>{space}<div id=item></div>{space}</div>\
+                 <div id=tail></div></section>"
+            ),
+            320,
+            180,
+        );
+        let wrap = box_of(&d, &f, "#wrap");
+        let item = box_of(&d, &f, "#item");
+        let tail = box_of(&d, &f, "#tail");
+        assert_eq!(
+            (wrap.y, wrap.height, item.y, tail.y),
+            expected,
+            "{outer} {inner} {adjacent} {style}"
+        );
+    }
+}
+
+#[test]
+fn adjoining_block_edges_keep_ancestors_in_the_same_group() {
+    let (d, f) = render_html(
+        "<section style='overflow:hidden'><div style='margin-top:10px'>\
+         <div id=wrap style='min-height:20px;background:red'>\
+         <div style='height:10px;margin-top:10px'></div></div></div></section>",
+        320,
+        160,
+    );
+    let wrap = box_of(&d, &f, "#wrap");
+    assert_eq!((wrap.y, wrap.height), (10, 20));
+}
+
+#[test]
+fn adjoining_block_edges_use_distinct_first_and_last_children() {
+    for (min_height, top_margin, expected) in
+        [(0, 12, (42, 32, 42, 58, 87)), (55, 6, (36, 55, 36, 52, 96))]
+    {
+        let (d, f) = render_html(
+            &format!(
+                "<section style='margin:30px;overflow:hidden'>\
+                 <div id=wrap style='margin:4px 0 5px;min-height:{min_height}px'>\
+                 <div id=first style='height:12px;margin:{top_margin}px 0 4px'></div>\
+                 <div id=last style='height:16px;margin:3px 0 13px'></div></div>\
+                 <div id=tail style='height:8px;margin-top:3px'></div></section>"
+            ),
+            320,
+            180,
+        );
+        let wrap = box_of(&d, &f, "#wrap");
+        let first = box_of(&d, &f, "#first");
+        let last = box_of(&d, &f, "#last");
+        let tail = box_of(&d, &f, "#tail");
+        assert_eq!(
+            (wrap.y, wrap.height, first.y, last.y, tail.y),
+            expected,
+            "min-height: {min_height}px"
+        );
+    }
+}
+
+#[test]
 fn padded_blank_lines_advance_the_painted_text_at_normal_line_height() {
     for clear in ["", "clear:both"] {
         let (d, f) = render_html(
@@ -5910,4 +5985,105 @@ fn row_last_baseline_measures_the_line_that_is_actually_painted() {
         let offset = if word == "A" { b.height as i32 } else { 0 };
         assert_eq!(y(word) + offset, y("B"), "{content}");
     }
+}
+
+#[test]
+fn adjoining_block_edges_keep_both_signs_when_joining_the_next_sibling() {
+    for (top, bottom, outer, expected) in [(6, -4, 0, (32, 63)), (-2, 13, -5, (26, 66))] {
+        let (d, f) = render_html(
+            &format!(
+                "<section style='margin:30px;padding:1px'>\
+                 <div id=wrap style='margin:-5px 0 {outer}px'>\
+                 <div id=first style='height:12px;margin:{top}px 0 4px'></div>\
+                 <div style='height:16px;margin:3px 0 {bottom}px'></div></div>\
+                 <div id=tail style='height:8px;margin-top:3px'></div></section>",
+            ),
+            320,
+            180,
+        );
+        let wrap = box_of(&d, &f, "#wrap");
+        assert_eq!(wrap.height, 32, "{top} {bottom}");
+        assert_eq!(wrap.y, box_of(&d, &f, "#first").y);
+        assert_eq!((wrap.y, box_of(&d, &f, "#tail").y), expected);
+    }
+}
+
+#[test]
+fn adjoining_block_edges_skip_only_collapsible_whitespace() {
+    let whitespace = " ".repeat(16_383);
+    for (suffix, y) in [("", 52), ("x", 77), ("&nbsp;", 77)] {
+        let (d, f) = render_html(
+            &format!(
+                "<section style='margin:30px;overflow:hidden;font:16px/20px sans-serif'>\
+                 <div style='margin:6px 0;height:10px'></div>\
+                 <div id=wrap style='margin:3px 0'>{whitespace}{suffix}\
+                 <div id=item style='margin:5px 0;height:20px'></div></div></section>"
+            ),
+            320,
+            180,
+        );
+        assert_eq!(box_of(&d, &f, "#wrap").y, 52);
+        assert_eq!(box_of(&d, &f, "#item").y, y, "{suffix}");
+    }
+}
+
+#[test]
+fn adjoining_block_edges_respect_unsupported_display_boundaries() {
+    let doc = parse(
+        "<!doctype html><section style='overflow:hidden'>\
+         <div id=wrap style='display:flow-root;margin:2px'>\
+         <div id=item style='height:12px;margin:9px'></div></div></section>",
+        "https://visual.example/",
+    );
+    let frame = render_scaled(
+        &doc,
+        &mut fonts(),
+        Viewport {
+            width: 320,
+            height: 120,
+            scroll: 0,
+        },
+        &Controls::default(),
+        1.,
+    );
+    let wrap = box_of(&doc, &frame, "#wrap");
+    let child = box_of(&doc, &frame, "#item");
+    assert_eq!((wrap.height, child.y - wrap.y), (30, 9));
+    assert!(frame.diagnostics.entries.iter().any(|d| {
+        d.kind == "css-unsupported"
+            && d.node == Some(wrap.node)
+            && d.message.contains("display: flow-root")
+    }));
+}
+
+#[test]
+fn adjoining_block_edges_clip_inspector_boxes_at_the_owner() {
+    let (doc, frame) = render_html(
+        "<section style='margin:40px;overflow:hidden'>\
+         <div style='height:0;margin:3px'></div>\
+         <div id=wrap style='margin:-5px;min-height:35px'>\
+         <div id=item style='height:12px;margin:3px'></div></div>\
+         <div id=tail style='margin:4px;height:8px'></div></section>",
+        320,
+        160,
+    );
+    let wrap = box_of(&doc, &frame, "#wrap");
+    let item = box_of(&doc, &frame, "#item");
+    assert_eq!((wrap.y, wrap.height, item.y, item.height), (40, 33, 40, 10));
+    assert_eq!(box_of(&doc, &frame, "#tail").y, 72);
+}
+
+#[test]
+fn clipping_alone_does_not_end_an_adjoining_group() {
+    let (doc, frame) = render_html(
+        "<section style='overflow:hidden'>\
+         <div id=wrap style='overflow:clip;margin-bottom:10px'>\
+         <div style='padding-top:20px'>\
+         <div style='height:10px;margin:-20px 0 10px'></div></div></div>\
+         <div id=tail style='height:1px'></div></section>",
+        320,
+        160,
+    );
+    assert_eq!(box_of(&doc, &frame, "#wrap").height, 20);
+    assert_eq!(box_of(&doc, &frame, "#tail").y, 30);
 }

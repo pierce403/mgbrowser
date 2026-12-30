@@ -617,3 +617,11 @@
   inline, a static-position placeholder and collapsed spaces
   can all leave a similar token sequence. Include those
   cases inside a second span and check both directions.
+
+- Compare CSSOM geometry with the unclipped borders from
+  `styled_layout::compute_boxes`. Use `Frame::boxes` for
+  Inspector coverage, which clips to ancestor overflow.
+  Negative margins make these disagree even when the
+  layout is correct. Include a display fallback such as
+  flow-root in both paths. The DOM measurement can retain
+  geometry even when the painted frame has a diagnostic.

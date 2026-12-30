@@ -71,18 +71,26 @@ struct Rect {
 // A group of adjoining vertical margins contributes its largest
 // positive and most negative value. Block layout already counted each
 // margin, so return only the correction to its signed advance.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct AdjoiningMargins {
     positive: f32,
     negative: f32,
 }
 
 impl AdjoiningMargins {
+    fn value(self) -> f32 {
+        self.positive + self.negative
+    }
+
+    fn join(&mut self, other: Self) -> f32 {
+        self.add(other.positive) + self.add(other.negative)
+    }
+
     fn add(&mut self, value: f32) -> f32 {
-        let old = self.positive + self.negative;
+        let old = self.value();
         self.positive = self.positive.max(value);
         self.negative = self.negative.min(value);
-        self.positive + self.negative - old - value
+        self.value() - old - value
     }
 }
 
@@ -1999,6 +2007,13 @@ fn paint_rect(canvas: &mut Canvas, r: Rect, color: Color, scroll: i32) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum NodeClass {
+    Ordinary,
+    Replaced,
+    Whitespace,
+}
+
 struct Layout<'a, 'c> {
     document: &'a Document,
     fonts: &'a mut Fonts,
@@ -2023,9 +2038,9 @@ struct Layout<'a, 'c> {
     /// Conservatively charged live formatting-context scratch, including
     /// contexts suspended while measuring descendants. Released with each pass.
     format_scratch: usize,
-    /// Shared discriminator for every measurement/paint path. Classify once so
-    /// repeated callbacks never rescan arbitrarily many button children.
-    replaced_nodes: Vec<bool>,
+    // Classify once so margin and measurement callbacks do not
+    // rescan long whitespace runs or structured button children.
+    classes: Vec<NodeClass>,
     /// Pure orphan-cell containers admitted once per pass, without DOM changes.
     anonymous_tables: Vec<bool>,
     floats: Vec<PlacedFloat>,
@@ -2095,7 +2110,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             diagnostics: Default::default(),
             table_cache: HashMap::new(),
             format_scratch: 0,
-            replaced_nodes: Vec::new(),
+            classes: Vec::new(),
             anonymous_tables: Vec::new(),
             floats: Vec::new(),
             last_float_top: 0.0,
@@ -2105,7 +2120,7 @@ impl<'a, 'c> Layout<'a, 'c> {
             exhausted: false,
             failure: None,
         };
-        layout.prepare_replaced_nodes();
+        layout.classify_nodes();
         anonymous_table::prepare(&mut layout);
         layout
     }
@@ -2131,18 +2146,24 @@ impl<'a, 'c> Layout<'a, 'c> {
         r
     }
 
-    fn prepare_replaced_nodes(&mut self) {
-        self.replaced_nodes.resize(self.document.nodes.len(), false);
+    fn classify_nodes(&mut self) {
+        self.classes
+            .resize(self.document.nodes.len(), NodeClass::Ordinary);
         for id in 0..self.document.nodes.len() {
             if !self.spend(0) {
                 self.fail(id, "replaced-content classification work budget exhausted");
                 return;
             }
             let tag = self.document.nodes[id].tag.as_str();
-            self.replaced_nodes[id] = matches!(
-                tag,
-                "img" | "svg" | "canvas" | "input" | "textarea" | "button" | "select"
-            );
+            self.classes[id] = match tag {
+                "img" | "svg" | "canvas" | "input" | "textarea" | "button" | "select" => {
+                    NodeClass::Replaced
+                }
+                "#text" if self.document.nodes[id].text.chars().all(is_css_space) => {
+                    NodeClass::Whitespace
+                }
+                _ => continue,
+            };
             if tag == "button" {
                 for index in 0..self.document.nodes[id].children.len() {
                     if !self.spend(0) {
@@ -2151,7 +2172,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                     }
                     let child = self.document.nodes[id].children[index];
                     if self.document.nodes[child].tag != "#text" {
-                        self.replaced_nodes[id] = false;
+                        self.classes[id] = NodeClass::Ordinary;
                         break;
                     }
                 }
@@ -2160,7 +2181,7 @@ impl<'a, 'c> Layout<'a, 'c> {
     }
 
     fn is_replaced(&self, id: usize) -> bool {
-        self.replaced_nodes[id]
+        self.classes[id] == NodeClass::Replaced
     }
 
     fn is_structured_button(&self, id: usize) -> bool {
@@ -2684,9 +2705,89 @@ impl<'a, 'c> Layout<'a, 'c> {
             })
             .clamp(0.0, 1024.0)
     }
+    // Fold the outer margin of a definite, non-empty first or last
+    // block into its auto-height parent. Keep both signs for the
+    // adjoining group when it reaches the next sibling.
+    fn adjoining_edge(&self, id: usize, edge: usize, target: usize) -> Option<AdjoiningMargins> {
+        use crate::style::Overflow;
+        let node = &self.document.nodes[id];
+        let s = &self.styles[id];
+        if s.display != Display::Block
+            || s.layout.block_fallback
+            || s.layout.unsupported
+            || s.height != Length::Auto
+            || s.padding[edge] != Length::Px(0.)
+            || s.border_width[edge] != 0.
+            || edge == 2 && s.min_height != Length::Auto && s.min_height != Length::Px(0.)
+            || s.max_height != Length::Auto
+            || s.layout.aspect_ratio.is_some()
+            || self.styles[node.parent].display != Display::Block
+        {
+            return None;
+        }
+        // Clipping alone does not end a longer adjoining group.
+        let owner = &self.styles[node.parent];
+        if owner.border_width[edge] == 0.
+            && !matches!(owner.padding[edge], Length::Px(v) if v > 0.)
+            && (owner.layout.overflow.contains(&Overflow::Clip)
+                || !self.establishes_bfc(node.parent))
+        {
+            return None;
+        }
+        let mut children = node.children.iter().copied();
+        let mut next = || {
+            if edge == 0 {
+                children.next()
+            } else {
+                children.next_back()
+            }
+        };
+        let mut child = next()?;
+        if self.classes[child] == NodeClass::Whitespace
+            && matches!(s.white_space, WhiteSpace::Normal | WhiteSpace::NoWrap)
+        {
+            child = next()?;
+        }
+        if target != id && target != child {
+            return None;
+        }
+        let c = &self.styles[child];
+        let (Length::Px(a), Length::Px(b)) = (s.margin[edge], c.margin[edge]) else {
+            return None;
+        };
+        if b == 0.
+            || c.display != Display::Block
+            || !matches!(c.height, Length::Px(h) if h > 0.)
+            || c.max_height != Length::Auto
+            || self.establishes_bfc(id)
+            || self.absolutely_positioned(child)
+            || c.layout.float != crate::style::FloatSide::None
+            || c.layout.clear != crate::style::ClearSide::None
+            || matches!(
+                node.tag.as_str(),
+                "body" | "html" | "fieldset" | "details" | "summary"
+            )
+            || self.is_replaced(id)
+            || self.is_structured_button(id)
+            || self.document.nodes[child].tag == "#text"
+        {
+            return None;
+        }
+        let mut group = AdjoiningMargins::default();
+        if target == id {
+            group.add(a.clamp(-1024., MAX_EXTENT));
+            group.add(b.clamp(-1024., MAX_EXTENT));
+        }
+        Some(group)
+    }
     fn edges(&self, node: usize, basis: f32) -> ([f32; 4], [f32; 4]) {
+        let (m, p, _) = self.block_edges(node, basis);
+        (m, p)
+    }
+
+    fn block_edges(&self, node: usize, basis: f32) -> ([f32; 4], [f32; 4], [AdjoiningMargins; 2]) {
         let s = &self.styles[node];
-        let m = s
+        let mut m = s
             .margin
             .map(|v| v.resolve(basis).unwrap_or(0.0).clamp(-1024.0, MAX_EXTENT));
         let mut p = s
@@ -2695,7 +2796,24 @@ impl<'a, 'c> Layout<'a, 'c> {
         for (i, p) in p.iter_mut().enumerate() {
             *p += s.border_width[i].clamp(0.0, 1024.0);
         }
-        (m, p)
+        let parent = if s.height == Length::Auto {
+            node
+        } else {
+            self.document.nodes[node].parent
+        };
+        let groups = [0, 2].map(|edge| {
+            if s.display == Display::Block
+                && let Some(group) = self.adjoining_edge(parent, edge, node)
+            {
+                m[edge] = group.value();
+                group
+            } else {
+                let mut group = AdjoiningMargins::default();
+                group.add(m[edge]);
+                group
+            }
+        });
+        (m, p, groups)
     }
     fn action(&self, mut id: usize) -> Option<Action> {
         for _ in 0..MAX_DEPTH {
@@ -3532,7 +3650,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                 let child_node = &self.document.nodes[child];
                 if child_node.tag == "#text" {
                     let space = s.white_space != WhiteSpace::Pre
-                        && child_node.text.chars().all(is_css_space);
+                        && self.classes[child] == NodeClass::Whitespace;
                     if !space || result.has_content || inline {
                         let text = self
                             .measure_content_intrinsic(child, depth + 1)
@@ -4760,27 +4878,25 @@ impl<'a, 'c> Layout<'a, 'c> {
         &self,
         margins: &mut AdjoiningMargins,
         id: usize,
-        m: [f32; 4],
+        groups: [AdjoiningMargins; 2],
         outer: f32,
     ) -> f32 {
-        let through = outer == m[0] + m[2]
+        let through = outer == groups[0].value() + groups[1].value()
             && self.styles[id].display == Display::Block
             && !self.establishes_bfc(id)
             && !self.is_replaced(id)
             && self.document.nodes[id].children.iter().all(|&child| {
-                let node = &self.document.nodes[child];
                 self.hidden_or_out_of_flow(child)
-                    || (node.tag == "#text"
+                    || (self.classes[child] == NodeClass::Whitespace
                         && matches!(
                             self.styles[id].white_space,
                             WhiteSpace::Normal | WhiteSpace::NoWrap
-                        )
-                        && node.text.chars().all(is_css_space))
+                        ))
             });
         if !through {
             *margins = AdjoiningMargins::default();
         }
-        margins.add(m[2])
+        margins.join(groups[1])
     }
 
     fn flow<const EMIT: bool>(
@@ -5000,14 +5116,14 @@ impl<'a, 'c> Layout<'a, 'c> {
                     }
                     used = 0.0;
                     pending_space = None;
-                    let (m, p) = self.edges(child, width);
+                    let (m, p, groups) = self.block_edges(child, width);
                     let replaced = self.is_replaced(child);
                     let avoids_floats =
                         !replaced && !self.floats.is_empty() && self.establishes_bfc(child);
                     // Compute the adjoining margins before testing whether the
                     // resulting border edge actually needs clearance.
                     if !avoids_floats {
-                        top += margins.add(m[0]);
+                        top += margins.join(groups[0]);
                     }
                     let child_clear = self.styles[child].layout.clear;
                     if child_clear != crate::style::ClearSide::None && !self.floats.is_empty() {
@@ -5018,7 +5134,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                                 // block's margins from the preceding sibling.
                                 top = cy_clear - m[0];
                                 margins = AdjoiningMargins::default();
-                                margins.add(m[0]);
+                                margins.join(groups[0]);
                             }
                             self.last_float_top = self.last_float_top.max(top + m[0]);
                         }
@@ -5140,7 +5256,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                             self.inline_baseline = Some((id, last.map(|b| top + b).or(earlier)));
                         }
                         top += outer;
-                        top += self.end_margins(&mut margins, child, m, outer);
+                        top += self.end_margins(&mut margins, child, groups, outer);
                     }
                 }
                 Token::Break(br_id) => {
@@ -6974,9 +7090,9 @@ impl<'a, 'c> Layout<'a, 'c> {
                     .1
             };
             if tag != "#text" && is_block(style.display) {
-                let (m, _) = self.edges(child, inner_w);
+                let (m, _, groups) = self.block_edges(child, inner_w);
                 if collapse {
-                    y += margins.add(m[0]);
+                    y += margins.join(groups[0]);
                 }
                 // The rendered legend reserves space before the fieldset's
                 // content box. Only the content can supply its first baseline.
@@ -6988,7 +7104,7 @@ impl<'a, 'c> Layout<'a, 'c> {
                 let h = height(self);
                 y += h;
                 if collapse {
-                    y += self.end_margins(&mut margins, child, m, h);
+                    y += self.end_margins(&mut margins, child, groups, h);
                 }
             } else if style.display == Display::InlineBlock
                 && style.layout.overflow != [crate::style::Overflow::Visible; 2]
