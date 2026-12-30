@@ -20,6 +20,8 @@ import tomllib
 LATEST = "repos/pierce403/mgbrowser/releases/latest"
 ASSET = "mgbrowser-linux-x86_64.tar.gz"
 FEATURES = "FEATURES.md"
+# The Chassis embeds this schema and serves it at /json/protocol.
+SHIPPED_DOCS = {"docs/cdp-protocol.json"}
 # Paths that never reach an installed browser. Everything else counts as shipped,
 # so a new source directory needs a release until someone decides otherwise here.
 EXEMPT = re.compile(
@@ -76,6 +78,10 @@ def criteria(text):
     return found
 
 
+def is_shipped(path):
+    return path in SHIPPED_DOCS or not EXEMPT.fullmatch(path)
+
+
 def added_features(before, after):
     """Features with newly listed criteria that are already complete.
 
@@ -83,13 +89,40 @@ def added_features(before, after):
     as "public installer verified", and must not demand yet another release. If
     that work also changed the browser, its shipped files are caught separately.
     """
-    old, reasons = criteria(before), []
+    old, additions = criteria(before), {}
     for key, (done, listed) in criteria(after).items():
         old_done, old_listed = old.get(key, (0, 0))
         added = min(done - old_done, listed - old_listed)
         if added > 0:
-            reasons.append(f"{key} adds {added} completed criteria")
-    return reasons
+            additions[key] = added
+    return additions
+
+
+def oldest_unreleased(base, commit, shipped, before, features):
+    """Start the clock at the landing of a change still due a release.
+
+    Examine first-parent snapshots against the published tree. A closeout or
+    plan has no completed additions, and a change reverted to the published
+    state stops accruing age. Later edits to a still-unreleased item do not
+    restart its clock. Only currently unreleased paths and feature IDs matter.
+    """
+    started = {}
+    paths = [f":(literal){path}" for path in shipped]
+    for line in git("log", "--first-parent", "--ancestry-path", "--reverse",
+                    "--format=%H %ct", f"{base}..{commit}").splitlines():
+        revision, timestamp = line.split()
+        active = set()
+        if paths:
+            active.update(("path", path) for path in git(
+                "diff", "--no-renames", "--name-only", "-z", base, revision,
+                "--", *paths).split("\0") if path)
+        if features:
+            added = added_features(before, git("show", f"{revision}:{FEATURES}"))
+            active.update(("feature", key) for key in features if key in added)
+        started = {key: started.get(key, int(timestamp)) for key in active}
+    if not started:
+        raise PolicyError("Cannot determine when the unreleased changes landed")
+    return min(started.values())
 
 
 def evaluate(tag, head="HEAD", max_hours=None, now=None):
@@ -99,8 +132,10 @@ def evaluate(tag, head="HEAD", max_hours=None, now=None):
     if git("merge-base", base, commit).strip() != base:
         raise PolicyError(f"{head} does not contain {tag}; update it from main")
     changed = git("diff", "--no-renames", "--name-only", "-z", base, commit).split("\0")
-    shipped = [path for path in changed if path and not EXEMPT.fullmatch(path)]
-    reasons = added_features(git("show", f"{base}:{FEATURES}"), git("show", f"{commit}:{FEATURES}"))
+    shipped = [path for path in changed if path and is_shipped(path)]
+    before = git("show", f"{base}:{FEATURES}")
+    features = added_features(before, git("show", f"{commit}:{FEATURES}"))
+    reasons = [f"{key} adds {added} completed criteria" for key, added in features.items()]
     if shipped:
         shown = ", ".join(shipped[:5]) + (", ..." if len(shipped) > 5 else "")
         reasons.append(f"{len(shipped)} shipped file(s) changed: {shown}")
@@ -117,10 +152,8 @@ def evaluate(tag, head="HEAD", max_hours=None, now=None):
         return False, f"{why} v{current} has no {notes}, which its release publishes."
     if max_hours is not None:
         # First-parent dates are when work landed on main, not when it was written.
-        paths = [*shipped, FEATURES]
-        dates = git("log", "--first-parent", "--format=%ct", f"{base}..{commit}", "--",
-                    *(f":(literal){path}" for path in paths)).split()
-        hours = ((time.time() if now is None else now) - min(map(int, dates))) / 3600
+        oldest = oldest_unreleased(base, commit, shipped, before, features)
+        hours = ((time.time() if now is None else now) - oldest) / 3600
         if hours > max_hours:
             return False, (f"{why} It has waited {hours:.0f} hours (limit {max_hours}). "
                            f"Tag v{current} once main is green, or fix its failed release.")

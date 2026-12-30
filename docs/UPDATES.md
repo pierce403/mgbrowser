@@ -8,8 +8,12 @@ added to `main` cuts a release:
 
 - **Needs a release:** any change to a file that reaches an installed browser, or
   a new completed criterion in FEATURES.md, including website-only features.
+  The embedded `docs/cdp-protocol.json` is shipped, not documentation-only.
 - **Does not:** documentation, tests, tooling, CI, website copy, and ticking a
-  criterion the last release already listed (its closeout receipt).
+  criterion the last release already listed (its closeout receipt). The 24-hour
+  deadline starts when a still-unreleased change lands; plans and closeout
+  receipts do not start it, and a change fully reverted to the released state
+  no longer counts.
 - **In the same push:** raise the version in Cargo.toml and add
   `docs/RELEASE-vVERSION.md`. After it lands and `main` is green, tag that commit.
   skills/publish-site/SKILL.md has the full procedure.

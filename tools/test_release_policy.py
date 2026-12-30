@@ -115,6 +115,11 @@ class NeedsRelease(Repository):
                 self.commit({name: None})
                 self.assertClear("No unreleased features")
 
+    def test_embedded_cdp_schema_is_shipped(self):
+        self.commit({"docs/cdp-protocol.json": "{}"})
+        self.assertBlocked("docs/cdp-protocol.json")
+        self.assertBlocked("Cargo.toml is still 0.9.34")
+
     def test_moving_source_out_of_a_shipped_path_counts(self):
         self.commit({"src/main.rs": None, "docs/main.rs": "one"})
         self.assertBlocked("src/main.rs")
@@ -175,6 +180,48 @@ class PreparedRelease(Repository):
         self.commit({"src/main.rs": "three"}, hours=20)
         self.assertBlocked("waited 25 hours", max_hours=24, now=started + 25 * HOUR)
 
+    def test_closeout_does_not_start_clock(self):
+        self.commit({"FEATURES.md": FEATURES.replace("- [ ] Public", "- [x] Public")})
+        self.clock += 73 * HOUR
+        self.prepare()
+        self.assertClear("prepared", max_hours=24, now=self.clock + HOUR)
+        self.assertBlocked("waited 25 hours", max_hours=24, now=self.clock + 25 * HOUR)
+
+    def test_plan_does_not_start_clock(self):
+        plan = FEATURES + "\n## F-003 : Tabs\n\n- [ ] Tabs open.\n"
+        self.commit({"FEATURES.md": plan})
+        self.commit({"FEATURES.md": plan.replace("[ ] Tabs", "[x] Tabs"),
+                     "Cargo.toml": cargo("0.9.35"),
+                     "docs/RELEASE-v0.9.35.md": "notes"}, hours=73)
+        self.assertClear("prepared", max_hours=24, now=self.clock + HOUR)
+        self.assertBlocked("waited 25 hours", max_hours=24, now=self.clock + 25 * HOUR)
+
+    def test_completed_website_feature_starts_clock_before_preparation(self):
+        self.commit({"FEATURES.md": FEATURES + "\n## F-003 : Website feature\n\n- [x] Shipped.\n"})
+        self.commit({"Cargo.toml": cargo("0.9.35"),
+                     "docs/RELEASE-v0.9.35.md": "notes"}, hours=20)
+        self.assertBlocked("waited 25 hours", max_hours=24, now=self.clock + 5 * HOUR)
+
+    def test_reverted_source_change_does_not_start_clock(self):
+        self.commit({"src/main.rs": "abandoned"})
+        self.commit({"src/main.rs": "one"}, hours=2)
+        self.clock += 73 * HOUR
+        self.prepare()
+        self.assertClear("prepared", max_hours=24, now=self.clock + HOUR)
+
+    def test_reverted_feature_does_not_start_clock_for_another_feature(self):
+        self.commit({"FEATURES.md": FEATURES + "\n## F-003 : Old\n\n- [x] Old.\n"})
+        self.commit({"FEATURES.md": FEATURES}, hours=2)
+        self.commit({"FEATURES.md": FEATURES + "\n## F-004 : New\n\n- [x] New.\n",
+                     "Cargo.toml": cargo("0.9.35"),
+                     "docs/RELEASE-v0.9.35.md": "notes"}, hours=73)
+        self.assertClear("prepared", max_hours=24, now=self.clock + HOUR)
+
+    def test_embedded_schema_starts_clock(self):
+        self.commit({"docs/cdp-protocol.json": "{}"})
+        self.prepare()
+        self.assertBlocked("waited 25 hours", max_hours=24, now=self.clock + 24 * HOUR)
+
     def test_clock_starts_when_a_branch_lands_not_when_it_was_written(self):
         policy.git("switch", "-q", "-c", "feature")
         self.prepare()
@@ -229,9 +276,9 @@ class LatestRelease(Repository):
 class ThisRepository(unittest.TestCase):
     def test_real_files_are_classified(self):
         names = subprocess.check_output(["git", "-C", ROOT, "ls-files"], text=True).splitlines()
-        shipped = {name.split("/")[0] for name in names if not policy.EXEMPT.fullmatch(name)}
+        shipped = {name.split("/")[0] for name in names if policy.is_shipped(name)}
         self.assertEqual(shipped, {"Cargo.lock", "Cargo.toml", "LICENSE", "NOTICE", "assets",
-                                   "build.rs", "crates", "install.sh", "src", "vendor"})
+                                   "build.rs", "crates", "docs", "install.sh", "src", "vendor"})
         self.assertGreater(len(policy.criteria((ROOT / "FEATURES.md").read_text())), 30)
 
 
