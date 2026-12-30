@@ -274,11 +274,19 @@ Build a browser from the ground up in Rust and a reproducible autoresearch harne
 
 ## Work and closeout
 
-- Standing user instruction (2026-09-16): publish user-directed project work,
-  including plans, documentation and routine changes, directly to `main`. Do not
-  open a PR or draft PR for this work unless the user explicitly requests one.
-  Preserve unrelated changes and use ordinary fast-forward publication; this does
-  not authorize force pushes, history replacement or unrequested implementation.
+- **Never open pull requests for this work. Commit tested changes and push them
+  straight to `main`.** (Standing user instruction, 2026-09-16; restated without
+  exceptions 2026-12-30.) This covers features, fixes, plans, documentation and
+  routine changes, and includes draft and stacked PRs. Preserve unrelated changes
+  and use ordinary fast-forward pushes; this does not authorize force pushes,
+  history replacement or unrequested implementation. If branch protection or a
+  required check blocks a push, report the exact blocker; never bypass it.
+- **Every new feature added to `main` must cut a release** (restated 2026-12-30),
+  including website-only features. Put the version bump and
+  `docs/RELEASE-vVERSION.md` in the same push as the feature, and publish within a
+  day. Run `python3 tools/release-policy.py` before pushing; the Release policy
+  workflow repeats it on every push and daily. See docs/UPDATES.md. Never edit its
+  exempt list to avoid a release.
 
 - Standing user instruction (2026-09-08): every user-facing feature addition must
   finish with a new versioned GitHub Release and an updated, verified website

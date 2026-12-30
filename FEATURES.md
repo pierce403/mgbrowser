@@ -5,6 +5,8 @@ Exact stability values: `planned`, `in-progress`, `stable`. Checked criteria req
 Feature delivery policy: user-facing additions include a versioned GitHub Release
 and a verified current website installer before handoff. The installer tracks
 GitHub latest. See skills/publish-site/SKILL.md for exact-commit publication gates.
+Adding a completed criterion here, even for a website-only feature, requires a
+release; `tools/release-policy.py` enforces it (docs/UPDATES.md).
 
 ## F-034 : Top-10 desktop website visual & interactive parity, pure-Rust WebP & CORS fetch/ES modules
 

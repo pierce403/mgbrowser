@@ -4,6 +4,11 @@ Start with `FEATURES.md` and `TASKS.md`. This is pre-MVP: useful contributions i
 
 Open an issue to coordinate larger work, then submit a focused PR linked to a feature. Include the problem, observable behavior, reproducible validation and limitations. Update feature acceptance, the daily log and generated website status with your contribution. Humans and agents use the same review bar; no paid model is required.
 
+Every feature ships. Raise the version, add `docs/RELEASE-vVERSION.md` and run
+`python3 tools/release-policy.py` with any feature. See
+[docs/UPDATES.md](docs/UPDATES.md). PRs are for outside contributors only;
+maintainers and their agents push tested changes straight to `main`.
+
 Use `AGENTS.md` for the workflow and `docs/AUTORESEARCH.md` for experiment design. Keep evaluator/corpus changes separate from engine changes scored against them. Never include credentials or captured private browsing data.
 
 For every commit, refresh the pinned WPT measurement and website score using
