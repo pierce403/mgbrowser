@@ -13,9 +13,9 @@ use crate::style::{
 use std::{cell::Cell, ops::Range};
 use taffy::{
     AvailableSpace, Cache, CacheTree, Layout as Geometry, LayoutFlexboxContainer,
-    LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, RequestedAxis,
-    RunMode, SizingMode, TraversePartialTree, compute_cached_layout, compute_flexbox_layout,
-    compute_grid_layout, compute_leaf_layout,
+    LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, MaybeResolve, NodeId,
+    RequestedAxis, RunMode, SizingMode, TraversePartialTree, compute_cached_layout,
+    compute_flexbox_layout, compute_grid_layout, compute_leaf_layout,
     geometry::{Line, Size},
     style::CoreStyle,
 };
@@ -666,6 +666,13 @@ fn run_inner<const EMIT: bool>(
     });
     let row = adapter.view(0).container_is_row;
     let single_line = style.layout.flex_wrap == FlexWrap::NoWrap;
+    // Stretch falls back to flex-start on overflowing lines.
+    // Space-between has a safe fallback, even for one reversed line.
+    let reversed_stretch = style.layout.flex_wrap == FlexWrap::WrapReverse
+        && matches!(
+            style.layout.align_content.keyword,
+            AlignKeyword::Auto | AlignKeyword::Normal | AlignKeyword::Stretch
+        );
     let mut has_last = false;
     let mut check_tables = false;
     for index in 1..adapter.slots.len() {
@@ -886,11 +893,14 @@ fn run_inner<const EMIT: bool>(
             adapter.layout.fail(node, reason);
             return None;
         }
-        if flex && single_line && matches!(adapter.slots[index].kind, Kind::Element) {
-            if row {
+        if flex
+            && (single_line || reversed_stretch)
+            && matches!(adapter.slots[index].kind, Kind::Element)
+        {
+            if row && single_line {
                 adapter.measure_row_item(index, width)?;
             }
-            adapter.reserve_stretch_edges(index, row);
+            adapter.measure_cross_edges(index, row);
         }
     }
     let column_baseline = adapter.prepare_column_baseline(height)?;
@@ -1414,23 +1424,26 @@ impl Adapter<'_, '_, '_> {
     // A stretched cross size cannot go below the border and padding,
     // even when margins alone exceed the line. Supply that minimum
     // in the item's sizing box before Taffy positions it.
-    fn reserve_stretch_edges(&mut self, index: usize, row: bool) {
+    fn measure_cross_edges(&mut self, index: usize, row: bool) {
         let node = self.slots[index].node;
         let s = &self.layout.styles[node];
         let parent = &self.layout.styles[self.slots[0].node];
         let i = usize::from(!row);
-        if !matches!(
+        let stretch = matches!(
             item_alignment(parent, s).keyword,
             AlignKeyword::Normal | AlignKeyword::Stretch
-        ) || s.margin[i] == Length::Auto
-            || s.margin[i + 2] == Length::Auto
-        {
+        ) && s.margin[i] != Length::Auto
+            && s.margin[i + 2] != Length::Auto;
+        let reverse = parent.layout.flex_wrap == FlexWrap::WrapReverse;
+        if !stretch && !reverse {
             return;
         }
         let Some(width) = self.parent_size.0 else {
             return;
         };
-        let size = self.view(index).size();
+        let item = self.view(index);
+        let size = item.size();
+        let max = item.max_size();
         let m = &mut self.slots[index].measured;
         let (cross, minimum, measured, basis) = if row {
             (
@@ -1447,21 +1460,26 @@ impl Adapter<'_, '_, '_> {
                 self.parent_size.0,
             )
         };
-        if !cross.is_auto() || measured.is_some() {
+        let reserve = stretch && cross.is_auto() && measured.is_none();
+        if !reserve && !reverse {
             return;
         }
-        let floor = if s.layout.box_sizing == BoxSizing::BorderBox {
-            let p = self.layout.edges(node, width).1;
-            p[i] + p[i + 2]
-        } else {
-            0.
-        };
-        if minimum == Length::Auto
-            || basis
-                .and_then(|value| minimum.resolve(value))
-                .is_some_and(|v| v < floor)
-        {
+        let (margin, padding) = self.layout.edges(node, width);
+        let edges = padding[i] + padding[i + 2];
+        let border_box = s.layout.box_sizing == BoxSizing::BorderBox;
+        let floor = if border_box { edges } else { 0. };
+        let resolved = measured.or_else(|| basis.and_then(|value| minimum.resolve(value)));
+        if reserve && (minimum == Length::Auto || resolved.is_some_and(|v| v < floor)) {
             *measured = Some(floor);
+        }
+        if reverse && let Some(available) = basis {
+            // One item whose outer cross size cannot fit leaves no extra
+            // space for aligning lines. Do not guess an intrinsic size.
+            let maximum = if row { max.height } else { max.width };
+            let length = cross.maybe_resolve(basis, |_, _| 0.).unwrap_or(0.);
+            let limit = maximum.maybe_resolve(basis, |_, _| 0.).unwrap_or(length);
+            let inner = length.min(limit).max(resolved.unwrap_or(0.)).max(floor);
+            m.cross_overflow = inner + (edges - floor) + margin[i] + margin[i + 2] > available;
         }
     }
 
@@ -2547,6 +2565,11 @@ impl LayoutFlexboxContainer for Adapter<'_, '_, '_> {
         Self: 'a;
     fn get_flexbox_container_style(&self, id: NodeId) -> StyleView<'_> {
         let mut view = self.view(usize::from(id));
+        // Only retained items can force overflow after visibility:collapse.
+        if view.style.layout.flex_wrap == FlexWrap::WrapReverse {
+            view.measured.cross_overflow =
+                self.slots[1..].iter().any(|s| s.measured.cross_overflow);
+        }
         // Flex growth already happened. Keep the placement edge in reversed
         // flows even when Taffy's distributed fallback would choose start.
         view.justify_as_flex_start = match view.style.layout.justify_content.keyword {

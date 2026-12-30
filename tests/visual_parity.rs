@@ -5728,6 +5728,119 @@ fn inline_block_exports_the_last_blank_line_baseline_across_inline_edges() {
 }
 
 #[test]
+fn reversed_flex_lines_keep_their_start_edge_when_an_item_cannot_fit() {
+    for (parent, child, expected) in [
+        ("height:4px", "width:30px", (84, 67, 46, 14)),
+        (
+            "height:4px",
+            "width:30px;box-sizing:border-box;max-height:2px",
+            (84, 67, 30, 14),
+        ),
+        (
+            "height:4px;align-content:stretch",
+            "width:30px;min-height:8px",
+            (84, 59, 46, 22),
+        ),
+        (
+            "height:4px;align-content:space-between",
+            "width:30px;min-height:8px",
+            (84, 81, 46, 22),
+        ),
+        (
+            "height:4px;align-content:safe center",
+            "width:30px",
+            (84, 81, 46, 14),
+        ),
+        (
+            "height:24px",
+            "width:30px;height:32px;max-height:20px",
+            (84, 67, 46, 34),
+        ),
+        (
+            "height:40px",
+            "width:30px;height:32px;max-height:4px",
+            (84, 99, 46, 18),
+        ),
+        (
+            "width:4px;flex-direction:column",
+            "height:30px",
+            (66, 81, 16, 44),
+        ),
+        (
+            "width:4px;flex-direction:column;direction:rtl",
+            "height:30px",
+            (84, 81, 16, 44),
+        ),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<section style='display:flex;flex-flow:row wrap-reverse;align-items:stretch;\
+             margin:80px;width:100px;height:100px;{parent}'>\
+             <a id=a href=/a style='flex:none;margin:1px 2px 3px 4px;padding:5px 6px;\
+             border:2px solid;background:green;{child}'></a></section>"
+            ),
+            360,
+            300,
+        );
+        let a = box_of(&d, &f, "#a");
+        assert_eq!((a.x, a.y, a.width, a.height), expected, "{parent} {child}");
+        assert!(f.hits.iter().any(|h| (h.x, h.y, h.w, h.h) == expected));
+        assert_eq!(
+            pixel(&f, a.x as u32 + 3, a.y as u32 + 3) & 0xffffff,
+            0x008000
+        );
+    }
+}
+
+#[test]
+fn reversed_line_overflow_depends_on_the_remaining_items_after_collapse() {
+    for (height, items, y, h) in [
+        (
+            40,
+            "<i style='visibility:collapse;min-height:60px'></i><i id=a style='min-height:8px'></i>",
+            80,
+            40,
+        ),
+        (
+            40,
+            "<i style='visibility:collapse;min-height:60px'></i><i id=a style='min-height:48px'></i>",
+            72,
+            48,
+        ),
+        (
+            20,
+            "<div id=a style='min-height:min-content'><div style='height:30px'></div></div>",
+            70,
+            30,
+        ),
+        (
+            20,
+            "<div id=a style='min-height:32px;margin-top:auto'></div>",
+            68,
+            32,
+        ),
+        (
+            20,
+            "<div id=a style='min-height:32px;position:relative;top:4px'></div>",
+            72,
+            32,
+        ),
+    ] {
+        let (d, f) = render_html(
+            &format!(
+                "<style>#row{{display:flex;flex-flow:row wrap-reverse;width:80px;\
+             height:{height}px;margin:80px;align-content:stretch}}#a{{width:20px}}</style>\
+             <div id=row>{items}</div>"
+            ),
+            320,
+            300,
+        );
+        let a = box_of(&d, &f, "#a");
+        assert_eq!((a.y, a.height), (y, h), "{items}");
+    }
+}
+
+#[test]
 fn padded_blank_lines_advance_the_painted_text_at_normal_line_height() {
     for clear in ["", "clear:both"] {
         let (d, f) = render_html(

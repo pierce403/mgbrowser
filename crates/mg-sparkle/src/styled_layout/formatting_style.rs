@@ -25,6 +25,7 @@ pub(super) struct Measurements {
     pub(super) row_basis: Option<f32>,
     // Last group member. Replaced by the border-relative offset before paint.
     pub(super) last_baseline: Option<f32>,
+    pub(super) cross_overflow: bool,
     pub(super) caption_height: f32,
     pub(super) image_content_width: Option<f32>,
 }
@@ -884,15 +885,16 @@ impl FlexboxContainerStyle for StyleView<'_> {
         let alignment = content_alignment(self.style.layout.align_content)
             .ok()
             .flatten();
-        // An auto row with only a maximum has no extra height to distribute.
-        // On overflow, stretch and space-between fall back to flex-start,
-        // which is the bottom in wrap-reverse. Taffy falls back to start.
+        // A stretched line with an overflowing item has no free
+        // space. Use flex-start on the reversed axis, retaining the
+        // existing fallback for auto rows with only a maximum.
         if self.container_is_flex
-            && self.container_is_row
             && self.style.layout.flex_wrap == mg::FlexWrap::WrapReverse
-            && self.parent_size.1.is_none()
-            && self.measured.min_height.unwrap_or(0.) == 0.
-            && self.measured.max_height.is_some()
+            && (self.measured.cross_overflow
+                || (self.container_is_row
+                    && self.parent_size.1.is_none()
+                    && self.measured.min_height.unwrap_or(0.) == 0.
+                    && self.measured.max_height.is_some()))
             && matches!(
                 alignment,
                 None | Some(AlignContent::STRETCH | AlignContent::SPACE_BETWEEN)
