@@ -2,7 +2,7 @@
 <html lang="en" prefix="og: https://ogp.me/ns#">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mgbrowser: v0.9.35 Experimental Preview</title>
+<title>mgbrowser: v0.9.36 Experimental Preview</title>
 <meta name="description" content="A browser written from the ground up in Rust. Install the experimental Linux preview. Modern-web compatibility is poor.">
 <link rel="canonical" href="https://mgbrowser.org/">
 <meta property="og:type" content="website">
@@ -33,12 +33,13 @@
 <header><a class="brand" href="/">mgbrowser</a><nav aria-label="Main navigation"><a href="#limitations">Limitations</a><a href="https://github.com/pierce403/mgbrowser">GitHub ↗</a></nav></header>
 <main>
 <section class="hero" aria-labelledby="title">
-<div class="identity"><img src="/assets/mgbrowser.svg" width="176" height="176" alt="Burning magnesium periodic-table tile: 12, Mg, 24.305"><div><p class="eyebrow">v0.9.35 Experimental Preview</p><h1 id="title">mgbrowser</h1><p class="intro">A browser written from the ground up in Rust.</p></div></div>
+<div class="identity"><img src="/assets/mgbrowser.svg" width="176" height="176" alt="Burning magnesium periodic-table tile: 12, Mg, 24.305"><div><p class="eyebrow">v0.9.36 Experimental Preview</p><h1 id="title">mgbrowser</h1><p class="intro">A browser written from the ground up in Rust.</p></div></div>
 <p class="platform">Linux x86_64 · X11 / XWayland · glibc 2.35+ · No Rust toolchain needed</p>
 <div class="install"><code id="install-command">curl -fsSL https://mgbrowser.org/install.sh | bash</code><button id="copy" type="button" hidden>Copy</button></div>
 <span id="copy-status" role="status"></span>
 <div class="links"><a href="https://github.com/pierce403/mgbrowser/releases/latest">Latest published release notes ↗</a><a href="https://github.com/pierce403/mgbrowser/releases/latest/download/mgbrowser-linux-x86_64.tar.gz">Download latest published Linux release ↓</a><a href="/install.sh">Inspect installer</a></div>
 <p class="warning"><strong>Modern-web compatibility is poor.</strong> This is a technology preview, not a daily browser. Do not use it for banking, sensitive authenticated browsing, or arbitrary hostile websites.</p>
+<p class="muted"><strong>v0.9.36: More accurate page layout and a more reliable desktop.</strong> Flex containers, inline text, margins, tables and images lay out correctly in many more cases. Tabs, history, downloads, paste and dialogs behave more predictably across windows and restarts. The static Web Platform Tests selection rises from 558 to 706 passes out of 1,011. <a href="https://github.com/pierce403/mgbrowser/blob/main/docs/RELEASE-v0.9.36.md">Scope and limits ↗</a></p>
 <p class="muted"><strong>v0.9.35: Social sharing preview for mgbrowser.org.</strong> Shared links to this site now show a burning-magnesium Mg card with static Open Graph and Twitter metadata. This is a website feature: browser behavior, dependencies and limits are the same as in v0.9.34. <a href="https://github.com/pierce403/mgbrowser/blob/main/docs/RELEASE-v0.9.35.md">Scope and limits ↗</a></p>
 <p class="muted"><strong>v0.9.34: Top-10 desktop website visual &amp; JS UI parity, pure-Rust WebP, CSS mask-image &amp; CORS ES modules.</strong> Pure-Rust WebP decoding (<code>image-webp</code>, <code>RIFF....WEBP</code> CDN sniffing, and interactive oversize downscaling), CSS <code>mask-image</code>/<code>-webkit-mask</code> icon tinting, Subresource Integrity (<code>sha256</code>/<code>sha384</code>/<code>sha512</code>), credential-free CORS <code>fetch()</code>/<code>XMLHttpRequest</code> and cross-origin HTTPS <code>&lt;script type="module"&gt;</code> resolution (fixing minified regex masking on GitHub's <code>primer-react</code> bundle), <code>window.DocumentType</code> &amp; ECMA-402 <code>window.Intl</code>, and scaled <code>boa-interactive-page-v1</code> desktop budgets (<code>16 MiB</code> script / <code>32 MiB</code> cumulative JS, <code>64</code> stylesheets / <code>8 MiB</code> CSS, <code>48 MiB</code> DOM/aggregate) across <code>google.com</code>, <code>youtube.com</code> (initial skeleton), <code>wikipedia.org</code>, <code>yahoo.com</code>, <code>bing.com</code>, <code>github.com</code>, <code>duckduckgo.com</code>, and <code>news.google.com</code> while preserving <code>boa-page-process-v1</code> and both WPT lanes unchanged. <a href="https://github.com/pierce403/mgbrowser/blob/main/docs/RELEASE-v0.9.34.md">Scope and limits ↗</a></p>
 <p class="muted"><strong>v0.9.33: Correct rounded rendering while scrolling and downloaded font base selection.</strong> Search/sign-in backgrounds and tiny metadata separators keep their intended height after scrolling, including fractional display scale. Italic-first font stylesheets no longer make ordinary text italic; inline nowrap navigation labels keep one line. <a href="https://github.com/pierce403/mgbrowser/blob/main/docs/RELEASE-v0.9.33.md">Scope and limits ↗</a></p>
@@ -67,17 +68,17 @@
 </section>
 <section class="detail" id="wpt" aria-labelledby="wpt-title">
 <p class="eyebrow">Measured compatibility</p><h2 id="wpt-title">Web Platform Tests</h2>
-<p class="muted">The complete reviewed v0.9.35 and current-source measurements retain static coverage at 558 PASS / 391 FAIL / 62 UNSUPPORTED of 1,011 (all 558 protected passes and 949 runnable cases preserved), while the separate Window lane passes 16 / 16 files and 79 / 79 final subtests (100%). Neither lane is full browser conformance or a score run on the installed binary.</p>
+<p class="muted">For comparison, the v0.9.35 source passed 558 of 1,011 static tests, with 391 failures and 62 unsupported cases. Its separate Window run passed all 16 files and 79 final subtests. The results below track the current source.</p>
 <!-- wpt-score:start -->
-<p class="wpt-score"><strong>558 / 1011 selected tests passing</strong></p>
-<p>Fail: 391 · Unsupported: 62 · Errors: 0 · Timeouts: 0 · Crashes: 0.</p>
+<p class="wpt-score"><strong>706 / 1011 selected tests passing</strong></p>
+<p>Fail: 243 · Unsupported: 62 · Errors: 0 · Timeouts: 0 · Crashes: 0.</p>
 <p class="muted">A pinned flexbox reftest selection using the real Rust browser navigation, resource and rendering path. This is a selected subset, not the full Web Platform Tests suite or JavaScript testharness coverage. These are current-source measurements, not a score for the installed release.</p>
 <p>Pages reruns this selection and checks the recorded score before publishing a commit. Unsupported cases stay in the denominator.</p>
 <p><a href="https://github.com/pierce403/mgbrowser/blob/main/docs/WPT.md">Method and limitations ↗</a> · <a href="/wpt-results.json">Full results and tested commit ↗</a></p>
 <details><summary>Reproducibility fingerprints</summary>
 <p>Upstream WPT: <a href="https://github.com/web-platform-tests/wpt/commit/84daed4ae966d9624bed22f43587c79283ad1fea"><code class="wpt-fingerprint">84daed4ae966d9624bed22f43587c79283ad1fea</code></a></p>
 <p>Corpus SHA-256: <code class="wpt-fingerprint">d8c4bd6aacd93d964c10302e63b9c42576d785a055848772f9f71b2436f8075d</code></p>
-<p>Browser source SHA-256: <code class="wpt-fingerprint">a83ab45639b2bab60ad8c33e3f7d1160aaf9cb39b7ad7af4158f2e31e1e8e56e</code></p>
+<p>Browser source SHA-256: <code class="wpt-fingerprint">418192ab006b72b7b9c2d877e0851cf02f793a31d841d09286311254a6786d6c</code></p>
 </details>
 <!-- wpt-score:end -->
 <h3>Separate Window parsing tests</h3>
@@ -92,7 +93,7 @@
 <details><summary>Window reproducibility fingerprints</summary>
 <p>Upstream WPT: <a href="https://github.com/web-platform-tests/wpt/commit/84daed4ae966d9624bed22f43587c79283ad1fea"><code class="wpt-fingerprint">84daed4ae966d9624bed22f43587c79283ad1fea</code></a></p>
 <p>Window manifest SHA-256: <code class="wpt-fingerprint">5223099747ed3b1669f311faa5007abb2c037bebb90aa7411b67c6470b4518d0</code></p>
-<p>Evaluated source SHA-256: <code class="wpt-fingerprint">9e1904f828366b5703900d5597a07762e0e70e68fe24a9c1accd32399f270384</code></p>
+<p>Evaluated source SHA-256: <code class="wpt-fingerprint">c616dca347a7c41152b2a59cf9e077df278ae4b558b0130bda995ec22e5c5815</code></p>
 </details>
 <!-- wpt-window-score:end -->
 <p class="muted">The historical first baseline failed at missing <code>style.getPropertyValue()</code>, before CSS comparisons. The v0.9.14 declaration bridge improves the unchanged selection to fifteen passing files and 77 passing final subtests; two <code>flex-valid</code> sign/container-unit calc assertions remain failing. The <a href="https://github.com/pierce403/mgbrowser/blob/main/docs/WPT_WINDOW_CI.md">genuinely cold CI build</a> and separate exact-source reports retain the existing limits and full inventories.</p>

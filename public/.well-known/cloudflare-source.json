@@ -1,10 +1,10 @@
 {
   "repository": "pierce403/mgbrowser",
-  "sourceRevision": "57cb3d0ec7436961fe41daec733b3c70b5355bbf",
-  "triggerRevision": "57cb3d0ec7436961fe41daec733b3c70b5355bbf",
+  "sourceRevision": "18e4db945a072d23cbc7c4eca2cfcf3a9cca68bf",
+  "triggerRevision": "18e4db945a072d23cbc7c4eca2cfcf3a9cca68bf",
   "branch": "codex/cloudflare-static",
   "workflow": "pierce403/mgbrowser/.github/workflows/pages.yml@refs/heads/main",
-  "runId": "52819142318",
+  "runId": "52826379080",
   "runAttempt": "1",
   "files": [
     {
@@ -44,8 +44,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 53306,
-      "sha256": "7304ca16489fb18883ce746dccc5a467381a4821678a9b7f9f81a710f1ef9189"
+      "bytes": 53652,
+      "sha256": "72fc865ee0319a233495cd455614c366dd433334387626b2ddea8a42a0e68eaa"
     },
     {
       "path": "install.sh",
@@ -54,13 +54,13 @@
     },
     {
       "path": "wpt-results.json",
-      "bytes": 3026288,
-      "sha256": "446741810db3534d14e2b86e94dbad29e751228953123d1ab4f1c48358ad3a24"
+      "bytes": 3113912,
+      "sha256": "5010c693ef91a85716951c56563a814c6ffaf3eaa3f417043372e3da4888e422"
     },
     {
       "path": "wpt-window-results.json",
-      "bytes": 72606,
-      "sha256": "696dacec9a768c799a72f7a42889b20835df6ce5be2b7622fca108fc5d3201eb"
+      "bytes": 74132,
+      "sha256": "84903c23d5582d8a76b6f3aa3361b8933ffcd919a109b70f36561e1e6fa69abe"
     }
   ]
 }
