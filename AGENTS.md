@@ -289,6 +289,11 @@ Build a browser from the ground up in Rust and a reproducible autoresearch harne
   The installer tracks GitHub latest; update its code when needed and verify it
   delivers the new feature release every time. Documentation-only changes do not
   require a new binary release. This does not authorize unrelated feature work.
+  Restated 2026-12-30: every new feature added cuts a release, including
+  website-only features. The version bump and release notes belong in the same
+  change as the feature, and the release is published within a day of landing.
+  `python3 tools/release-policy.py` checks this and the Release policy workflow
+  enforces it; see docs/UPDATES.md. Never edit its exempt list to avoid a release.
 
 - Keep changes bounded and reproducible. Update feature behavior and evidence in the same contribution.
 - Append a dated entry to `memory/logs/YYYY-MM-DD.md` (America/Los_Angeles) with intent, decisions, commands/results, failures, and next steps. Never record credentials or private browsing data.

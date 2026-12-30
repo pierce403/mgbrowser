@@ -13,6 +13,9 @@ smoke checks must follow that version rather than a hardcoded first release.
 Update the installer when its behavior needs to change; its latest-release URLs
 already follow each newly published release. Test reinstalls as well as clean
 installs. Do not move published tags or silently replace old release artifacts.
+Run `python3 tools/release-policy.py` before pushing and again after publishing,
+when it must report no unreleased features. A red Release policy run on main
+means users are missing a feature: publish it, do not exempt it.
 
 Workspace version bumps also change the local mg-butane package consumed by
 the excluded experiments/jsplan workspace. Synchronize its Cargo.lock package

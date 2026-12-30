@@ -1,0 +1,36 @@
+name: Release policy
+# Every feature ships: see docs/UPDATES.md. This only reports; it never tags,
+# publishes or merges.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # edited covers a stacked PR being retargeted to main.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  schedule:
+    - cron: '23 16 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the policy check
+        run: python3 -B tools/test_release_policy.py
+      - name: Report a draft or stacked pull request
+        if: github.event_name == 'pull_request' && (github.event.pull_request.draft || github.base_ref != 'main')
+        run: python3 -B tools/release-policy.py --advisory
+      - name: Require a prepared release for features entering main
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref == 'main')
+        run: python3 -B tools/release-policy.py
+      - name: Require features on main to be published within a day
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 -B tools/release-policy.py --max-hours 24

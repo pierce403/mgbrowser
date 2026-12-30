@@ -1,5 +1,35 @@
 # Updates and build identity
 
+## Every feature ships
+
+Installed browsers only see **published GitHub Releases**. Work on `main` or in an
+open PR is invisible to the updater, however finished it is. So every feature
+added to `main` cuts a release:
+
+- **Needs a release:** any change to a file that reaches an installed browser, or
+  a new completed criterion in FEATURES.md, including website-only features.
+- **Does not:** documentation, tests, tooling, CI, website copy, and ticking a
+  criterion the last release already listed (its closeout receipt).
+- **In the same change:** raise the version in Cargo.toml and add
+  `docs/RELEASE-vVERSION.md`. After it lands and `main` is green, tag that commit.
+  skills/publish-site/SKILL.md has the full procedure.
+
+`tools/release-policy.py` compares a commit with GitHub's latest release, the
+record the updater reads. `.github/workflows/release-policy.yml` runs it:
+
+| When | What fails |
+| --- | --- |
+| Ready PR into `main` | A feature without a version and release notes |
+| Push to `main` | The same, for direct pushes |
+| Daily | A feature on `main` for over 24 hours that is still unpublished, including a missed tag or a failed release |
+
+Draft and stacked PRs get a warning only. To ship a stack as one release, merge it
+through one PR that carries one version. When two PRs claim the same version, the
+second takes the next one after the first is released. The check never tags,
+publishes or merges, and an unreadable release record fails instead of passing.
+
+## Checking for updates
+
 The website installer enables automatic updates by placing
 `.mgbrowser-auto-update` beside the executable. Installed browsers check GitHub's
 latest published, non-prerelease release on startup and every 24 hours while open.
