@@ -4,10 +4,7 @@
 pub mod common;
 
 use common::{Probe, Rect};
-use mg_sparkle::{
-    document::{Document, parse},
-    render::Frame,
-};
+use mg_sparkle::document::{Document, parse};
 
 const RED: u32 = 0xaa0000;
 const GREEN: u32 = 0x00aa00;
@@ -62,23 +59,8 @@ fn sequence(
     document(width, container_css, &format!("{p}{a}{n}"), "")
 }
 
-fn render(document: &Document, scale: f32) -> Frame {
-    let frame = common::render_at(document, 400, 160, 0, scale);
-    assert_eq!(frame.diagnostics.omitted, 0);
-    assert!(
-        frame.diagnostics.entries.is_empty(),
-        "authored sizing requires diagnostic-free styled layout: {:?}",
-        frame.diagnostics
-    );
-    assert_eq!(frame.canvas.width, (400.0 * scale) as u32);
-    assert_eq!(frame.canvas.height, (160.0 * scale) as u32);
-    frame
-}
-
 fn check(context: &str, document: &Document, boxes: &[(&str, Rect)], pixels: &[Probe]) {
-    for scale in [1.0, 2.0] {
-        common::assert_inline_frame(document, &render(document, scale), context, boxes, pixels);
-    }
+    common::check_inline(document, (400, 160), context, boxes, pixels);
 }
 
 #[test]

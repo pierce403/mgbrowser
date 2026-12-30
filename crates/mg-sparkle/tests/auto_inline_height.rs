@@ -4,10 +4,7 @@
 pub mod common;
 
 use common::{Probe, Rect};
-use mg_sparkle::{
-    document::{Document, parse},
-    render::Frame,
-};
+use mg_sparkle::document::{Document, parse};
 
 const RED: u32 = 0xaa0000;
 const GREEN: u32 = 0x00aa00;
@@ -44,23 +41,8 @@ fn single(context: &str, css: &str, line_css: &str, content: &str) -> Document {
     document(200, line_css, &atom("a", context, css, content))
 }
 
-fn render(document: &Document, scale: f32) -> Frame {
-    let frame = common::render_at(document, 384, 192, 0, scale);
-    assert_eq!(frame.diagnostics.omitted, 0);
-    assert!(
-        frame.diagnostics.entries.is_empty(),
-        "authored height controls require diagnostic-free styled layout: {:?}",
-        frame.diagnostics
-    );
-    assert_eq!(frame.canvas.width, (384.0 * scale) as u32);
-    assert_eq!(frame.canvas.height, (192.0 * scale) as u32);
-    frame
-}
-
 fn check(label: &str, document: &Document, boxes: &[(&str, Rect)], pixels: &[Probe]) {
-    for scale in [1.0, 2.0] {
-        common::assert_inline_frame(document, &render(document, scale), label, boxes, pixels);
-    }
+    common::check_inline(document, (384, 192), label, boxes, pixels);
 }
 
 #[test]

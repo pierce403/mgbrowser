@@ -4,10 +4,7 @@
 pub mod common;
 
 use common::{Probe, Rect, fonts};
-use mg_sparkle::{
-    document::{Document, parse},
-    render::Frame,
-};
+use mg_sparkle::document::{Document, parse};
 
 const RED: u32 = 0xaa0000;
 const GREEN: u32 = 0x00aa00;
@@ -54,29 +51,8 @@ fn sequence(
     document(width, container_css, &format!("{p}{a}{n}"))
 }
 
-fn render(document: &Document, scale: f32) -> Frame {
-    let frame = common::render_at(document, 400, 160, 0, scale);
-    assert_eq!(frame.diagnostics.omitted, 0);
-    assert!(
-        frame.diagnostics.entries.is_empty(),
-        "authored sizing requires diagnostic-free styled layout: {:?}",
-        frame.diagnostics
-    );
-    assert_eq!(frame.canvas.width, (400.0 * scale) as u32);
-    assert_eq!(frame.canvas.height, (160.0 * scale) as u32);
-    frame
-}
-
 fn check(document: &Document, expected: &[(&str, Rect)], probes: &[Probe]) {
-    for scale in [1.0, 2.0] {
-        common::assert_inline_frame(
-            document,
-            &render(document, scale),
-            "atomic inline",
-            expected,
-            probes,
-        );
-    }
+    common::check_inline(document, (400, 160), "atomic inline", expected, probes);
 }
 
 macro_rules! case {
@@ -288,7 +264,7 @@ fn b1_b4_percentages_keep_the_nearest_content_width_with_and_without_prefix() {
         let text = doc.nodes[a].children[0];
         assert_eq!(doc.nodes[text].text, "A");
         for scale in [1.0, 2.0] {
-            let frame = render(&doc, scale);
+            let frame = common::inline_frame(&doc, 400, 160, scale);
             let starts: Vec<_> = frame
                 .boxes
                 .iter()
@@ -807,7 +783,7 @@ fn e_definite_width_auto_height_text_measures_and_emits_the_same_three_lines() {
         let text = doc.nodes[a].children[0];
         assert_eq!(doc.nodes[text].text, "MMMM MMMM MMMM");
         for scale in [1.0, 2.0] {
-            let frame = render(&doc, scale);
+            let frame = common::inline_frame(&doc, 400, 160, scale);
             let positions: Vec<_> = frame
                 .boxes
                 .iter()

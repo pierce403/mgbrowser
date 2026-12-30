@@ -17,16 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, scroll: i32, scale: f32) -> Frame {
-    let frame = common::render_at(document, 320, 200, scroll, scale);
-    assert!(
-        !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
-            diagnostic.kind,
-            "css-parse" | "style-fallback" | "layout-fallback"
-        )),
-        "must use the actual styled path: {:?}",
-        frame.diagnostics
-    );
-    frame
+    common::styled_frame(document, 320, 200, scroll, scale)
 }
 
 fn supported(frame: &Frame) {
@@ -192,12 +183,7 @@ fn structured_button_paints_dom_children_and_keeps_whole_button_action() {
                 .hits
                 .iter()
                 .rev()
-                .find(|hit| {
-                    cx >= hit.x
-                        && cy >= hit.y
-                        && cx < hit.x + hit.w as i32
-                        && cy < hit.y + hit.h as i32
-                })
+                .find(|hit| common::contains(hit, cx, cy))
                 .unwrap();
             assert!(matches!(hit.action, Action::Submit(node) if node == control));
         }

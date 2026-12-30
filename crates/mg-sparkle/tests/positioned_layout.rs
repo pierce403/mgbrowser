@@ -1,34 +1,15 @@
 //! Generic, script-free positioning fixtures. These are not live-site evidence.
 pub mod common;
 
-use common::{geometry, hit, pixel, rect};
+use common::link_document as document;
+use common::{assert_styled as styled, geometry, hit, pixel, rect};
 use mg_sparkle::{
     document::{Document, parse},
     render::{Action, Frame},
 };
 
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<html><head><style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}} a{{text-decoration:none}}</style></head><body>{body}</body></html>"
-        ),
-        "https://fixture.example/",
-    )
-}
-
 fn frame(document: &Document, scroll: i32, scale: f32) -> Frame {
     common::render_at(document, 320, 200, scroll, scale)
-}
-
-fn styled(frame: &Frame) {
-    assert!(
-        !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
-            diagnostic.kind,
-            "css-parse" | "style-fallback" | "layout-fallback"
-        )),
-        "must use the actual styled layout: {:?}",
-        frame.diagnostics
-    );
 }
 
 #[test]

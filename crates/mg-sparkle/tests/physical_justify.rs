@@ -2,10 +2,10 @@
 //! No upstream bytes, script runtime, network resources or WPT pass claims.
 pub mod common;
 
-use common::{Rect, contains, geometry, pixel, rect};
+use common::{Rect, assert_link_at as assert_hit, contains, geometry, pixel, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    render::{Action, Frame},
+    render::Frame,
 };
 
 const RED: u32 = 0xaa0000;
@@ -35,20 +35,6 @@ fn clean_frame(document: &Document, scale: f32) -> Frame {
         frame.diagnostics
     );
     frame
-}
-
-fn assert_hit(frame: &Frame, path: &str, x: i32, y: i32) {
-    let hit = frame
-        .hits
-        .iter()
-        .rev()
-        .find(|hit| contains(hit, x, y))
-        .unwrap_or_else(|| panic!("no link at ({x}, {y})"));
-    assert!(
-        matches!(&hit.action, Action::Link { href, .. } if href == &format!("https://fixture.example{path}")),
-        "wrong topmost action at ({x}, {y}): {:?}",
-        hit.action
-    );
 }
 
 fn assert_no_hit(frame: &Frame, x: i32, y: i32) {

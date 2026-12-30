@@ -20,32 +20,7 @@ fn document(root: &str, body: &str, contents: &str) -> Document {
 }
 
 fn frame(document: &Document, scroll: i32, scale: f32) -> Frame {
-    let frame = common::render_at(document, 320, 200, scroll, scale);
-    assert!(
-        !frame
-            .diagnostics
-            .entries
-            .iter()
-            .any(|d| matches!(d.kind, "css-parse" | "style-fallback" | "layout-fallback")),
-        "{:?}",
-        frame.diagnostics
-    );
-    frame
-}
-
-fn link_at(frame: &Frame, x: i32, y: i32) -> Option<&str> {
-    frame.hits.iter().rev().find_map(|hit| {
-        if x >= hit.x
-            && y >= hit.y
-            && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
-            && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
-        {
-            if let Action::Link { href, .. } = &hit.action {
-                return Some(href.as_str());
-            }
-        }
-        None
-    })
+    common::styled_frame(document, 320, 200, scroll, scale)
 }
 
 const LONG_CONTENT: &str = "<div style='height:300px'></div><a id=target href=/target style='display:block;width:80px;height:40px;background:#aa2200'></a><div style='height:100px'></div>";
@@ -65,7 +40,7 @@ fn visible_html_propagates_body_overflow_without_clipping_first_viewport() {
             assert_eq!(scrolled.content_height, 440, "{overflow}");
             assert_eq!(pixel(&scrolled, 10, 10), 0xaa2200, "{overflow}, {scale}");
             assert_eq!(
-                link_at(&scrolled, 10, 10),
+                common::hit(&scrolled, 10, 10),
                 Some("https://fixture.example/target")
             );
             let id = doc.query_selector(0, "#target").unwrap().unwrap();
@@ -88,7 +63,7 @@ fn root_overflow_is_viewport_relative_even_with_short_root_box() {
         let scrolled = frame(&doc, 300, 1.0);
         assert_eq!(pixel(&scrolled, 10, 10), 0xaa2200, "{overflow}");
         assert_eq!(
-            link_at(&scrolled, 10, 10),
+            common::hit(&scrolled, 10, 10),
             Some("https://fixture.example/target")
         );
         assert_eq!(scrolled.content_height, 440);
@@ -126,7 +101,7 @@ fn non_root_auto_and_scroll_remain_clipped_and_explicitly_unsupported() {
         assert_eq!(frame.content_height, 90, "{overflow}");
         assert_eq!(pixel(&frame, 10, 70), 0x0022aa);
         assert_eq!(
-            link_at(&frame, 10, 70),
+            common::hit(&frame, 10, 70),
             Some("https://fixture.example/outside")
         );
         assert!(
@@ -165,12 +140,15 @@ fn propagated_overflow_still_clips_to_exact_physical_frame() {
                 );
             }
         }
-        assert_eq!(link_at(&frame, 0, 99), Some("https://fixture.example/wide"));
         assert_eq!(
-            link_at(&frame, 319, 99),
+            common::hit(&frame, 0, 99),
             Some("https://fixture.example/wide")
         );
-        assert_eq!(link_at(&frame, 10, 100), None);
+        assert_eq!(
+            common::hit(&frame, 319, 99),
+            Some("https://fixture.example/wide")
+        );
+        assert_eq!(common::hit(&frame, 10, 100), None);
         for hit in &frame.hits {
             assert!(
                 hit.x >= 0

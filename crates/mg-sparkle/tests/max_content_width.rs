@@ -1,21 +1,12 @@
 //! Generic max-content width behavior, independent of the WPT reference pages.
 pub mod common;
 
-use common::{fonts, rect};
+use common::{fonts, rect, width_document as document};
 use mg_sparkle::{
-    document::{Document, parse},
+    document::Document,
     render::{Action, Frame},
     style,
 };
-
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}}</style>{body}"
-        ),
-        "https://fixture.example/",
-    )
-}
 
 fn raw_frame(document: &Document, width: u32, scale: f32) -> Frame {
     common::render_at(document, width, 300, 0, scale)

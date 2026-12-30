@@ -1,20 +1,12 @@
 //! Synthesized column baselines in horizontal writing modes.
 pub mod common;
 
+use common::link_document as document;
 use common::rect;
 use mg_sparkle::{
-    document::{Document, parse},
+    document::Document,
     render::{Action, Frame},
 };
-
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<html><head><style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}} a{{text-decoration:none}}</style></head><body>{body}</body></html>"
-        ),
-        "https://fixture.example/",
-    )
-}
 
 fn frame(document: &Document, scale: f32) -> Frame {
     common::render_at(document, 300, 200, 0, scale)

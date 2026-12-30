@@ -1,33 +1,11 @@
 //! Intrinsic width keywords: generic sizing, not site-specific CSS.
 pub mod common;
 
-use common::{fonts, rect};
-use mg_sparkle::{
-    document::{Document, parse},
-    render::Frame,
-    style,
-};
+use common::{fonts, rect, width_document as document};
+use mg_sparkle::{document::Document, render::Frame, style};
 
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}}</style>{body}"
-        ),
-        "https://fixture.example/",
-    )
-}
 fn frame(document: &Document, width: u32, scale: f32) -> Frame {
-    let frame = common::render_at(document, width, 300, 0, scale);
-    assert!(
-        !frame
-            .diagnostics
-            .entries
-            .iter()
-            .any(|d| matches!(d.kind, "css-parse" | "style-fallback" | "layout-fallback")),
-        "{:?}",
-        frame.diagnostics
-    );
-    frame
+    common::styled_frame(document, width, 300, 0, scale)
 }
 
 #[test]
