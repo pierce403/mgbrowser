@@ -7,6 +7,14 @@ pub struct Bookmark {
     pub title: String,
 }
 
+pub(crate) fn saved_title(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect()
+}
+
 impl Bookmark {
     pub fn new(url: &str, title: &str) -> Result<Self, String> {
         if url.len() > 8191 || url.chars().any(char::is_control) {
@@ -21,14 +29,10 @@ impl Bookmark {
         {
             return Err("Bookmarks require an HTTP(S) URL without credentials".into());
         }
-        let title: String = title
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(128)
-            .collect();
+        let title = saved_title(title);
         Ok(Self {
             title: if title.trim().is_empty() {
-                url.to_string()
+                saved_title(url.as_str())
             } else {
                 title
             },

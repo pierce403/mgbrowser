@@ -21,7 +21,10 @@ mod theme;
 pub use cdp_browser::{
     BrowserCdp, DownloadBehaviorConfig, TargetAction, TargetOutcome, TargetRequest,
 };
-pub use clipboard::{ClipboardUpdate, MAX_CLIPBOARD_BYTES, PasteRequest, PasteSource};
+use clipboard::word_bounds_in_text;
+pub use clipboard::{
+    ClipboardUpdate, MAX_CLIPBOARD_BYTES, PasteDestination, PasteRequest, PasteSource,
+};
 pub use initial_load::{InitialScriptFailure, InitialScriptOutcome, InitialScriptStatus};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,6 +68,7 @@ pub use theme::{ColorScheme, ThemePreference};
 mod task_tests;
 
 const TOP: i32 = 64;
+const SUGGESTION_TOP: i32 = 52;
 const BG: u32 = 0xfafbf8;
 /// Persistent page snapshot payload per Browser; oversized frames still render.
 /// Includes retained vector capacities, link strings and diagnostics, not RSS.
@@ -74,7 +78,7 @@ const HTTP_CHROME: u32 = 0x9f202b;
 const MAX_EDIT_BYTES: usize = 8191;
 
 #[allow(dead_code)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Action {
     Menu,
     About,
@@ -166,6 +170,7 @@ enum Action {
     ViewPageSource,
     ToggleBookmarksBar,
     CycleSearchEngine,
+    OverlayBackground,
     OmniboxSelect(String),
     FindBar,
     FindStep(bool),
@@ -251,6 +256,7 @@ enum Focus {
     ConsoleInput,
     DevToolsField(devtools::FieldKind),
 }
+
 struct Loaded {
     generation: u64,
     document: Option<Document>,
@@ -351,7 +357,7 @@ pub struct Browser {
     browsing_history: Vec<history::HistoryEntry>,
     history_page: usize,
     history_changes: Vec<history::HistoryChange>,
-    clear_browsing_data: bool,
+    clear_browsing_data: Option<Result<(), String>>,
     downloads_open: bool,
     downloads: Vec<downloads::DownloadEntry>,
     download_page: usize,
@@ -359,7 +365,9 @@ pub struct Browser {
     dl_tx: mpsc::Sender<downloads::FetchedDownload>,
     dl_rx: mpsc::Receiver<downloads::FetchedDownload>,
     dl_inflight: usize,
-    next_download_id: u64,
+    finished_downloads: Vec<u64>,
+    download_clear: bool,
+    download_warning: Option<&'static str>,
     omnibox: omnibox::OmniboxState,
     search_engine: omnibox::SearchEngine,
     search_engine_change: Option<omnibox::SearchEngine>,
@@ -375,6 +383,11 @@ pub struct Browser {
     previous_session: Vec<SessionTab>,
     restore_session_requested: bool,
     pub(crate) geometry_revision: u64,
+    // Original outer logical size of this target, independent of the
+    // connection that changes its viewport.
+    cdp_original_size: Option<(u32, u32)>,
+    last_surface: Option<(u32, u32, u16)>,
+    cdp_viewport_dirty: bool,
     scroll_reflow_pending: bool,
     settings_status: String,
     about_lines: Vec<String>,
@@ -412,6 +425,8 @@ pub struct Browser {
     automation_recovered_generation: Option<u64>,
     automation_revoked: bool,
     raw_page_html: String,
+    // Decoded size of the committed document, independent of preview limits.
+    page_source_bytes: usize,
     last_synced_viewport: Option<ViewportState>,
     child_pool: Arc<dyn scripts::ScriptRuntime>,
     page_session: Option<Box<dyn scripts::ScriptSession>>,
@@ -443,6 +458,7 @@ pub struct Browser {
     checked: HashMap<usize, bool>,
     open_select: Option<usize>,
     hits: Vec<Hit>,
+    overlay_pending: bool,
     pointer_press: Option<(i32, i32)>,
     pointer_press_ctrl: bool,
     pointer_position: Option<(i32, i32)>,
@@ -635,18 +651,94 @@ impl Browser {
         self.settings_status = status;
         self.dirty = true;
     }
-    pub(crate) fn popup_modal_open(&self) -> bool {
+    fn close_undocked_devtools(&mut self) {
+        if !self.devtools_is_docked() {
+            self.devtools.close();
+        }
+    }
+    fn release_devtools_focus(&mut self) {
+        if matches!(
+            self.focus,
+            Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
+        ) {
+            self.focus = Focus::Page;
+        }
+    }
+    fn dismiss_browser_dialogs(&mut self) {
+        self.about_open = false;
+        self.menu_open = false;
+        self.settings_open = false;
+        self.bookmarks_open = false;
+        self.history_open = false;
+        self.downloads_open = false;
+    }
+    fn tools_take_keys(&self) -> bool {
+        self.devtools.open && !self.browser_dialog_open() && self.devtools.context.is_none()
+    }
+    fn browser_dialog_open(&self) -> bool {
         self.menu_open
             || self.about_open
             || self.settings_open
             || self.bookmarks_open
             || self.history_open
             || self.downloads_open
+    }
+
+    pub(crate) fn popup_modal_open(&self) -> bool {
+        self.browser_dialog_open()
             || self.devtools.context.is_some()
             || (self.devtools.open && !self.devtools_is_docked())
     }
     fn modal_open(&self) -> bool {
         self.popup_modal_open()
+    }
+    fn move_dialog_page(&mut self, delta: isize) {
+        let rows = self.bookmark_rows();
+        let (page, len) = if self.bookmarks_open {
+            (&mut self.bookmark_page, self.bookmarks.len())
+        } else if self.history_open {
+            (&mut self.history_page, self.browsing_history.len())
+        } else if self.downloads_open {
+            (&mut self.download_page, self.downloads.len())
+        } else {
+            return;
+        };
+        *page = page
+            .saturating_add_signed(delta)
+            .min(len.saturating_sub(1) / rows);
+    }
+    fn list_changed(&mut self) {
+        // A row index can now refer to a different entry. Close is last.
+        self.move_dialog_page(0);
+        self.modal_focus = self.modal_actions().len().saturating_sub(1);
+        self.hits.clear();
+        self.pointer_press = None;
+    }
+    fn list_actions<const N: usize>(
+        &self,
+        page: usize,
+        len: usize,
+        row: fn(usize) -> [Action; N],
+        step: fn(bool) -> Action,
+        clear: Option<Action>,
+    ) -> Vec<Action> {
+        let rows = self.bookmark_rows();
+        let start = page * rows;
+        let mut actions: Vec<_> = (start..(start + rows).min(len)).flat_map(row).collect();
+        if page > 0 {
+            actions.push(step(false));
+        }
+        if start + rows < len {
+            actions.push(step(true));
+        }
+        if len > 0 && self.width >= 400 {
+            actions.extend(clear);
+        }
+        actions.push(Action::CloseMenu);
+        actions
+    }
+    fn settings_choices_visible(&self) -> bool {
+        self.width >= 600 && self.height >= 320
     }
     fn modal_actions(&self) -> Vec<Action> {
         if self.devtools.context.is_some() {
@@ -655,56 +747,30 @@ impl Browser {
                 .map(|(_, action)| action)
                 .collect()
         } else if self.bookmarks_open {
-            let start = self.bookmark_page * self.bookmark_rows();
-            let mut actions = Vec::new();
-            for i in start..(start + self.bookmark_rows()).min(self.bookmarks.len()) {
-                actions.push(Action::OpenBookmark(i));
-                actions.push(Action::RemoveBookmark(i));
-            }
-            if self.bookmark_page > 0 {
-                actions.push(Action::BookmarkPage(false));
-            }
-            if start + self.bookmark_rows() < self.bookmarks.len() {
-                actions.push(Action::BookmarkPage(true));
-            }
-            actions.push(Action::CloseMenu);
-            actions
+            self.list_actions(
+                self.bookmark_page,
+                self.bookmarks.len(),
+                |i| [Action::OpenBookmark(i), Action::RemoveBookmark(i)],
+                Action::BookmarkPage,
+                None,
+            )
         } else if self.history_open {
-            let rows = self.bookmark_rows();
-            let start = self.history_page * rows;
-            let mut actions = Vec::new();
-            for i in start..(start + rows).min(self.browsing_history.len()) {
-                actions.push(Action::OpenHistory(i));
-                actions.push(Action::RemoveHistory(i));
-            }
-            if self.history_page > 0 {
-                actions.push(Action::HistoryPage(false));
-            }
-            if start + rows < self.browsing_history.len() {
-                actions.push(Action::HistoryPage(true));
-            }
-            let w = self.width.saturating_sub(40).min(760);
-            if !self.browsing_history.is_empty() && w >= 360 {
-                actions.push(Action::ClearBrowsingData);
-            }
-            actions.push(Action::CloseMenu);
-            actions
+            self.list_actions(
+                self.history_page,
+                self.browsing_history.len(),
+                |i| [Action::OpenHistory(i), Action::RemoveHistory(i)],
+                Action::HistoryPage,
+                Some(Action::ClearBrowsingData),
+            )
         } else if self.downloads_open {
-            let rows = self.bookmark_rows();
-            let start = self.download_page * rows;
-            let mut actions = Vec::new();
-            if self.download_page > 0 {
-                actions.push(Action::DownloadPage(false));
-            }
-            if start + rows < self.downloads.len() {
-                actions.push(Action::DownloadPage(true));
-            }
-            let w = self.width.saturating_sub(40).min(760);
-            if !self.downloads.is_empty() && w >= 360 {
-                actions.push(Action::ClearDownloads);
-            }
-            actions.push(Action::CloseMenu);
-            actions
+            self.list_actions(
+                self.download_page,
+                self.downloads.len(),
+                |_| [],
+                Action::DownloadPage,
+                self.has_finished_downloads()
+                    .then_some(Action::ClearDownloads),
+            )
         } else if self.settings_open {
             let mut actions = vec![
                 Action::Theme(ThemePreference::System),
@@ -715,8 +781,7 @@ impl Browser {
                 Action::ScaleUp,
                 Action::CloseMenu,
             ];
-            let w = self.width.saturating_sub(40).min(600);
-            if self.height >= 320 && w >= 560 {
+            if self.settings_choices_visible() {
                 actions.push(Action::CycleSearchEngine);
                 actions.push(Action::ToggleBookmarksBar);
             }
@@ -849,18 +914,26 @@ impl Browser {
     }
     fn modal_key(&mut self, sym: u32, shift: bool) {
         let actions = self.modal_actions();
+        // The context menu or browser dialog must not move the
+        // underlying Inspector's keyboard selection.
+        let focus = if self.tools_take_keys() {
+            &mut self.devtools.button_focus
+        } else {
+            &mut self.modal_focus
+        };
+        let index = *focus;
         match sym {
             0xff1b => self.activate(Action::CloseMenu),
             0xff09 | 0xff51..=0xff54 => {
                 let reverse = (sym == 0xff09 && shift) || sym == 0xff51 || sym == 0xff52;
-                self.modal_focus = if reverse {
-                    (self.modal_focus + actions.len() - 1) % actions.len()
+                *focus = if reverse {
+                    (index + actions.len() - 1) % actions.len()
                 } else {
-                    (self.modal_focus + 1) % actions.len()
+                    (index + 1) % actions.len()
                 };
                 self.dirty = true;
             }
-            0xff0d | 0x20 => self.activate(actions[self.modal_focus % actions.len()].clone()),
+            0xff0d | 0x20 => self.activate(actions[index % actions.len()].clone()),
             _ => {}
         }
     }
@@ -946,17 +1019,20 @@ impl Browser {
     }
     /// Supply bookmarks from a host store. Chassis never accesses user files.
     pub fn set_bookmarks(&mut self, entries: Vec<bookmarks::Bookmark>) {
-        self.bookmarks = entries
+        let entries = entries
             .into_iter()
             .take(bookmarks::MAX_BOOKMARKS)
             .filter_map(|b| bookmarks::Bookmark::new(&b.url, &b.title).ok())
             .collect();
-        self.bookmark_page = self
-            .bookmark_page
-            .min(self.bookmarks.len().saturating_sub(1) / self.bookmark_rows());
-        self.modal_focus = 0;
-        self.hits.clear();
-        self.pointer_press = None;
+        let changed = self.bookmarks_open && self.bookmarks != entries;
+        self.bookmarks = entries;
+        self.refresh_open_omnibox();
+        if changed {
+            self.list_changed();
+        } else {
+            self.hits.clear();
+            self.pointer_press = None;
+        }
         self.hovered_link = None;
         self.refresh_current_internal_page();
         self.dirty = true;
@@ -983,6 +1059,10 @@ impl Browser {
     }
     pub fn new(fonts: Fonts, scripts: Arc<dyn scripts::ScriptRuntime>) -> Self {
         Self::new_with_session(fonts, scripts, net::Session::default())
+    }
+    /// Fresh page fonts sharing only the host-supplied regular and bold faces.
+    pub fn fonts_for_new_page(&self) -> Fonts {
+        self.fonts.for_new_page()
     }
     /// Compose a page with a host-selected HTTP/cookie session. Tabs may share
     /// a cloned network session, but each page still needs its own script service.
@@ -1032,7 +1112,7 @@ impl Browser {
             browsing_history: Vec::new(),
             history_page: 0,
             history_changes: Vec::new(),
-            clear_browsing_data: false,
+            clear_browsing_data: None,
             downloads_open: false,
             downloads: Vec::new(),
             download_page: 0,
@@ -1040,7 +1120,9 @@ impl Browser {
             dl_tx,
             dl_rx,
             dl_inflight: 0,
-            next_download_id: 0,
+            finished_downloads: Vec::new(),
+            download_clear: false,
+            download_warning: None,
             omnibox: omnibox::OmniboxState::default(),
             search_engine: omnibox::SearchEngine::default(),
             search_engine_change: None,
@@ -1056,6 +1138,9 @@ impl Browser {
             previous_session: Vec::new(),
             restore_session_requested: false,
             geometry_revision: 0,
+            cdp_original_size: None,
+            last_surface: None,
+            cdp_viewport_dirty: false,
             scroll_reflow_pending: false,
             settings_status: String::new(),
             about_lines: vec!["mgbrowser : build details not supplied by host".into()],
@@ -1097,6 +1182,7 @@ impl Browser {
             automation_after_script_failure: false,
             automation_recovered_generation: None,
             automation_revoked: false,
+            page_source_bytes: 0,
             raw_page_html: if blank {
                 String::new()
             } else {
@@ -1130,6 +1216,7 @@ impl Browser {
             edit_versions: HashMap::new(),
             next_edit: 0,
             hits: Vec::new(),
+            overlay_pending: false,
             pointer_press: None,
             pointer_press_ctrl: false,
             pointer_position: None,
@@ -1190,8 +1277,7 @@ impl Browser {
         force_no_cache: bool,
     ) {
         self.stop_scroll();
-        self.omnibox.open = false;
-        self.omnibox.selected = None;
+        self.dismiss_omnibox();
         if body.is_none() && !automatic {
             let trimmed = target.trim().trim_end_matches('/');
             if trimmed.eq_ignore_ascii_case("chrome://restore-session")
@@ -1254,9 +1340,7 @@ impl Browser {
                     },
                 });
         }
-        if !self.devtools_is_docked() {
-            self.devtools.close();
-        }
+        self.close_undocked_devtools();
         self.devtools.new_navigation_to(&target);
         self.devtools
             .start_document_request(if body.is_some() { "POST" } else { "GET" }, &target);
@@ -1712,8 +1796,11 @@ impl Browser {
                         self.history[self.history_at] = self.address.clone();
                     }
                     let source = decode_text(&response.body, &response.content_type);
+                    self.page_source_bytes = source.len();
                     self.devtools.set_page_source(&source);
-                    if response.content_type.contains("html") || response.content_type.is_empty() {
+                    let is_html =
+                        response.content_type.contains("html") || response.content_type.is_empty();
+                    if is_html {
                         let html_cap = if self.child_pool.is_interactive() {
                             mg_sparkle::js_browser::MAX_HTML_INTERACTIVE
                         } else {
@@ -1730,7 +1817,6 @@ impl Browser {
                             escape(&response.content_type)
                         );
                     }
-                    let mut scripting = false;
                     let mut projected = None;
                     let loaded_script_attempted = loaded.script.is_some();
                     let script_status = match loaded.script {
@@ -1810,7 +1896,6 @@ impl Browser {
                                     }
                                     self.ingest_wire_console_and_sync(init_console, true);
                                     projected = document;
-                                    scripting = projected.is_some();
                                     self.lifecycle = lifecycle;
                                     if !rejected {
                                         self.last_accounting =
@@ -1876,39 +1961,21 @@ impl Browser {
                             }
                         }
                     };
+                    if is_html && loaded_script_attempted && projected.is_none() {
+                        // Rejected workers fall back to the original no-script projection.
+                        projected = Some(document::parse(&source, &self.address));
+                    }
                     self.document = if let Some(mut document) = projected {
-                        if let Some(resources) = loaded.document {
-                            document.stylesheets = resources.stylesheets;
-                            document.resources = resources.resources;
-                            document.resource_warnings = resources.resource_warnings;
+                        if let Some(mut page) = loaded.document {
+                            document.take_page_resources(&mut page);
                         }
                         document
-                    } else if response.content_type.contains("html")
-                        || response.content_type.is_empty()
-                    {
-                        if loaded_script_attempted && !scripting {
-                            // Rejected workers retain the original no-script
-                            // projection, while preserving fetched page resources.
-                            let mut document = document::parse(&source, &self.address);
-                            if let Some(resources) = loaded.document {
-                                document.stylesheets = resources.stylesheets;
-                                document.resources = resources.resources;
-                                document.resource_warnings = resources.resource_warnings;
-                            }
-                            document
-                        } else {
-                            loaded.document.unwrap_or_else(|| {
-                                document::parse_with_scripting(&source, &self.address, scripting)
-                            })
-                        }
+                    } else if is_html {
+                        loaded
+                            .document
+                            .unwrap_or_else(|| document::parse(&source, &self.address))
                     } else {
-                        document::parse(
-                            &format!(
-                                "<title>Resource</title><h1>Resource received</h1><p>{}</p><p>This content type is not rendered yet.</p>",
-                                escape(&response.content_type)
-                            ),
-                            &self.address,
-                        )
+                        document::parse(&self.raw_page_html, &self.address)
                     };
                     self.status = format!(
                         "HTTP {} · {} bytes · {} links · {script_status} · {} stylesheets · {} resource warnings",
@@ -1963,6 +2030,7 @@ impl Browser {
                         "<title>Load failed</title><h1>Could not load this page</h1><p>{}</p>",
                         escape(&error)
                     );
+                    self.page_source_bytes = fail_html.len();
                     self.raw_page_html = fail_html.clone();
                     self.document = document::parse(&fail_html, &self.address);
                     eprintln!("LOAD_ERROR {error}");
@@ -2424,15 +2492,7 @@ impl Browser {
         }
     }
     fn reproject_local_document(&mut self) {
-        let stylesheets = std::mem::take(&mut self.document.stylesheets);
-        let resources = std::mem::take(&mut self.document.resources);
-        let resource_warnings = std::mem::take(&mut self.document.resource_warnings);
-        let nodes = std::mem::take(&mut self.document.nodes);
-        if let Ok(mut projected) = document::project_nodes(nodes, &self.page_url) {
-            projected.stylesheets = stylesheets;
-            projected.resources = resources;
-            projected.resource_warnings = resource_warnings;
-            self.document = projected;
+        if self.document.reproject(&self.page_url).is_ok() {
             self.dom_epoch += 1;
             self.style_cache.clear();
             self.frame_cache = None;
@@ -2993,9 +3053,7 @@ impl Browser {
                             });
                             self.history_at = self.history.len() - 1;
                             self.page_url = url.clone();
-                            self.address = url;
-                            self.selection.address_cursor = self.address.len();
-                            self.selection.address_anchor = None;
+                            self.sync_history_address(url);
                             self.dirty = true;
                         }
                     }
@@ -3022,9 +3080,7 @@ impl Browser {
                                 };
                             }
                             self.page_url = url.clone();
-                            self.address = url;
-                            self.selection.address_cursor = self.address.len();
-                            self.selection.address_anchor = None;
+                            self.sync_history_address(url);
                             self.dirty = true;
                         }
                     }
@@ -3092,9 +3148,7 @@ impl Browser {
         {
             self.history_at = target_idx;
             self.page_url = target_url.clone();
-            self.address = target_url.clone();
-            self.selection.address_cursor = self.address.len();
-            self.selection.address_anchor = None;
+            self.sync_history_address(target_url.clone());
             let history_length = self.history.len();
             self.enqueue_platform_command(scripts::PlatformCommand::HistoryTraverse {
                 url: target_url,
@@ -3639,8 +3693,8 @@ impl Browser {
     fn acknowledge_projection(&mut self, mut document: Document, ack: &[(usize, u64)]) {
         // Initial resources stay parent-owned. Dynamic fetches are not supported;
         // workers receive no network/file capabilities or resource payloads.
-        document.stylesheets = std::mem::take(&mut self.document.stylesheets);
-        let mut resources = std::mem::take(&mut self.document.resources);
+        document.take_page_resources(&mut self.document);
+        let resources = &mut document.resources;
         let is_data_image = |s: &str| {
             s.get(..11)
                 .is_some_and(|p| p.eq_ignore_ascii_case("data:image/"))
@@ -3664,9 +3718,7 @@ impl Browser {
                 .collect();
             resources.retain(|k, _| !is_data_image(k) || active_inline.contains(k.as_str()));
         }
-        document.resources = resources;
         document.materialize_inline_canvas_resources();
-        document.resource_warnings = std::mem::take(&mut self.document.resource_warnings);
         self.document = document;
         self.sync_interactive_images();
         for &(node, version) in ack {
@@ -3858,6 +3910,7 @@ impl Browser {
                 | Action::ClipboardPaste { .. }
                 | Action::ClipboardSelectAll
                 | Action::CopyText(_)
+                | Action::OverlayBackground
                 | Action::Input(_)
         ) {
             self.select_all = false;
@@ -3894,11 +3947,13 @@ impl Browser {
             self.hits.clear();
             self.pointer_press = None;
             self.hovered_link = None;
-            self.bookmarks_open = false;
-            self.history_open = false;
-            self.downloads_open = false;
-            self.omnibox.open = false;
-            self.omnibox.selected = None;
+            // CloseMenu must distinguish a browser dialog from DevTools.
+            if !matches!(action, Action::CloseMenu) {
+                self.bookmarks_open = false;
+                self.history_open = false;
+                self.downloads_open = false;
+            }
+            self.dismiss_omnibox();
         }
         match action {
             Action::ClipboardCut => {
@@ -3929,9 +3984,7 @@ impl Browser {
             Action::OpenLinkInNewTab(url) => {
                 self.devtools.context = None;
                 self.devtools.context_link = None;
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.request_new_tab(&url, false);
             }
             Action::DownloadUrl { url, suggested } => {
@@ -4190,14 +4243,13 @@ impl Browser {
                 self.inspector_scroll(if next { 6 } else { -6 });
             }
             Action::Bookmarks => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.bookmarks_open = true;
                 self.menu_open = false;
                 self.about_open = false;
                 self.settings_open = false;
                 self.bookmark_refresh = true;
+                self.move_dialog_page(0);
                 self.modal_focus = 0;
             }
             Action::ToggleBookmark => {
@@ -4224,38 +4276,29 @@ impl Browser {
                         Some(bookmarks::BookmarkChange::Remove(bookmark.url.clone()));
                 }
             }
-            Action::BookmarkPage(next) => {
-                self.bookmarks_open = true;
-                let last = self.bookmarks.len().saturating_sub(1) / self.bookmark_rows();
-                self.bookmark_page = if next {
-                    (self.bookmark_page + 1).min(last)
-                } else {
-                    self.bookmark_page.saturating_sub(1)
-                };
+            Action::BookmarkPage(next) | Action::HistoryPage(next) | Action::DownloadPage(next) => {
+                self.bookmarks_open = matches!(action, Action::BookmarkPage(_));
+                self.history_open = matches!(action, Action::HistoryPage(_));
+                self.downloads_open = matches!(action, Action::DownloadPage(_));
+                self.move_dialog_page(if next { 1 } else { -1 });
                 self.modal_focus = 0;
             }
             Action::Menu => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.menu_open = !self.menu_open;
                 self.about_open = false;
                 self.settings_open = false;
                 self.modal_focus = 0;
             }
             Action::About => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.about_open = true;
                 self.menu_open = false;
                 self.settings_open = false;
                 self.modal_focus = 0;
             }
             Action::Settings => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
                 self.settings_open = true;
                 self.menu_open = false;
                 self.about_open = false;
@@ -4346,30 +4389,14 @@ impl Browser {
                 if self.devtools.context.is_some() {
                     self.devtools.context = None;
                     self.devtools.context_link = None;
-                } else if self.about_open
-                    || self.menu_open
-                    || self.settings_open
-                    || self.bookmarks_open
-                    || self.history_open
-                    || self.downloads_open
-                {
-                    self.about_open = false;
-                    self.menu_open = false;
-                    self.settings_open = false;
-                    self.bookmarks_open = false;
-                    self.history_open = false;
-                    self.downloads_open = false;
+                } else if self.browser_dialog_open() {
+                    self.dismiss_browser_dialogs();
                 } else {
                     if self.devtools.open {
                         self.scroll_reflow_pending = true;
                     }
                     self.devtools.close();
-                    if matches!(
-                        self.focus,
-                        Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                    ) {
-                        self.focus = Focus::Page;
-                    }
+                    self.release_devtools_focus();
                 }
             }
             Action::Address => {
@@ -4400,45 +4427,25 @@ impl Browser {
                         }
                     }
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::PageClick(node) => {
                 if !self.dispatch_page(InputKind::Click { target: node })? {
                     self.native_click_fallback(node)?;
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::PageToggle(node) => {
                 if !self.dispatch_page(InputKind::Click { target: node })? {
                     self.toggle_control_local(node);
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::PageReset(node) => {
                 if !self.dispatch_page(InputKind::Click { target: node })? {
                     self.reset_form_for_button(node);
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::PageSelect(node) => {
                 if self.open_select == Some(node) {
@@ -4446,12 +4453,7 @@ impl Browser {
                 } else {
                     self.open_select = Some(node);
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::SelectOption { select, index } => {
                 self.open_select = None;
@@ -4491,15 +4493,10 @@ impl Browser {
                 }
             }
             Action::History => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
+                self.dismiss_browser_dialogs();
                 self.history_open = true;
-                self.menu_open = false;
-                self.about_open = false;
-                self.settings_open = false;
-                self.bookmarks_open = false;
-                self.downloads_open = false;
+                self.move_dialog_page(0);
                 self.modal_focus = 0;
             }
             Action::OpenHistory(index) => {
@@ -4515,24 +4512,15 @@ impl Browser {
                     let change = history::HistoryChange::Remove(url);
                     history::apply_in_memory(&mut self.browsing_history, &change);
                     self.history_changes.push(change);
+                    self.list_changed();
                     self.refresh_current_internal_page();
                 }
-            }
-            Action::HistoryPage(next) => {
-                self.history_open = true;
-                let last = self.browsing_history.len().saturating_sub(1) / self.bookmark_rows();
-                self.history_page = if next {
-                    (self.history_page + 1).min(last)
-                } else {
-                    self.history_page.saturating_sub(1)
-                };
-                self.modal_focus = 0;
             }
             Action::ClearBrowsingData => {
                 self.menu_open = false;
                 self.history_open = false;
                 self.session.clear_cookies();
-                self.session.clear_local_storage();
+                let storage = self.session.try_clear_local_storage();
                 if let Ok(mut guard) = self.session_storage.lock() {
                     guard.clear();
                 }
@@ -4542,41 +4530,28 @@ impl Browser {
                 self.downloads.clear();
                 self.previous_session.clear();
                 self.history_changes.push(history::HistoryChange::ClearAll);
-                self.clear_browsing_data = true;
                 self.refresh_current_internal_page();
-                self.status =
-                    "Cleared browsing history, cookies, local storage, network log, and downloads"
-                        .into();
+                self.status = if storage.is_ok() {
+                    "Cleared browsing data in memory"
+                } else {
+                    "Could not clear local storage"
+                }
+                .into();
+                self.clear_browsing_data = Some(storage);
             }
             Action::Downloads => {
-                if !self.devtools_is_docked() {
-                    self.devtools.close();
-                }
+                self.close_undocked_devtools();
+                self.dismiss_browser_dialogs();
                 self.downloads_open = true;
-                self.menu_open = false;
-                self.about_open = false;
-                self.settings_open = false;
-                self.bookmarks_open = false;
-                self.history_open = false;
-                self.modal_focus = 0;
-            }
-            Action::DownloadPage(next) => {
-                self.downloads_open = true;
-                let last = self.downloads.len().saturating_sub(1) / self.bookmark_rows();
-                self.download_page = if next {
-                    (self.download_page + 1).min(last)
-                } else {
-                    self.download_page.saturating_sub(1)
-                };
+                self.move_dialog_page(0);
                 self.modal_focus = 0;
             }
             Action::ClearDownloads => {
-                self.downloads.clear();
-                self.download_page = 0;
                 self.downloads_open = true;
-                self.modal_focus = 0;
-                self.refresh_current_internal_page();
-                self.status = "Cleared downloads list".into();
+                self.download_page = 0;
+                self.clear_finished_downloads();
+                self.download_clear = true;
+                self.status = "Cleared finished downloads".into();
             }
             Action::ToggleBookmarksBar => {
                 let next = !self.bookmarks_bar;
@@ -4604,6 +4579,7 @@ impl Browser {
                     self.modal_focus = 7;
                 }
             }
+            Action::OverlayBackground => {}
             Action::OmniboxSelect(target) => {
                 self.submit_omnibox(&target);
             }
@@ -4628,12 +4604,7 @@ impl Browser {
                         self.navigate(href, None, true);
                     }
                 }
-                if matches!(
-                    self.focus,
-                    Focus::DevTools | Focus::ConsoleInput | Focus::DevToolsField(_)
-                ) {
-                    self.focus = Focus::Page;
-                }
+                self.release_devtools_focus();
             }
             Action::Reload => self.navigate(self.page_url.clone(), None, false),
             Action::HardReload => {
@@ -4683,8 +4654,16 @@ impl Browser {
     fn topmost_hit(&self, x: i32, y: i32) -> Option<usize> {
         self.hits.iter().rposition(|hit| hit.contains(x, y))
     }
+    fn invalidate_overlay(&mut self) {
+        // Toolbar controls above the dropdown remain usable between frames.
+        self.overlay_pending = true;
+        self.pointer_press = None;
+    }
     fn click_checked(&mut self, x: i32, y: i32) -> Result<(), String> {
         self.stop_scroll();
+        if self.overlay_pending && y >= SUGGESTION_TOP {
+            return Ok(());
+        }
         if self.devtools.open
             && self.devtools.pick_mode
             && !self.popup_modal_open()
@@ -4706,8 +4685,7 @@ impl Browser {
             self.activate_checked(hit.action.clone())?;
         } else if !self.modal_open() {
             let was_select_open = self.open_select.take().is_some();
-            self.omnibox.open = false;
-            self.omnibox.selected = None;
+            self.dismiss_omnibox();
             self.focus = Focus::Page;
             self.dirty = true;
             if !was_select_open && self.point_in_page_viewport(x, y) {
@@ -4716,16 +4694,30 @@ impl Browser {
         }
         Ok(())
     }
-    pub fn type_text(&mut self, text: &str) {
-        if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
-            && !self.history_open
-            && !self.downloads_open
-            && self.devtools.context.is_none()
+    // Check before changing the selection. Only a range belonging to
+    // this field can reduce how many UTF-8 bytes the edit retains.
+    fn retained_input_bytes(&self, node: usize) -> Option<usize> {
+        let i = self.input_item(node)?;
+        let Item::Input { value, .. } = &self.document.items[i] else {
+            return None;
+        };
+        let text = self.values.get(&node).unwrap_or(value);
+        if self.select_all {
+            return Some(0);
+        }
+        if self.selection.input_node == Some(node)
+            && let Some((start, end)) = clipboard::normalized_range(
+                text,
+                self.selection.input_cursor,
+                self.selection.input_anchor,
+            )
         {
+            return Some(text.len() - (end - start));
+        }
+        Some(text.len())
+    }
+    pub fn type_text(&mut self, text: &str) {
+        if self.tools_take_keys() {
             match self.focus {
                 Focus::ConsoleInput => {
                     self.console_insert_text(text);
@@ -4764,20 +4756,8 @@ impl Browser {
                 if self.next_edit == u64::MAX {
                     return;
                 }
-                let Some(val) = self.current_input_value(node) else {
+                let Some(retained) = self.retained_input_bytes(node) else {
                     return;
-                };
-                self.ensure_input_range_synced(node);
-                let (r0, r1) = clipboard::normalized_range(
-                    &val,
-                    self.selection.input_cursor,
-                    self.selection.input_anchor,
-                )
-                .unwrap_or((self.selection.input_cursor, self.selection.input_cursor));
-                let retained = if self.select_all {
-                    0
-                } else {
-                    val.len().saturating_sub(r1 - r0)
                 };
                 if retained.saturating_add(text.len()) > MAX_EDIT_BYTES {
                     return;
@@ -4896,10 +4876,7 @@ impl Browser {
             return;
         }
         if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
+            && !self.browser_dialog_open()
             && ctrl
             && !shift
             && !alt
@@ -4916,10 +4893,7 @@ impl Browser {
             }
         }
         if self.devtools.open
-            && !self.menu_open
-            && !self.about_open
-            && !self.settings_open
-            && !self.bookmarks_open
+            && !self.browser_dialog_open()
             && matches!(self.focus, Focus::ConsoleInput | Focus::DevToolsField(_))
         {
             if sym == 0xff1b {
@@ -4986,7 +4960,7 @@ impl Browser {
             }
             return;
         }
-        if self.devtools.open && !self.devtools_is_docked() && !self.menu_open {
+        if self.devtools.open && !self.devtools_is_docked() && !self.browser_dialog_open() {
             if !alt && ctrl && !shift {
                 if matches!(sym, 0x63 | 0x43 | 0xff63 | 0xff9e) {
                     let _ = self.copy_selection();
@@ -5039,15 +5013,22 @@ impl Browser {
             let _ = self.copy_selection();
             return;
         }
+        let shortcut = self.chrome && ctrl && !alt && !shift;
+        let history = shortcut && matches!(sym, 0x68 | 0x48);
+        let downloads = shortcut && matches!(sym, 0x6a | 0x4a);
         if self.modal_open() {
-            self.modal_key(sym, shift);
+            if (history && self.history_open) || (downloads && self.downloads_open) {
+                self.activate(Action::CloseMenu);
+            } else {
+                self.modal_key(sym, shift);
+            }
             return;
         }
         if self.chrome && ctrl && (sym == b'l' as u32 || sym == b'L' as u32) {
             self.activate(Action::Address);
             return;
         }
-        if self.chrome && ctrl && !alt && !shift && (sym == b'd' as u32 || sym == b'D' as u32) {
+        if shortcut && (sym == b'd' as u32 || sym == b'D' as u32) {
             self.activate(Action::ToggleBookmark);
             return;
         }
@@ -5063,23 +5044,23 @@ impl Browser {
             self.activate(Action::ClearBrowsingData);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b'h' as u32 || sym == b'H' as u32) {
+        if history {
             self.activate(Action::History);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b'j' as u32 || sym == b'J' as u32) {
+        if downloads {
             self.activate(Action::Downloads);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b's' as u32 || sym == b'S' as u32) {
+        if shortcut && (sym == b's' as u32 || sym == b'S' as u32) {
             self.activate(Action::SavePage);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b'u' as u32 || sym == b'U' as u32) {
+        if shortcut && (sym == b'u' as u32 || sym == b'U' as u32) {
             self.activate(Action::ViewPageSource);
             return;
         }
-        if self.chrome && ctrl && !shift && !alt && (sym == b'f' as u32 || sym == b'F' as u32) {
+        if shortcut && (sym == b'f' as u32 || sym == b'F' as u32) {
             self.open_find_bar();
             return;
         }
@@ -5100,8 +5081,7 @@ impl Browser {
         if self.focus == Focus::Address && !ctrl && !alt {
             if sym == 0xff1b {
                 if self.omnibox.open {
-                    self.omnibox.open = false;
-                    self.omnibox.selected = None;
+                    self.dismiss_omnibox();
                 } else {
                     self.focus = Focus::Page;
                     self.select_all = false;
@@ -5228,6 +5208,9 @@ impl Browser {
                     })
                     .collect();
                 if !fields.is_empty() {
+                    if self.focus == Focus::Address {
+                        self.dismiss_omnibox();
+                    }
                     let current = if let Focus::Input(i) = self.focus {
                         fields.iter().position(|v| *v == i)
                     } else {
@@ -5239,6 +5222,8 @@ impl Browser {
                         Some(i) => (i + 1) % fields.len(),
                     };
                     self.focus = Focus::Input(fields[next]);
+                    // Tab creates a new selection even when it wraps to the same field.
+                    self.selection.input_node = None;
                     self.select_all = true;
                     self.ensure_input_range_synced(fields[next]);
                     self.dirty = true;
@@ -5250,15 +5235,8 @@ impl Browser {
             0xff54 if self.focus == Focus::Page => self.scroll_by(70),
             _ => {
                 if !ctrl && !alt {
-                    let code = if sym & 0xff000000 == 0x01000000 {
-                        sym & 0xffffff
-                    } else {
-                        sym
-                    };
-                    if let Some(ch) = char::from_u32(code) {
-                        if !ch.is_control() && code < 0xff00 {
-                            self.type_text(&ch.to_string());
-                        }
+                    if let Some(ch) = key_character(sym) {
+                        self.type_text(&ch.to_string());
                     }
                 }
             }
@@ -5342,6 +5320,7 @@ impl Browser {
         let started = Instant::now();
         let reflow = std::mem::take(&mut self.scroll_reflow_pending);
         let (canvas, mut timings) = self.paint_with_scroll_clamp(reflow);
+        self.overlay_pending = false;
         self.devtools.performance.frame_cache_payload_bytes = self
             .frame_cache
             .as_ref()
@@ -5499,7 +5478,7 @@ impl Browser {
                 })
                 .collect()
         };
-        if self.chrome {
+        if self.chrome && (!timings.frame_cached || !self.page_text_current()) {
             let max_x = page_width as i32;
             self.selection.page_runs = if zoomed {
                 frame
@@ -5541,8 +5520,10 @@ impl Browser {
                     })
                     .collect()
             };
-        } else {
-            self.selection.page_runs.clear();
+            let layout = self.page_text_layout();
+            if self.selection.page_layout.replace(layout) != Some(layout) && self.find.open {
+                self.refresh_find_matches();
+            }
         }
         self.devtools.painted_epoch = self.dom_epoch;
         self.devtools.invalidate_selection(self.dom_epoch);
@@ -6003,56 +5984,24 @@ impl Browser {
     }
 }
 
-fn word_bounds_in_text(s: &str, pos: usize) -> (usize, usize) {
-    if s.is_empty() {
-        return (0, 0);
-    }
-    let p = clipboard::clamp_utf8(s, pos);
-    let chars: Vec<(usize, char)> = s.char_indices().collect();
-    let idx = chars
-        .iter()
-        .position(|(b, _)| *b >= p)
-        .unwrap_or(chars.len().saturating_sub(1));
-    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '-';
-    if !chars[idx].1.is_whitespace() {
-        let want_word = is_word(chars[idx].1);
-        let mut s_idx = idx;
-        while s_idx > 0
-            && !chars[s_idx - 1].1.is_whitespace()
-            && (is_word(chars[s_idx - 1].1) == want_word)
-        {
-            s_idx -= 1;
-        }
-        let mut e_idx = idx + 1;
-        while e_idx < chars.len()
-            && !chars[e_idx].1.is_whitespace()
-            && (is_word(chars[e_idx].1) == want_word)
-        {
-            e_idx += 1;
-        }
-        let b0 = chars[s_idx].0;
-        let b1 = chars.get(e_idx).map_or(s.len(), |(b, _)| *b);
-        (b0, b1)
-    } else {
-        let b0 = chars[idx].0;
-        let b1 = chars.get(idx + 1).map_or(s.len(), |(b, _)| *b);
-        (b0, b1)
-    }
-}
-
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
-fn push_escaped_bounded(out: &mut String, text: &str, max_bytes: usize, attr: bool) -> bool {
+fn push_escaped_bounded(
+    out: &mut String,
+    text: &str,
+    max_bytes: usize,
+    escape_quotes: bool,
+) -> bool {
     for ch in text.chars() {
         let esc = match ch {
             '&' => "&amp;",
             '<' => "&lt;",
             '>' => "&gt;",
-            '"' if attr => "&quot;",
+            '"' if escape_quotes => "&quot;",
             _ => "",
         };
         let need = if esc.is_empty() {
@@ -6084,7 +6033,9 @@ fn synthesize_automation_html(doc: &Document, max_bytes: usize) -> (String, bool
         return ("<!doctype html><html><body></body></html>".into(), false);
     }
     let mut out = String::with_capacity(doc.nodes.len().saturating_mul(24).min(max_bytes));
-    out.push_str("<!doctype html>");
+    if doc.has_html_doctype() {
+        out.push_str("<!doctype html>");
+    }
     let mut stack = vec![Step::Open(0, 0)];
     let mut visited = 0usize;
     let mut truncated = false;
@@ -6323,6 +6274,89 @@ mod tests {
     }
 
     #[test]
+    fn history_remains_visible_when_devtools_becomes_compact() {
+        let mut app = test_app();
+        app.resize(1100, 800);
+        app.set_browsing_history(vec![
+            history::HistoryEntry::new("https://example.test/", "Visit", 1, 1).unwrap(),
+        ]);
+        app.handle_key(Key::Character('j'), true, true, false);
+        app.activate(Action::Menu);
+        app.activate(Action::History);
+        app.resize(640, 600);
+        assert!(!app.devtools_is_docked());
+        app.handle_key(Key::Tab, false, false, false);
+        app.handle_key(Key::Tab, false, false, false);
+        app.paint();
+        assert!(matches!(
+            app.modal_actions()[app.modal_focus],
+            Action::ClearBrowsingData
+        ));
+        assert!(
+            app.hits
+                .iter()
+                .any(|h| matches!(h.action, Action::ClearBrowsingData))
+        );
+        app.handle_key(Key::Escape, false, false, false);
+        app.paint();
+        assert!(app.devtools.open && !app.history_open);
+        assert!(
+            app.hits
+                .iter()
+                .any(|h| matches!(h.action, Action::DevToolsTab(_)))
+        );
+        app.type_text("7");
+        assert_eq!(app.devtools.console_input, "7");
+    }
+
+    #[test]
+    fn picker_leaves_no_hidden_console_focus() {
+        let mut app = test_app();
+        app.resize(1100, 800);
+        app.handle_key(Key::Character('j'), true, true, false);
+        app.activate(Action::Menu);
+        app.activate(Action::History);
+        app.handle_key(Key::Character('c'), true, true, false);
+        assert!(app.devtools.pick_mode && app.devtools.tab == devtools::Tab::Elements);
+        app.handle_key(Key::Escape, false, false, false);
+        app.handle_key(Key::Character('7'), false, false, false);
+        assert!(app.devtools.console_input.is_empty());
+        assert_eq!(app.focus, Focus::DevTools);
+        assert!(!app.devtools.pick_mode && !app.modal_open());
+    }
+
+    #[test]
+    fn browser_dialogs_keep_keys_out_of_docked_editors() {
+        for action in [Action::History, Action::Downloads, Action::Bookmarks] {
+            let mut app = test_app();
+            app.resize(1100, 800);
+            app.handle_key(Key::Character('j'), true, true, false);
+            assert!(app.devtools_is_docked());
+            app.type_text("7");
+            app.activate(Action::Menu);
+            app.activate(action);
+            app.context_menu_at(200, 20);
+            assert!(app.devtools.context.is_none());
+            app.handle_key(Key::Character('2'), false, false, false);
+            app.complete_paste("3", false);
+            assert_eq!(app.devtools.console_input, "7");
+            app.handle_key(Key::Character('f'), true, false, false);
+            assert_eq!(app.focus, Focus::ConsoleInput);
+            app.handle_key(Key::Escape, false, false, false);
+            assert!(!app.modal_open());
+            assert!(app.devtools_is_docked());
+            app.handle_key(Key::Character('f'), true, false, false);
+            app.type_text("ok");
+            assert_eq!(app.devtools.console_search, "ok");
+            app.activate(Action::History);
+            app.handle_key(Key::Character('e'), true, true, false);
+            assert!(!app.modal_open());
+            assert_eq!(app.devtools.tab, devtools::Tab::Network);
+            assert!(app.hits.is_empty());
+        }
+    }
+
+    #[test]
     fn theme_modal_keyboard_blocks_page_edits_navigation_and_scroll() {
         let mut app = test_app();
         app.address = "https://example.test/".into();
@@ -6466,6 +6500,27 @@ mod tests {
         assert!(!app.about_open && !app.menu_open);
     }
 
+    fn loaded_html(generation: u64, url: &str, body: Vec<u8>) -> Loaded {
+        Loaded {
+            generation,
+            script: None,
+            document: None,
+            result: Ok(net::Response {
+                resource_same_origin_chain: false,
+                url: url::Url::parse(url).unwrap(),
+                status: 200,
+                content_type: "text/html".into(),
+                content_disposition: None,
+                body,
+            }),
+            fetch_html_ms: 0.0,
+            parse_html_ms: 0.0,
+            resource_profile: Default::default(),
+            script_fetch_profile: Default::default(),
+            script_worker_ms: 0.0,
+        }
+    }
+
     #[test]
     fn http_warning_follows_loaded_url_not_location_edits() {
         let mut app = test_app();
@@ -6476,24 +6531,11 @@ mod tests {
             ("http://example.test/redirect-destination", true),
         ] {
             app.tx
-                .send(Loaded {
-                    generation: 1,
-                    script: None,
-                    document: None,
-                    result: Ok(net::Response {
-                        resource_same_origin_chain: false,
-                        url: url::Url::parse(url).unwrap(),
-                        status: 200,
-                        content_type: "text/html".into(),
-                        content_disposition: None,
-                        body: b"<title>Loaded page</title><p>Readable</p>".to_vec(),
-                    }),
-                    fetch_html_ms: 0.0,
-                    parse_html_ms: 0.0,
-                    resource_profile: Default::default(),
-                    script_fetch_profile: Default::default(),
-                    script_worker_ms: 0.0,
-                })
+                .send(loaded_html(
+                    1,
+                    url,
+                    b"<title>Loaded page</title><p>Readable</p>".to_vec(),
+                ))
                 .unwrap();
             app.poll();
             assert_eq!(app.is_http_page(), expected_http);
@@ -6610,24 +6652,11 @@ mod tests {
         app.focus = Focus::Input(900);
         app.generation = 1;
         app.tx
-            .send(Loaded {
-                generation: 1,
-                script: None,
-                document: None,
-                result: Ok(net::Response {
-                    resource_same_origin_chain: false,
-                    url: url::Url::parse("https://example.org/").unwrap(),
-                    status: 200,
-                    content_type: "text/html".into(),
-                    content_disposition: None,
-                    body: b"<p>new page</p>".to_vec(),
-                }),
-                fetch_html_ms: 0.0,
-                parse_html_ms: 0.0,
-                resource_profile: Default::default(),
-                script_fetch_profile: Default::default(),
-                script_worker_ms: 0.0,
-            })
+            .send(loaded_html(
+                1,
+                "https://example.org/",
+                b"<p>new page</p>".to_vec(),
+            ))
             .unwrap();
         app.poll();
         assert!(app.focus == Focus::Page);
@@ -6668,32 +6697,14 @@ mod tests {
             Ok(ScriptLoad {
                 session: None,
                 reply: SessionReply {
-                    revision: 0,
-                    snapshot: None,
-                    outcome: Default::default(),
-                    default_action: DefaultAction::None,
-                    state: RealmState::Closed,
-                    acknowledgements: vec![],
                     navigation: Some("https://example.test/unwanted".into()),
                     errors: vec!["Rejected source".into()],
-                    scripts_executed: 0,
-                    allocations: None,
-                    boa: None,
-                    task_wake: None,
-                    lifecycle: None,
-                    observer: None,
-                    local_storage_ops: vec![],
-                    session_storage_ops: vec![],
-                    cookie_writes: vec![],
-                    history_ops: vec![],
-                    fetch_requests: vec![],
-                    scroll_request: None,
+                    ..crate::test_session_reply(RealmState::Closed)
                 },
             }),
             Ok(ScriptLoad {
                 session: None,
                 reply: SessionReply {
-                    revision: 0,
                     snapshot: Some(mg_sparkle::page_session::ArenaSnapshot {
                         nodes: document::parse(
                             "<p>Do not apply invalid diagnostics</p>",
@@ -6701,24 +6712,9 @@ mod tests {
                         )
                         .nodes,
                     }),
-                    outcome: Default::default(),
-                    default_action: DefaultAction::None,
-                    state: RealmState::Ready,
-                    acknowledgements: vec![],
                     navigation: Some("https://example.test/unwanted".into()),
-                    errors: vec![],
-                    scripts_executed: 0,
                     allocations: Some(invalid_report),
-                    boa: None,
-                    task_wake: None,
-                    lifecycle: None,
-                    observer: None,
-                    local_storage_ops: vec![],
-                    session_storage_ops: vec![],
-                    cookie_writes: vec![],
-                    history_ops: vec![],
-                    fetch_requests: vec![],
-                    scroll_request: None,
+                    ..crate::test_session_reply(RealmState::Ready)
                 },
             }),
             Err("Worker deadline".into()),
@@ -6727,22 +6723,8 @@ mod tests {
             app.generation = 1;
             app.tx
                 .send(Loaded {
-                    generation: 1,
                     script: Some(script),
-                    document: None,
-                    result: Ok(net::Response {
-                        resource_same_origin_chain: false,
-                        url: url::Url::parse("https://example.test/").unwrap(),
-                        status: 200,
-                        content_type: "text/html".into(),
-                        content_disposition: None,
-                        body: html.as_bytes().to_vec(),
-                    }),
-                    fetch_html_ms: 0.0,
-                    parse_html_ms: 0.0,
-                    resource_profile: Default::default(),
-                    script_fetch_profile: Default::default(),
-                    script_worker_ms: 0.0,
+                    ..loaded_html(1, "https://example.test/", html.as_bytes().to_vec())
                 })
                 .unwrap();
             app.poll();
@@ -6795,51 +6777,24 @@ mod tests {
             document::parse_with_scripting(html, "https://example.test/search", true).nodes;
         app.tx
             .send(Loaded {
-                generation: 1,
                 script: Some(Ok(ScriptLoad {
                     session: Some(Box::new(CancelProbe(state.clone()))),
                     reply: SessionReply {
-                        revision: 0,
                         snapshot: Some(mg_sparkle::page_session::ArenaSnapshot {
                             nodes: scripted_nodes,
                         }),
-                        outcome: Default::default(),
-                        default_action: DefaultAction::None,
-                        state: RealmState::Fatal,
-                        acknowledgements: vec![],
-                        navigation: None,
                         errors: vec!["EngineLimit: Boa engine runtime limit reached".into()],
                         scripts_executed: 1,
-                        allocations: None,
                         boa: Some(boa_report),
-                        task_wake: None,
                         lifecycle: Some(mg_sparkle::page_session::LifecycleProgress {
                             phase: LifecyclePhase::Initializing,
                             initial_failure: true,
                         }),
                         observer: Some(mg_sparkle::page_session::observer::ObserverReply::Disabled),
-                        local_storage_ops: vec![],
-                        session_storage_ops: vec![],
-                        cookie_writes: vec![],
-                        history_ops: vec![],
-                        fetch_requests: vec![],
-                        scroll_request: None,
+                        ..crate::test_session_reply(RealmState::Fatal)
                     },
                 })),
-                document: None,
-                result: Ok(net::Response {
-                    resource_same_origin_chain: false,
-                    url: url::Url::parse("https://example.test/search").unwrap(),
-                    status: 200,
-                    content_type: "text/html".into(),
-                    content_disposition: None,
-                    body: html.as_bytes().to_vec(),
-                }),
-                fetch_html_ms: 0.0,
-                parse_html_ms: 0.0,
-                resource_profile: Default::default(),
-                script_fetch_profile: Default::default(),
-                script_worker_ms: 0.0,
+                ..loaded_html(1, "https://example.test/search", html.as_bytes().to_vec())
             })
             .unwrap();
         app.poll();
@@ -6883,49 +6838,19 @@ mod tests {
         app.document = document::parse("<title>Current</title>", &app.address);
         app.tx
             .send(Loaded {
-                generation: 1,
-                document: None,
                 script: Some(Ok(ScriptLoad {
                     session: None,
                     reply: SessionReply {
-                        revision: 0,
                         snapshot: Some(mg_sparkle::page_session::ArenaSnapshot {
                             nodes: document::parse("<title>Stale</title>", "https://example.test/")
                                 .nodes,
                         }),
-                        outcome: Default::default(),
-                        default_action: DefaultAction::None,
-                        state: RealmState::Ready,
-                        acknowledgements: vec![],
                         navigation: Some("https://example.test/unwanted".into()),
-                        errors: vec![],
                         scripts_executed: 1,
-                        allocations: None,
-                        boa: None,
-                        task_wake: None,
-                        lifecycle: None,
-                        observer: None,
-                        local_storage_ops: vec![],
-                        session_storage_ops: vec![],
-                        cookie_writes: vec![],
-                        history_ops: vec![],
-                        fetch_requests: vec![],
-                        scroll_request: None,
+                        ..crate::test_session_reply(RealmState::Ready)
                     },
                 })),
-                result: Ok(net::Response {
-                    resource_same_origin_chain: false,
-                    url: url::Url::parse("https://example.test/old").unwrap(),
-                    status: 200,
-                    content_type: "text/html".into(),
-                    content_disposition: None,
-                    body: vec![],
-                }),
-                fetch_html_ms: 0.0,
-                parse_html_ms: 0.0,
-                resource_profile: Default::default(),
-                script_fetch_profile: Default::default(),
-                script_worker_ms: 0.0,
+                ..loaded_html(1, "https://example.test/old", vec![])
             })
             .unwrap();
         app.poll();
@@ -7165,6 +7090,15 @@ pub fn tls_client_config(
 
 type App = Browser;
 
+fn key_character(sym: u32) -> Option<char> {
+    let code = match sym {
+        0..=0xfeff => sym,
+        0x01000000..=0x0110ffff => sym & 0xffffff,
+        _ => return None,
+    };
+    char::from_u32(code).filter(|ch| !ch.is_control())
+}
+
 /// Platform-neutral keyboard input. Text entry may also use Browser::type_text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -7287,13 +7221,46 @@ impl Browser {
         self.dirty = true;
     }
     pub fn resize(&mut self, width: u32, height: u32) {
-        let width = width.clamp(360, 2400);
-        let height = height.clamp(240, 1800);
+        self.last_surface = None;
+        self.apply_size(width.clamp(360, 2400), height.clamp(240, 1800));
+        self.cdp_original_size = None;
+    }
+    fn clear_device_metrics(&mut self) {
+        if let Some((width, height)) = self.cdp_original_size {
+            // A native surface can be larger than resize's logical limits.
+            self.apply_size(width, height);
+            self.cdp_original_size = None;
+        }
+    }
+    fn apply_size(&mut self, width: u32, height: u32) {
+        // Only an override or its removal needs an emulation update.
+        // Opening the native tab strip must not spend a worker sequence
+        // on an unrelated Runtime command. Retain a pending restoration
+        // across any further resizes until the worker is idle.
+        if self.cdp_original_size.is_some() {
+            self.cdp_viewport_dirty = self.cdp_enabled && self.page_session.is_some();
+        }
         if self.width != width || self.height != height {
+            // A list row or Close can move onto a destructive action's slot.
+            let focus = self.browser_dialog_open().then(|| {
+                self.modal_actions()
+                    .into_iter()
+                    .nth(self.modal_focus)
+                    .unwrap_or(Action::CloseMenu)
+            });
             self.width = width;
             self.height = height;
+            if let Some(action) = focus {
+                self.move_dialog_page(0);
+                let actions = self.modal_actions();
+                let index = |target| actions.iter().position(|a| *a == target);
+                self.modal_focus = index(action)
+                    .or_else(|| index(Action::CloseMenu))
+                    .unwrap_or(0);
+            }
             self.invalidate_scaled_geometry();
         }
+        // A different physical extent may round to the same logical size.
         self.dirty = true;
     }
     /// Resize a native host's surface using device pixels, bounded to 4800x3600.
@@ -7301,20 +7268,26 @@ impl Browser {
     /// A host should enforce 360x240 logical minimum-size window hints and clip
     /// the final device-pixel canvas to the actual window when rounding differs.
     pub fn resize_surface(&mut self, physical_width: u32, physical_height: u32) {
+        // Opening a sibling reasserts every tab's current native surface.
+        // Only an actual host resize should cancel the target's override.
+        let surface = (
+            physical_width,
+            physical_height,
+            self.effective_scale_percent(),
+        );
+        if self.last_surface == Some(surface) && self.cdp_original_size.is_some() {
+            self.dirty = true;
+            return;
+        }
+        self.last_surface = Some(surface);
         let percent = u64::from(self.effective_scale_percent());
         let logical = |physical: u32, maximum: u32, minimum: u32| {
             ((u64::from(physical.clamp(1, maximum)) * 100).div_ceil(percent) as u32).max(minimum)
         };
         let width = logical(physical_width, 4800, 360);
         let height = logical(physical_height, 3600, 240);
-        if self.width != width || self.height != height {
-            self.width = width;
-            self.height = height;
-            self.invalidate_scaled_geometry();
-        }
-        // Different physical extents can round to the same logical viewport.
-        // Redraw for the host's new clip even when layout geometry is unchanged.
-        self.dirty = true;
+        self.apply_size(width, height);
+        self.cdp_original_size = None;
     }
     /// Scripts remain opt-in and require a host-provided isolated runtime.
     pub fn set_scripts_enabled(&mut self, enabled: bool) {
@@ -7325,6 +7298,7 @@ impl Browser {
     }
     pub fn set_debugging(&mut self, enabled: bool) {
         if !enabled {
+            self.clear_device_metrics();
             self.revoke_automation_permission("Remote debugging disabled after Runtime use");
             if self.automation_only_session {
                 if let Some(session) = self.page_session.take() {
@@ -7612,13 +7586,13 @@ impl Browser {
         self.bookmarks_bar_change = None;
         self.history_open = false;
         self.downloads_open = false;
-        self.omnibox.open = false;
-        self.omnibox.selected = None;
+        self.dismiss_omnibox();
         self.find.open = false;
         self.find.input_rect = None;
         self.hits.clear();
         self.boxes.clear();
         self.selection.page_runs.clear();
+        self.selection.page_layout = None;
         self.selection.page_sel = None;
         self.selection.active_drag = None;
         self.selection.input_node = None;
@@ -7635,9 +7609,12 @@ impl Browser {
         self.dirty = true;
     }
     fn page_top(&self) -> i32 {
+        self.page_top_at(self.height)
+    }
+    fn page_top_at(&self, height: u32) -> i32 {
         if !self.chrome {
             0
-        } else if self.bookmarks_bar && self.height >= 320 {
+        } else if self.bookmarks_bar && height >= 320 {
             TOP + 28
         } else {
             TOP
@@ -7804,6 +7781,30 @@ impl Browser {
     pub fn pointer_down_with_modifiers(&mut self, x: i32, y: i32, ctrl: bool) {
         self.stop_scroll();
         self.selection.active_drag = None;
+        // A painted browser always has toolbar hits. A press in the gap
+        // after invalidation cannot be matched to the next frame.
+        if self.chrome && (self.hits.is_empty() || self.overlay_pending && y >= SUGGESTION_TOP) {
+            self.pointer_press = None;
+            return;
+        }
+        let index = self.topmost_hit(x, y);
+        let hit = index.map(|i| &self.hits[i].action);
+        // Floating controls own the press, including over selectable text.
+        if matches!(
+            hit,
+            Some(
+                Action::OverlayBackground
+                    | Action::OmniboxSelect(_)
+                    | Action::FindBar
+                    | Action::FindStep(_)
+                    | Action::FindClose
+            )
+        ) {
+            self.selection.last_click = None;
+            self.pointer_press = Some((x, y));
+            self.pointer_press_ctrl = ctrl;
+            return;
+        }
         if self.devtools.open
             && self.devtools_is_docked()
             && !self.popup_modal_open()
@@ -7822,11 +7823,7 @@ impl Browser {
             });
             self.selection.last_click = Some((now, x, y));
 
-            let no_dialog = !self.menu_open
-                && !self.about_open
-                && !self.settings_open
-                && !self.bookmarks_open
-                && self.devtools.context.is_none();
+            let no_dialog = !self.browser_dialog_open() && self.devtools.context.is_none();
 
             if !self.popup_modal_open()
                 && let Some((ax, ay, aw, ah)) = self.address_bar_rect()
@@ -7834,9 +7831,7 @@ impl Browser {
                 && x < ax + aw as i32
                 && y >= ay
                 && y < ay + ah as i32
-                && self
-                    .topmost_hit(x, y)
-                    .is_some_and(|i| matches!(self.hits[i].action, Action::Address))
+                && matches!(hit, Some(Action::Address))
             {
                 let first_focus = self.focus != Focus::Address;
                 self.focus = Focus::Address;
@@ -7933,10 +7928,8 @@ impl Browser {
                         && y >= ly
                         && y < ly + lh as i32
                     {
-                        let hit_action =
-                            self.topmost_hit(x, y).map(|i| self.hits[i].action.clone());
                         if !matches!(
-                            hit_action,
+                            hit,
                             Some(
                                 Action::DevToolsSelectConsoleNode(_)
                                     | Action::DevToolsConsoleToggleGroup(_)
@@ -7973,9 +7966,8 @@ impl Browser {
             }
 
             if !self.popup_modal_open() && !(self.devtools.open && self.devtools.pick_mode) {
-                if let Some(hidx) = self.topmost_hit(x, y)
-                    && let Action::Input(node) = self.hits[hidx].action
-                {
+                let hit = index.map(|i| &self.hits[i].action);
+                if let Some(&Action::Input(node)) = hit {
                     self.selection.page_sel = None;
                     self.ensure_input_range_synced(node);
                     if is_double_click {
@@ -8010,7 +8002,7 @@ impl Browser {
                     && y >= self.page_top()
                     && y < self.page_top() + self.viewport_height() as i32
                     && !matches!(
-                        self.topmost_hit(x, y).map(|i| &self.hits[i].action),
+                        hit,
                         Some(
                             Action::Submit(_)
                                 | Action::PageClick(_)
@@ -8021,10 +8013,7 @@ impl Browser {
                         )
                     )
                 {
-                    let on_link = matches!(
-                        self.topmost_hit(x, y).map(|i| &self.hits[i].action),
-                        Some(Action::Link { .. })
-                    );
+                    let on_link = matches!(hit, Some(Action::Link { .. }));
                     if is_double_click && !on_link {
                         if let Some(pos) = self.hit_page_text_pos(x, y)
                             && let Some(run) = self.selection.page_runs.get(pos.run)
@@ -8121,13 +8110,8 @@ impl Browser {
                     }
                 }
                 clipboard::DragTarget::DevToolsField { kind, .. } => {
-                    let anc = self
-                        .devtools
-                        .field_anchor
-                        .filter(|(k, _)| *k == kind)
-                        .map(|(_, a)| a);
                     let out = {
-                        let (buf, cur, _) = self.field_state_mut(kind);
+                        let (buf, cur, anc) = self.devtools_selection(kind);
                         clipboard::normalized_range(buf, *cur, anc)
                             .map(|(b0, b1)| buf[b0..b1].to_owned())
                     };
@@ -8186,9 +8170,12 @@ impl Browser {
             }
         }
     }
+
     pub fn handle_key(&mut self, key: Key, ctrl: bool, shift: bool, alt: bool) {
         let sym = match key {
             Key::Escape => 0xff1b,
+            // Keep scalars in the command range distinct from named keys.
+            Key::Character(ch) if ch as u32 >= 0xff00 => 0x01000000 | ch as u32,
             Key::Character(ch) => ch as u32,
             Key::Enter => 0xff0d,
             Key::Backspace => 0xff08,
@@ -8287,6 +8274,32 @@ fn resample_bilinear_into(
                 >> 16;
             dst_pixels[row_dst + dx] = (r.min(255) << 16) | (g.min(255) << 8) | b.min(255);
         }
+    }
+}
+
+#[cfg(test)]
+fn test_session_reply(state: RealmState) -> SessionReply {
+    SessionReply {
+        revision: 0,
+        snapshot: None,
+        outcome: Default::default(),
+        default_action: DefaultAction::None,
+        navigation: None,
+        errors: vec![],
+        scripts_executed: 0,
+        allocations: None,
+        boa: None,
+        state,
+        acknowledgements: vec![],
+        task_wake: None,
+        lifecycle: None,
+        observer: None,
+        local_storage_ops: vec![],
+        session_storage_ops: vec![],
+        cookie_writes: vec![],
+        history_ops: vec![],
+        fetch_requests: vec![],
+        scroll_request: None,
     }
 }
 

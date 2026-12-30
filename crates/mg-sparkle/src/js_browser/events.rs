@@ -121,6 +121,8 @@ pub(super) struct EventRecord {
     pub(super) submitter: Option<usize>,
     pub(super) phase: u8,
     pub(super) canceled: bool,
+    #[cfg(feature = "modern")]
+    pub(super) in_passive_listener: bool,
     pub(super) stopped: bool,
     pub(super) immediate: bool,
 }
@@ -312,6 +314,8 @@ impl BrowserHost {
             submitter,
             phase: 0,
             canceled: false,
+            #[cfg(feature = "modern")]
+            in_passive_listener: false,
             stopped: false,
             immediate: false,
         });
@@ -541,11 +545,11 @@ impl PageRealm {
             }
             self.listeners_at(id, *owner, true, 1, errors);
         }
-        if !self.runtime.is_fatal() && !self.host.events[id].stopped {
-            self.listeners_at(id, path[0], true, 2, errors);
-            if !self.runtime.is_fatal() && !self.host.events[id].immediate {
-                self.listeners_at(id, path[0], false, 2, errors);
+        for capture in [true, false] {
+            if self.runtime.is_fatal() || self.host.events[id].stopped {
+                break;
             }
+            self.listeners_at(id, path[0], capture, 2, errors);
         }
         for owner in &path[1..len] {
             if self.runtime.is_fatal() || self.host.events[id].stopped {

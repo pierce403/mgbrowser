@@ -9,7 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
 use std::time::{Duration, Instant, SystemTime};
@@ -73,6 +73,11 @@ pub struct CookieSummary {
 pub trait LocalStoragePersistence: Send + Sync {
     fn save(&self, snapshot: &BTreeMap<String, Vec<(String, String)>>);
     fn clear(&self);
+    /// Hosts that can fail to clear persistent state should report it here.
+    fn try_clear(&self) -> Result<(), String> {
+        self.clear();
+        Ok(())
+    }
 }
 
 pub type LocalStorageMap = BTreeMap<String, Vec<(String, String)>>;
@@ -84,6 +89,7 @@ pub struct Session {
     cookies: Arc<Mutex<CookieJar>>,
     exchanges: Arc<Mutex<VecDeque<ExchangeRecord>>>,
     disable_cache: Arc<AtomicBool>,
+    download_id: Arc<AtomicU64>,
     local_storage: Arc<Mutex<LocalStorageMap>>,
     local_storage_persistence: Arc<Mutex<Option<Arc<dyn LocalStoragePersistence>>>>,
 }
@@ -99,6 +105,12 @@ pub(crate) enum ResourceKind {
 impl Session {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn next_download_id(&self) -> u64 {
+        self.download_id
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
     }
 
     pub fn set_disable_cache(&self, disabled: bool) {
@@ -248,17 +260,24 @@ impl Session {
     }
 
     pub fn clear_local_storage(&self) {
-        if let Ok(mut map) = self.local_storage.lock() {
-            map.clear();
-        }
+        let _ = self.try_clear_local_storage();
+    }
+
+    pub(crate) fn try_clear_local_storage(&self) -> Result<(), String> {
+        let memory = self
+            .local_storage
+            .lock()
+            .map(|mut map| map.clear())
+            .map_err(|_| "Local storage unavailable".to_owned());
         let persistence = self
             .local_storage_persistence
             .lock()
-            .ok()
-            .and_then(|slot| slot.clone());
+            .map_err(|_| "Storage persistence unavailable")?
+            .clone();
         if let Some(p) = persistence {
-            p.clear();
+            p.try_clear()?;
         }
+        memory
     }
 
     pub fn local_storage_for_origin(&self, url: &str) -> Vec<(String, String)> {
@@ -2008,6 +2027,52 @@ fn decode_content_limited(
     Ok(bytes)
 }
 
+/// Read a complete request on a loopback fixture. A socket read timeout
+/// alone cannot stop a missing connection or an EOF loop.
+#[cfg(test)]
+pub(crate) fn read_test_request(
+    listener: &std::net::TcpListener,
+    wait: Duration,
+    body: &[u8],
+) -> (impl Write, String) {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + wait;
+    let socket = loop {
+        match listener.accept() {
+            Ok((s, _)) => break s,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "expected browser request did not arrive"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    socket.set_nonblocking(false).unwrap();
+    let mut stream = TimedSocket {
+        socket,
+        deadline: Instant::now() + Duration::from_secs(3),
+    };
+    let mut reader = BufReader::new((&mut stream).take(MAX_REQUEST as u64));
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        assert_ne!(
+            reader.read_line(&mut headers).unwrap(),
+            0,
+            "incomplete or oversized test request"
+        );
+    }
+    if !body.is_empty() {
+        assert!(headers.contains(&format!("\r\nContent-Length: {}\r\n", body.len())));
+        let mut bytes = vec![0; body.len()];
+        reader.read_exact(&mut bytes).unwrap();
+        assert_eq!(bytes, body);
+    }
+    (stream, headers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2197,40 +2262,39 @@ mod tests {
         );
     }
 
-    #[test]
-    fn local_server_redirects_post_to_get_and_preserves_query() {
+    fn serve_http(
+        cases: Vec<(&'static str, &'static str, &'static str)>,
+    ) -> (std::net::SocketAddr, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            let mut received = Vec::new();
-            for response in [
-                "HTTP/1.1 303 See Other\r\nLocation: /result?q=rust\r\nContent-Length: 0\r\n\r\n",
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nRust\r\n0\r\n\r\n",
-            ] {
-                let (mut socket, _) = listener.accept().unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut reader = BufReader::new(&mut socket);
-                let mut request = String::new();
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    request.push_str(&line);
-                    if line == "\r\n" {
-                        break;
-                    }
-                }
-                if request.starts_with("POST") {
-                    let mut body = [0; 6];
-                    reader.read_exact(&mut body).unwrap();
-                    assert_eq!(&body, b"q=rust");
-                }
-                received.push(request);
+            let mut requests = Vec::new();
+            for (line, body, response) in cases {
+                let (mut socket, request) =
+                    read_test_request(&listener, Duration::from_secs(3), body.as_bytes());
+                assert_eq!(request.lines().next(), Some(line));
+                requests.push(request);
                 socket.write_all(response.as_bytes()).unwrap();
             }
-            received
+            requests
         });
+        (address, server)
+    }
+
+    #[test]
+    fn local_server_redirects_post_to_get_and_preserves_query() {
+        let (address, server) = serve_http(vec![
+            (
+                "POST /start HTTP/1.1",
+                "q=rust",
+                "HTTP/1.1 303 See Other\r\nLocation: /result?q=rust\r\nContent-Length: 0\r\n\r\n",
+            ),
+            (
+                "GET /result?q=rust HTTP/1.1",
+                "",
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nRust\r\n0\r\n\r\n",
+            ),
+        ]);
         let response = submit(&format!("http://{address}/start"), Some("q=rust")).unwrap();
         assert_eq!(response.status, 200);
         assert_eq!(response.url.path(), "/result");
@@ -2240,9 +2304,7 @@ mod tests {
             !response.resource_same_origin_chain,
             "top-level requests carry no resource-origin proof"
         );
-        let requests = server.join().unwrap();
-        assert!(requests[0].starts_with("POST /start HTTP/1.1"));
-        assert!(requests[1].starts_with("GET /result?q=rust HTTP/1.1"));
+        server.join().unwrap();
     }
 
     #[test]
@@ -2261,29 +2323,14 @@ mod tests {
 
     #[test]
     fn redirect_loop_stops_at_the_documented_limit() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            for _ in 0..=MAX_REDIRECTS {
-                let (mut socket, _) = listener.accept().unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut reader = BufReader::new(&mut socket);
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line == "\r\n" {
-                        break;
-                    }
-                }
-                socket
-                    .write_all(
-                        b"HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\n\r\n",
-                    )
-                    .unwrap();
-            }
-        });
+        let (address, server) = serve_http(vec![
+            (
+                "GET /loop HTTP/1.1",
+                "",
+                "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\n\r\n"
+            );
+            MAX_REDIRECTS + 1
+        ]);
         let error = fetch(&format!("http://{address}/loop")).unwrap_err();
         assert!(error.contains("Redirect limit (8)"));
         server.join().unwrap();
@@ -2291,34 +2338,18 @@ mod tests {
 
     #[test]
     fn temporary_redirect_preserves_post_body() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            for status in [307, 200] {
-                let (mut socket, _) = listener.accept().unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut reader = BufReader::new(&mut socket);
-                let mut first = String::new();
-                reader.read_line(&mut first).unwrap();
-                assert!(first.starts_with("POST "));
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line == "\r\n" {
-                        break;
-                    }
-                }
-                let mut body = [0; 6];
-                reader.read_exact(&mut body).unwrap();
-                assert_eq!(body, *b"q=rust");
-                let response = format!(
-                    "HTTP/1.1 {status} Test\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n"
-                );
-                socket.write_all(response.as_bytes()).unwrap();
-            }
-        });
+        let (address, server) = serve_http(vec![
+            (
+                "POST /start HTTP/1.1",
+                "q=rust",
+                "HTTP/1.1 307 Test\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n",
+            ),
+            (
+                "POST /next HTTP/1.1",
+                "q=rust",
+                "HTTP/1.1 200 Test\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n",
+            ),
+        ]);
         assert_eq!(
             submit(&format!("http://{address}/start"), Some("q=rust"))
                 .unwrap()
@@ -2436,41 +2467,23 @@ mod tests {
 
     #[test]
     fn session_carries_actual_set_cookie_through_redirect_and_next_navigation() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            for index in 0..3 {
-                let (mut socket, _) = listener.accept().unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut reader = BufReader::new(&mut socket);
-                let mut request = String::new();
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    request.push_str(&line);
-                    if line == "\r\n" {
-                        break;
-                    }
-                }
-                let response = match index {
-                    0 => {
-                        assert!(!request.contains("Cookie:"));
-                        "HTTP/1.1 302 Found\r\nLocation: /one\r\nSet-Cookie: first=one; Path=/\r\nContent-Length: 0\r\n\r\n"
-                    }
-                    1 => {
-                        assert!(request.contains("Cookie: first=one\r\n"));
-                        "HTTP/1.1 200 OK\r\nSet-Cookie: second=two; Path=/\r\nContent-Length: 0\r\n\r\n"
-                    }
-                    _ => {
-                        assert!(request.contains("Cookie: first=one; second=two\r\n"));
-                        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
-                    }
-                };
-                socket.write_all(response.as_bytes()).unwrap();
-            }
-        });
+        let (address, server) = serve_http(vec![
+            (
+                "GET /start HTTP/1.1",
+                "",
+                "HTTP/1.1 302 Found\r\nLocation: /one\r\nSet-Cookie: first=one; Path=/\r\nContent-Length: 0\r\n\r\n",
+            ),
+            (
+                "GET /one HTTP/1.1",
+                "",
+                "HTTP/1.1 200 OK\r\nSet-Cookie: second=two; Path=/\r\nContent-Length: 0\r\n\r\n",
+            ),
+            (
+                "GET /two HTTP/1.1",
+                "",
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+            ),
+        ]);
         let session = Session::new();
         assert_eq!(
             session
@@ -2489,7 +2502,10 @@ mod tests {
             200
         );
         assert!(Session::new().cookies.lock().unwrap().cookies.is_empty());
-        server.join().unwrap();
+        let requests = server.join().unwrap();
+        assert!(!requests[0].contains("Cookie:"));
+        assert!(requests[1].contains("Cookie: first=one\r\n"));
+        assert!(requests[2].contains("Cookie: first=one; second=two\r\n"));
     }
 
     fn resource_test_tls(trusted: bool) -> (Arc<rustls::ClientConfig>, Arc<rustls::ServerConfig>) {
@@ -3107,20 +3123,8 @@ mod tests {
                 ("br, gzip", "text/html; charset=utf-8", br_then_gz),
                 ("deflate", "application/json", deflate_payload),
             ] {
-                let (mut socket, _) = listener.accept().unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut reader = BufReader::new(&mut socket);
-                let mut req_text = String::new();
-                loop {
-                    let mut line = String::new();
-                    let n = reader.read_line(&mut line).unwrap();
-                    if n == 0 || line == "\r\n" {
-                        break;
-                    }
-                    req_text.push_str(&line);
-                }
+                let (mut socket, req_text) =
+                    read_test_request(&listener, Duration::from_secs(3), &[]);
                 seen_accept.push(req_text);
                 let head = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Encoding: {encoding}\r\nContent-Length: {}\r\n\r\n",

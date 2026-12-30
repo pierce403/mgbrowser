@@ -25,6 +25,12 @@ pub struct Settings {
 }
 
 impl Settings {
+    pub(crate) fn at_path(path: PathBuf) -> Self {
+        Self {
+            path: path.is_absolute().then_some(path),
+        }
+    }
+
     pub fn user() -> Self {
         Self::from_roots(
             std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),

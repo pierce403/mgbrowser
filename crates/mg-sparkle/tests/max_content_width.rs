@@ -1,43 +1,15 @@
 //! Generic max-content width behavior, independent of the WPT reference pages.
+pub mod common;
+
+use common::{fonts, rect, width_document as document};
 use mg_sparkle::{
-    document::{Document, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+    document::Document,
+    render::{Action, Frame},
     style,
 };
 
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}}</style>{body}"
-        ),
-        "https://fixture.example/",
-    )
-}
-
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
-}
-
 fn raw_frame(document: &Document, width: u32, scale: f32) -> Frame {
-    render_scaled(
-        document,
-        &mut fonts(),
-        Viewport {
-            width,
-            height: 300,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    )
+    common::render_at(document, width, 300, 0, scale)
 }
 
 fn frame(document: &Document, width: u32, scale: f32) -> Frame {
@@ -51,16 +23,6 @@ fn frame(document: &Document, width: u32, scale: f32) -> Frame {
         frame.diagnostics
     );
     frame
-}
-
-fn rect<'a>(doc: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let node = doc.query_selector(0, selector).unwrap().unwrap();
-    frame
-        .boxes
-        .iter()
-        .rev()
-        .find(|item| item.node == node)
-        .unwrap()
 }
 
 #[test]

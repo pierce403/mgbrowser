@@ -40,12 +40,19 @@ browser or substitute invented news.
   Grid items needing an unresolved
   grid-area width remain explicitly rejected, not measured against a guessed
   whole-grid width. The functional `fit-content(...)` form remains unsupported.
-- PNG/GIF/JPEG and bounded external/inline SVG use the reviewed Rust decoders.
+- PNG/GIF/JPEG/WebP and bounded external/inline SVG use the reviewed Rust decoders.
+  WebP selection works through `picture` and `srcset`. The standard
+  loader recognizes WebP signatures on the two generic binary MIME
+  types documented in [DEPENDENCIES.md](DEPENDENCIES.md#pure-rust-webp-image-decoding-v0934).
+  The larger interactive image normalization path remains separate.
   Inline SVG preserves computed currentColor/fill/stroke and the actual CSS
   viewport's viewBox aspect behavior. Structured buttons paint their real DOM
   contents; text-only buttons retain the existing native control path.
-- A bounded two-stop linear-background slice is implemented. This is not full
-  CSS: rounded corners, arbitrary gradients and full SVG remain unsupported.
+- Image pixels follow the rounded content edge described in
+  [CSS Backgrounds and Borders §4.3](https://www.w3.org/TR/css-backgrounds-3/#corner-clipping).
+  The image clip excludes the border and padding and intersects
+  ancestor masks. Sticky positioning and transforms recalculate
+  the clip. Rounded hit testing and full SVG remain open.
 
 See [DEPENDENCIES.md](DEPENDENCIES.md) for the pinned source/features/licenses.
 Taffy defaults are disabled; only std/flexbox/grid are enabled. The locked graph
@@ -55,20 +62,31 @@ There is no C/C++ codec/layout fallback, downloaded font backend or new JS path.
 
 ## Resource and execution bounds
 
-The loader permits one sheet to consume the existing shared 2 MiB CSS/image
-budget, instead of the old 256 KiB partition. Source order, duplicate charging,
-16 sheets, 32 requests and the 10-second scheduling deadline remain unchanged.
-CSS background-image discovery precedes DOM images and retains the 64-candidate
-bound. Style computation separately admits at most 2 MiB combined CSS/media text
-and 8 MiB owned snapshot data, including expanded grid vectors.
+The standard loader permits one sheet to consume the entire shared
+2 MiB budget. It retains the existing 16 sheets, 32 requests, 64 image
+candidates and 10-second scheduling deadline. Style computation separately
+admits at most 2 MiB combined CSS/media text and 8 MiB owned snapshot data,
+including expanded grid vectors.
 
-Stylesheets remain same-origin, including redirects. Images may cross origins
+Sheets and imports still load first. The standard loader reserves up to 16
+candidate slots for the first active document images in tree order. It tries
+these before fonts and stylesheet images. Remaining document images and
+inline styles then compete in tree order for the rest of the same budget.
+The first group is capped at half the request limit so a long gallery alone
+cannot use all 32 requests before the first font. Duplicates and data URLs
+still occupy candidate slots. A URL shared with a font keeps the font fetch
+and MIME rules, even on failure. Bytes can still run out early. The
+interactive profile retains its previous prefetch and loading order.
+
+In the original v0.9.0 release, stylesheets had to stay same-origin,
+including redirects. Images may cross origins
 only over verified HTTPS; policy runs before each request/redirect connection.
 After the first origin crossing, neither Cookie sending nor Set-Cookie storage
 resumes on that image chain, even if it returns to the page origin. URL userinfo
 is rejected. Same-origin HTTP images on HTTP pages are allowed, but an image
-chain cannot downgrade after HTTPS. No imports, external scripts, downloaded
-fonts or data-URL expansion is included. TLS verification is unchanged.
+chain cannot downgrade after HTTPS. Later releases added bounded imports,
+credential-free foreign HTTPS stylesheets, fonts and data images. This
+reading check keeps scripts disabled. TLS verification is unchanged.
 
 - Layout: 2,000,000 shared work steps, 200,000 scene operations/boxes, depth 256,
   16,384 characters per text node, finite extents bounded to 1,000,000px.
@@ -82,8 +100,12 @@ fonts or data-URL expansion is included. TLS verification is unchanged.
   8 MiB raster-decoder allocation allowance; paint cache 128 entries and 16 MiB.
 - Inline SVG: depth 32, 2,048 nodes, 32 KiB per attribute name/value, 512 KiB serialized
   source; pass-local source cache 128 entries and 2 MiB. Only admitted simple
-  shapes/metadata are serialized. Embedded images, references, event/style
-  attributes, SVG text, file/network resolvers and foreign content are rejected.
+  shapes and metadata are serialized. An empty `image` element with
+  neither `href` nor `xlink:href` contributes no paint. An HTML `src`
+  attribute is not an SVG [image reference](https://www.w3.org/TR/SVG2/embedded.html#ImageElement).
+  The element still counts toward the node and depth limits. No raw
+  style text is forwarded. Embedded image references, event attributes,
+  SVG text, file/network resolvers and foreign content remain unsupported.
 - Style diagnostics: 64 entries, 512-byte messages and 256-byte sources, with
   truncation/omission reported. Resource warnings retain 32 entries of 1,024 bytes.
 
@@ -228,6 +250,17 @@ widening any resource or work budget:
   51-item 12-column `Full coverage` (`/stories/...`) pages and Material 3
   `max(48px, 100%)` touch-target overlays render in full centered styled layout
   without fallback.
+
+## Local thumbnail comparison
+
+In one saved, scripts-disabled response, the four large images had
+a 12px radius in Chrome. The two browsers agreed on their positions
+and sizes. At 1280×800 and 1024×768, before and after scrolling 600px,
+the change affected only pixels in those corners. The 755 layout
+boxes in each Mg frame stayed in place. See the
+[local comparison](../memory/logs/2026-12-28.md#rounded-image-content).
+This result does not cover live response variation, missing assets,
+icon and text differences or public installation.
 
 ## Historical baseline and migration evidence
 

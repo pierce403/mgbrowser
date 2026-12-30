@@ -1,91 +1,11 @@
 //! Public-render contracts for generic flex/grid layout, not a live-site fixture.
-use mg_sparkle::{
-    document::{Document, ResourceData, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+pub mod common;
+
+use common::{
+    assert_link_at, fonts, geometry, layout_document as document, pixel, rect,
+    styled_frame as frame,
 };
-
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<html><head><style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}} table{{border-spacing:0}} a{{text-decoration:none}}</style></head><body>{body}</body></html>"
-        ),
-        "https://fixture.example/",
-    )
-}
-
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
-}
-
-fn frame(document: &Document, width: u32, height: u32, scroll: i32, scale: f32) -> Frame {
-    let frame = render_scaled(
-        document,
-        &mut fonts(),
-        Viewport {
-            width,
-            height,
-            scroll,
-        },
-        &Controls::default(),
-        scale,
-    );
-    assert!(
-        !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
-            diagnostic.kind,
-            "css-parse" | "style-fallback" | "layout-fallback"
-        )),
-        "formatting must use the real styled path: {:?}",
-        frame.diagnostics
-    );
-    frame
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = document.query_selector(0, selector).unwrap().unwrap();
-    frame
-        .boxes
-        .iter()
-        .rev()
-        .find(|rect| rect.node == id)
-        .unwrap()
-}
-
-fn geometry(rect: &LayoutBox) -> (i32, i32, u32, u32) {
-    (rect.x, rect.y, rect.width, rect.height)
-}
-
-fn assert_link_at(frame: &Frame, path: &str, x: i32, y: i32) {
-    let hit = frame
-        .hits
-        .iter()
-        .rev()
-        .find(|hit| {
-            x >= hit.x
-                && y >= hit.y
-                && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
-                && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
-        })
-        .unwrap_or_else(|| panic!("no link at ({x}, {y})"));
-    assert!(
-        matches!(&hit.action, Action::Link { href, .. } if href == &format!("https://fixture.example{path}")),
-        "wrong topmost action: {:?}",
-        hit.action
-    );
-}
-
-fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
-    let x = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let y = frame.canvas.physical_edge(i64::from(y)) as usize;
-    frame.canvas.pixels[y * frame.canvas.width as usize + x]
-}
+use mg_sparkle::{document::ResourceData, render::Action};
 
 #[test]
 fn flex_shrinks_and_grows_text_side_without_shrinking_fixed_thumbnail() {
@@ -257,7 +177,7 @@ fn fractional_flex_geometry_hits_and_pixels_agree_at_all_supported_test_scales()
             !frame
                 .hits
                 .iter()
-                .any(|hit| hit.x <= 114 && hit.x + hit.w as i32 > 114)
+                .any(|hit| hit.x <= 114 && i64::from(hit.x) + i64::from(hit.w) > 114)
         );
         assert_eq!(frame.canvas.width, (300.0 * scale).round() as u32);
         assert_eq!(frame.canvas.height, (100.0 * scale).round() as u32);

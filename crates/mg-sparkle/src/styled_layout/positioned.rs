@@ -775,6 +775,7 @@ fn paint(layout: &mut Layout<'_, '_>, border_boxes: &mut [Option<Rect>], entry: 
                     return false;
                 }
                 if let Some(r) = border_boxes.get(ancestor).copied().flatten() {
+                    let r = layout.visual_rect(ancestor, r);
                     if has_overflow_clip {
                         if let Some(next) = layout.clip_for(ancestor, r) {
                             clip = Some(clip.map_or(next, |r| r.intersect(next)));

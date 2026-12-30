@@ -658,3 +658,38 @@ fn web_animations_element_animate_getanimations_promises_events_and_visual_viewp
         "true|180px|0.9|60px->|true|cancel2,finish:250|resize:1024x640@1:dpr=1.5,scroll:120"
     );
 }
+
+#[test]
+fn canvas_2d_argument_conversions_keep_their_order_and_exception_boundaries() {
+    let url = "https://example.test/canvas-coercion";
+    let (_, reply) = run_platform_page(
+        url,
+        r#"<!doctype html>
+        <canvas id="c" width="8" height="8"></canvas><p id="out"></p>
+        <script>
+            const ctx = document.getElementById('c').getContext('2d');
+            let trace = '';
+            function watch(key, value) {
+                return { valueOf() { trace += key; return value; } };
+            }
+            ctx.fillRect(watch('x', 0), watch('y', NaN), watch('w', 4), watch('h', 4));
+            const marker = { valueOf() { trace += '!'; throw 42; } };
+            try {
+                ctx.transform(Infinity, watch('b', 0), marker, watch('d', 1), 0, 0);
+            } catch (error) { trace += error; }
+            // Required gradient arguments fail immediately on a non-finite value.
+            try { ctx.createLinearGradient(NaN, marker, 1, 1); }
+            catch (error) { trace += error.name; }
+            const alpha = () => ctx.getImageData(0, 0, 1, 1).data[3];
+            trace += '|' + alpha();
+            ctx.fillRect('0', null, true, watch('v', 1));
+            document.getElementById('out').textContent = trace + '|' + alpha();
+        </script>"#
+            .into(),
+        None,
+    );
+    assert!(reply.errors.is_empty(), "errors: {:?}", reply.errors);
+    let doc = projected(&reply, url);
+    let out = doc.query_selector(0, "#out").unwrap().unwrap();
+    assert_eq!(node_text(&doc, out), "xywhb!42TypeError|0v|255");
+}

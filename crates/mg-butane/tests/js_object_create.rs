@@ -2,28 +2,15 @@
 //! Authored before implementation; no descriptor reflection or accessor syntax.
 //! Ordinary TypeErrors may retain the engine's existing thrown-string form.
 
-use mg_butane::runtime::{Host, Runtime, Value};
+mod support;
 
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected Host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected Host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected Host call: {name}");
-    }
-}
+#[path = "support/allocation.rs"]
+pub mod allocation;
 
-fn clean(runtime: &Runtime) {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, 4 * 1024 * 1024);
-    assert!(report.first_rejected.is_none(), "{report:?}");
-    assert!(!runtime.is_fatal());
-}
+use allocation::clean;
+use mg_butane::runtime::{Runtime, Value};
+use support::NoIo;
+
 fn value(source: &str) -> Value {
     let mut runtime = Runtime::new();
     let value = runtime

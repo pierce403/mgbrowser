@@ -298,6 +298,7 @@ fn bounded(text: &str, part: Part) -> Result<(), DeclarationError> {
 /// CSS names only: no trimming, camelCase conversion or property-value guessing.
 /// Stylo preserves case-sensitive custom names and rejects disabled properties.
 pub(crate) fn enabled_css_name(name: &str) -> Result<Option<PropertyId>, DeclarationError> {
+    super::init_style_preferences();
     bounded(name, Part::CssName)?;
     Ok(PropertyId::parse_enabled_for_all_content(name).ok())
 }
@@ -339,6 +340,7 @@ fn parse_current_mapped(
     cq_map: &CqUnitMap,
 ) -> Result<PropertyDeclarationBlock, DeclarationError> {
     bounded(raw, Part::CurrentStyle)?;
+    super::init_style_preferences();
     let rewritten = cq_map.rewrite_style_list(raw);
     Ok(parse_style_attribute(
         &rewritten,
@@ -550,6 +552,7 @@ pub(crate) fn replace_declared_css_text(
 ) -> Result<Mutation, DeclarationError> {
     bounded(raw, Part::CurrentStyle)?;
     bounded(input, Part::CssText)?;
+    super::init_style_preferences();
     let url = UrlExtraData::from(base.clone());
     let cq_map = CqUnitMap::from_inputs(&[input]);
     let rewritten = cq_map.rewrite_style_list(input);

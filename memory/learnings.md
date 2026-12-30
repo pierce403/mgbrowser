@@ -1,5 +1,10 @@
 # Candidate learnings
 
+- 2026-12-26: A fresh page worker can call CSS.supports or mutate element.style
+  before its first style computation. Test preference-gated CSS features through
+  each cold entry point in a separate process. Other tests in a shared process
+  may already have initialized Stylo preferences.
+
 - 2026-10-23: The fixed Window host sampled a raw asynchronous Init after a
   Browser poll but before main-thread charge/ledger publication. A fresh
   check-score run retained a Correlation error and unknown initial quiescence;
@@ -194,3 +199,429 @@
 - 2026-11-04: Downloaded CSS may list italic font faces before normal ones. A
   one-base-per-family renderer must choose a normal base explicitly instead of
   letting stylesheet order silently make normal text italic.
+- 2026-12-26: Exercise both sides of the preferred height when testing a
+  column flex basis. A large height can leak into intrinsic sizing while a
+  small height can be lost as the cap on an automatic minimum. Compare
+  `flex-minimum-height-flex-items-029` with `030`. Check a non-square ratio
+  with padding to distinguish content-box and border-box stretch transfers.
+- 2026-12-26: Compare a plain HTML document with the same source plus an
+  empty style attribute. Check painted geometry, script measurements and a
+  second click. A worker's node arena omits the original doctype, and a
+  native edit must project in the page's original scripting mode to keep
+  visible `noscript` content.
+- 2026-12-26: A flattened range from a flex or grid participant list can
+  span several sources under one `display: contents` child. Test baseline
+  alignment as well as normal paint. Index the same flattened list in both.
+- 2026-12-26: Test adjoining margins against the first text baseline, the
+  next block's top and the parent's measured height. A zero height alone
+  does not mean the box has no line. Check whitespace, hidden children
+  and text in a clipped empty-height box separately.
+- 2026-12-27: For a native scale probe on plain HTML, sample text away
+  from collapsible margins. Locate both painted form controls before
+  injecting input. Check the result against the actual rendering at
+  fractional scale. A high DPI frame can contain a completely uniform
+  2× sample because the measured rectangle is blank.
+- 2026-12-27: When a replaced child has a percentage height, intrinsic
+  width can depend on its parent's definite content height. Exercise
+  two live containing heights and return to the first to check caching.
+- 2026-12-27: A table's CSS height sizes the grid. A flex allocation
+  includes captions. Compare border-box and percentage heights, then
+  check click targets against the final row and its clips. Recursively
+  measuring a bottom caption twice in a measurement pass can exhaust
+  the work budget on a short chain of nested tables.
+- 2026-12-27: After reparents in the HTML parser, validate the whole
+  arena with `project_nodes` as well as comparing rendered pixels. A
+  text child can already be at the maximum depth. Cover duplicate end
+  tokens inside a hidden element even when the start token is ignored.
+- 2026-12-27: In the loopback CDP tests, set the short socket polling
+  interval after the WebSocket upgrade. Delay acceptance after peeking
+  the first client byte to exercise a slow upgrade independently of
+  delayed message delivery.
+- 2026-12-27: Pair explicit html/body fixtures with versions omitting
+  one or both start tags. An unclipped DOM bounding rectangle can be
+  correct while paint, viewport extent and input still lose a link.
+- 2026-12-27: For adjacent proportional allocations, inspect every
+  boundary pixel and count hits on both sides. Painting from rounded
+  origins and hitting from floored origins can disagree even when
+  widths match. Test tiny scaled links with and without a transformed
+  ancestor and check rebuilt clips after sticky or positioned layout.
+- 2026-12-27: Check float shrink-to-fit with both text and a fixed-width
+  child. An outer intrinsic measurement can duplicate fixed text edges
+  and omit percentage padding when measured against a zero basis.
+  Compare the next float's position with the first float's margin box.
+- 2026-12-27: Check both automatic inline widths and actual cursor
+  advances. A 50 px outer allocation can fit the admission check and
+  still move the next element by 60 px if reused as a border width.
+  Include signed negative advances, both sides of a wrap boundary and
+  a vertical-only percentage edge as separate controls.
+- 2026-12-27: Compare a fixed-width inline child with and without a
+  short text node inside it. A copied parent style on the text can
+  inflate the parent's contribution again. Check the same edge case
+  with a collapsible whitespace node between inline siblings.
+- 2026-12-27: When a flex alignment comparison fails, inspect the
+  reference's inline boxes. Matching outer heights can conceal two
+  different baselines. Vary text wrapping and overflow independently
+  and check the following block's position as well as the label.
+- 2026-12-27: Test inline edge alignment with a taller word beside
+  a smaller baseline group, then reverse their sizes. Check the
+  previous and following lines. A correct outer height can hide a
+  shifted group. The outer vertical alignment of an atomic box should
+  not reposition its own anonymous text a second time.
+- 2026-12-27: For an intrinsic flex width, compare a floating row in
+  a wide block and a zero-width block. Measure the container as well
+  as its child. A correct final child width can mask a bad contribution
+  to the parent, especially when min-width or max-width wins over a
+  fixed basis. Include the automatic minimum and an explicit zero.
+- 2026-12-27: For baseline alignment, vary the height of a fieldset's
+  legend separately from its font. A taller caption should advance
+  the content and its aligned peer together. Include a second legend,
+  an ordinary heading and an empty fieldset to identify which box
+  supplies the baseline.
+- 2026-12-27: Test stopPropagation at the target in capture as well
+  as in non-capture. The reported phase is the same, but these are
+  separate listener groups. Put a canceling handler in the second
+  group and check whether the link or form keeps its default action.
+- 2026-12-27: For passive listeners, test both nesting directions.
+  An active listener inside a passive one should still be able to
+  cancel its own event. A passive nested listener can also refer
+  to a different, active outer event. Check both flags after return
+  and after a throwing handleEvent getter.
+- 2026-12-27: Inspect image layout in the reference as well as the
+  test. A vertical stack of flex items can already have the correct
+  dimensions while its block-image reference sits on a single line.
+  Check the containing direction through inline links. For floats,
+  distinguish the percentage basis from the room left for placement.
+- 2026-12-27: Test image minima with and without room for the
+  preferred size. Set an explicit basis above and below the natural
+  size and switch between the two sizing boxes. Check a non-square
+  image with unequal horizontal and vertical padding so transferring
+  a border-box ratio cannot accidentally match the content ratio.
+- 2026-12-27: Creating a tab can cause the X11 host to report every
+  pane's dimensions again. Test sibling creation with a visible tab
+  strip as well as a new headless page. Compare CSS metrics, actual
+  PNG dimensions and the worker's inner dimensions after a native
+  resize, both before and after an explicit protocol clear.
+- When a host geometry change can schedule worker work, replay the
+  native Runtime move proof as well as plain viewport checks. Adding
+  the first tab strip can resize a live target during a host-only move.
+- 2026-12-27: When enabling an image codec, check the responsive
+  MIME and URL filters, the standard and interactive response
+  loaders, and actual paint. A direct decode test misses cases
+  where the browser never requests the supported resource.
+- 2026-12-27: A fetch order change cannot recover a document
+  image omitted during discovery. Exercise candidate slots
+  separately from requests and bytes. Compare both orders on
+  identical saved inputs, including the rejected resources
+  available for the other order.
+- For boxes with visible overflowing links, test the box itself via
+  layout or live geometry. CDP currently includes the descendants
+  in its union, so compare painted backgrounds independently.
+- 2026-12-27: To test a rounded image, sample the curved content
+  edge separately from the border and background. Include a shifted
+  sticky ancestor and a transformed image. Both paths rebuild clips.
+- The JSPLAN original-source fingerprint includes private test
+  modules inside Butane runtime source files. Check it before
+  refactoring those fixtures. Integration suites can share their
+  expected diagnostic spellings independently of the runtime.
+- When sharing a rendering fixture, compare the original test-name
+  set for every integration binary and preserve any stricter probes
+  separately. A pixel probe with bounds assertions is different
+  from one that only indexes a buffer.
+- When a stretched table should exceed its row height, test both
+  the unwrapped and flex-narrowed case. Check the next block and
+  a click below the row edge independently of visible overflow.
+- For captioned tables, compare the CSS grid rectangle and the
+  complete DOM wrapper independently. Check both axes with a
+  caption that wraps only after max-width clamps the item.
+- Use separate Cargo target directories for scratch workspaces whose
+  local crates have matching names and versions. Verify reproducibility
+  on a fresh build if a result changes with build order.
+- When sharing resource checks, compare each original helper with
+  the expanded replacement. Keep separate variants if a subset
+  of the suites independently asserts an extra bound.
+- Check link ink and inactive whitespace separately on tall lines.
+  Also measure the next block and the baseline exported to another
+  inline box. Correct text placement alone can hide a changed advance.
+- For half-pixel baseline offsets, sample both endpoint pixels and
+  both adjacent misses. Include a label whose supplying font and
+  line height differ from its parent and from the aligned box.
+- In preferred-width tests, pair an empty padded span with a
+  zero-width inline block. Their advances alone cannot tell whether
+  two spaces belong to one collapsed run.
+- For SVG sizing, compare equal ratios with different viewBox units,
+  then repeat with a fixed sibling. Keep a separate image-element
+  control, even when it uses the same SVG markup as a data resource.
+- When consolidating recursive tests, keep each child branch and its
+  assertions intact. Check individual stream caps and stdin inheritance.
+  Exercise unsuccessful exit, timeout, overflow and cleanup separately.
+- For auto-height flexboxes, distinguish the final line height, a
+  definite percentage basis and the unclamped flex base. Include
+  matching min/max bounds with a percentage-height item, a child
+  of a stretched item and a nested grid area in regression tests.
+- For a flex column, check line breaks separately from the final
+  distribution. Include at least one percentage item with matching
+  or conflicting bounds and one oversized inflexible item.
+- A normalized percentage can equal the closest whole-pixel ratio
+  in f32 even when its true product is fractional. Check a positive
+  residual in a subtractive calc and distinguish enclosing geometry
+  from the actual visual pixel edge.
+- A libtest filter can succeed with zero tests. Confirm a named
+  passing child and its entry flag after module moves. Check the
+  JSPLAN source pin even for private test code.
+- When a descendant overflows, compare its rectangle and the parent
+  background separately. The CDP flow model encloses both, while
+  the CSS layout box and the visible pixels have different roles.
+- For shared session fixtures, reconstruct every field from the
+  defaults and overrides. An absent observer differs from a present
+  observer with the explicit disabled value.
+- Before using an inline flex item to set the line font metrics,
+  check replaced controls, collapsed items and empty groups beside
+  other boxes. Verify the following block even if the flex box fits.
+- To distinguish a JSON size error from a parse error, pad an
+  otherwise valid versioned file with spaces to the exact limit.
+  Repeat with one more space and compare the saved bytes.
+- A history entry count alone cannot guarantee reload. Check the
+  serialized byte limit with escaped strings, commas and the final
+  newline, then visit a page and reopen the saved profile.
+- Test store cleanup after both a partial write and a failed
+  rename. Check the old destination, the temporary file, and a
+  fresh edit after releasing the lock.
+- Two suites may use the same realm checks with different authored
+  pages. Keep page and URL local, then compare every script and
+  test body as well as the set of names Cargo actually ran.
+- For explicit profile selection, seed two separate directories
+  with different markers and check both reads and writes. Include
+  the first target of a headless launch with no startup window.
+- Check download completion when neither an explicit path nor a
+  fallback exists. Use a real attachment, count both events and
+  verify that the client finishes waiting even if no file opens.
+- Use a dedicated virtual display for clipboard roundtrips. Verify that
+  the caller's two selection owners survive and test the no-display path.
+- Test explicit executable selection with another working build present.
+  A missing path can otherwise produce a passing result on the wrong build.
+- Check automation test refactors by expanding request builders
+  and comparing owner, operation, arguments, group, world and
+  edits. Match whole JavaScript literals including callbacks.
+- Queue a second native command immediately after a profile action.
+  Check the surviving tab, the notice and persisted bytes with a busy
+  store and after retry. A blank in-memory view cannot prove deletion.
+- For timed socket reads, test a process pause during a partial message.
+  Verify both the original connection and the original timeout.
+- When changing a control’s sizing box, compare checked pixels at
+  and below twice the indicator inset. Test the last clickable pixel
+  and the adjacent miss independently of the layout rectangle.
+- Compare movement through every editor, including selection
+  collapse, fields with inline completion and invalid byte offsets.
+  Keep a separate test for moving twice in succession.
+- Test a full backwards selection by shrinking it and then
+  editing. A select-all flag alone loses the active endpoint.
+- A no-op input test should include a fresh page projection.
+  A local copy of the default with no edit version can hide it.
+- Test replies held across a second paste and across expiry. Check
+  both the receiving field and the lifetime of the reply window.
+- Check delayed transfers across both actual edits and keys that leave
+  the field alone. For X11 INCR wait for a property deletion before
+  writing another chunk, including when splitting a UTF-8 character.
+- On a private X11 fixture, a flushed click can still be queued ahead
+  of the next menu paint. Check the target button before sending the
+  next input. Verify the saved setting separately from the native hint.
+- Compare elapsed and child CPU time for the actual worker request
+  across core types. Equal resource limits can produce different
+  outcomes on one machine. Check debug assertions and overflow
+  settings in Cargo artifact messages for every tested profile.
+- Build metadata has two independent checks. With no source edits,
+  a repeated build should be fresh and a new commit on the same
+  branch should change About. Test linked worktrees separately
+  because their HEAD file lives in the per-worktree Git directory.
+- Resize across the docking threshold with a browser dialog open.
+  Compare its painted controls with Tab and Enter targets, then check
+  the underlying editor after Escape or an Inspector shortcut.
+- When sharing navigation fixtures keep generation, URL and response
+  bytes at the call site, especially for a stale reply. Check enclosing
+  test names independently of any local mock methods.
+- When a dialog can gain or lose actions, test keyboard focus
+  before and after resizing across a one-pixel threshold. Press
+  Enter both with and without an intervening paint. In a disposable
+  profile, verify the actual store as well as the focus indicator.
+- At the first width that shows optional controls, check both the
+  longest label and the panel margin. For fractional scaling,
+  verify which logical side of a breakpoint the physical size
+  actually reaches after rounding.
+- Exercise list updates during a pointer press and between
+  consecutive Enter events. Check which entry was removed and
+  which URL was loaded. Include inactive lists reopened with
+  keyboard input queued before the next frame.
+- For tab startup measurements, check Cargo artifact profiles
+  and compare launch to visible content separately from opening
+  another blank tab. Include the default face, its bold sibling
+  and a page with a downloaded font. Alternate trial order on
+  each CPU and compare requests, native pixels and CDP views.
+- Verify a selection change with and without a paint between
+  focus commands. A range retained until paint can make the
+  same edit depend on whether the host requested a screenshot.
+- Test focus after dismissing a dialog by moving its selection,
+  pressing Escape, then activating the prior panel choice. A stable
+  text value alone does not check where the next Enter goes.
+- For cross-tab saves, verify the file contents, permissions
+  and status row independently. Delay one response until the
+  other finishes. A valid file in the destination directory
+  does not prove the history entry has its own path, and fixing
+  ID reuse alone can expose a missing pending entry.
+- Exercise text keys with fullwidth punctuation and supplementary
+  scalars. U+FF08, U+FF09 and U+FF0D share numbers with X11
+  Backspace, Tab and Return. Check submitted values as well as
+  displayed glyphs and distinguish an explicit empty text field.
+- Check an X11 layout change with the browser still open. Use a
+  fresh private Xvfb, send the same keycode before and after,
+  and wait for the first key's effect before updating the map.
+- Keep a download response pending while opening another tab.
+  Exercise both HTTP failure and success. A file save callback
+  cannot deliver the error for a response that had no file.
+  Fill the queue with a mix of pending fetches and ready bodies.
+- When counting text work, include a long offscreen run with many
+  hits. Measure copies before viewport clipping as well as visible
+  pixels. Test the copy result with the same UTF-8 ranges.
+- Check the downloads dialog while a real request is pending.
+  Clear the list from one tab, finish the request, then verify
+  both tabs and the saved file. A new button must not take the
+  next Enter from Close.
+- For a dialog advertised as a keyboard toggle, verify that the
+  second press returns input to the page. Keep a different
+  dialog's shortcut from closing or replacing the active one.
+- When indexing lowercased characters, keep each original
+  character boundary. A search for just the combining dot in
+  the lowercase expansion of İ must not select half a scalar.
+  Include repeated prefixes and the match cap in comparisons.
+- Compare keyboard word movement and double-click separately.
+  Hyphens join a clicked word but separate keyboard stops. Exercise
+  whitespace, the end of a line, and invalid UTF-8 byte positions.
+- Run the same page selection and Find commands with and
+  without a paint after navigation. Compare the submitted
+  clipboard text as well as the highlight and scroll position.
+  A keyboard event can arrive before the next desktop paint.
+- Compare Ctrl+S output bytes with complete decoded source at
+  the preview and retention limits. Include a multibyte scalar
+  across the preview boundary. Verify a refused save while a
+  previous success message would still be visible.
+- When sharing successful DOM checks, compare the exact output
+  selector and navigation target alongside the raw source. The
+  bound callback writes to a separate element.
+- Test Inspector target rectangles at the minimum dragged width.
+  At 320 logical pixels a tab can overlap the dock button even
+  when its text fits. Check labels with the same font and size
+  used to paint each row. Keep live frame timings out of static
+  pixel comparisons.
+- Preserve the first global property admission as well as the final
+  padding in budget checks. Verify which phase each caller rejects.
+- Keep the executable path and Cargo profile with Playwright results.
+  An installed package, a local release and a debug build can have
+  different outcomes on the same fixture under the same CPU limit.
+- A CDP screenshot can come from an inactive tab. To test tab
+  activation, also compare native pixels and title against the
+  requested page and check which window received input focus.
+- An HTTP fixture can loop at EOF with a read timeout set.
+  Bound accept separately. Require the full terminator and
+  fail immediately on a zero-byte read before it arrives.
+- Test both the standard and prefixed property spellings against
+  pixel expectations. A property can have an alias mapping while
+  an earlier name check still skips it. Use a source with a
+  different natural size to expose ignored sizing and position.
+- Test keyword checks with a non-ASCII variable name as well as
+  the keyword itself. An unrelated priority or function check
+  can place its byte offset inside a valid UTF-8 character.
+- A fresh tab has no previous Back or Forward entries even when
+  the saved History list persists. Check the browser's actual
+  per-URL visit counts after a restart to tell the two apart.
+- A timeout can end a process before its interpreter starts.
+  Check the actual leader handle and require a real child PID
+  when testing descendant cleanup. Keep production timers intact.
+- Opening a tab can be declined without a native error. Keep
+  the saved URL until workspace admission succeeds. Test both
+  a full workspace and the next retry after closing a blank tab.
+- Check session restore at capacity, after a partial restore
+  and again after freeing slots. Verify both the URLs opened
+  and the previous-session list shown in each window.
+- A loading tab may still display its last document. Test the
+  saved session both before and after cancellation. Clearing
+  data in between can reveal a spurious write on Escape.
+- A profile writer can encounter a different file than the one
+  seen at startup. Test a replacement after launch and recheck
+  the current contents under the writer lock before publishing.
+- Check the actual arguments from the running browser when
+  testing an update. It chooses the tabs even when the new
+  executable already understands local pages.
+- A file collision is retryable only when creating a numbered
+  download. Test a short write separately and require the partial
+  file to disappear without changing the existing download.
+- When sharing immutable faces, also test the next tab after
+  removing temporary font copies and after closing every page.
+  Compare local and downloaded text with a cold cache in each tab.
+- Check a coalesced storage write at each affected point in
+  replay. An update that fits the current map may cross an
+  earlier removal or depend on space released later. Verify the
+  original page, host replay and the next page.
+- For a keyboard reopen test, wait for the native title as well
+  as the tab count. A new blank tab and a restored page both
+  increase the count by one.
+- Check a selected search engine against the parsed form
+  action and field name as well as the label. An already
+  open page and an open address suggestion can lag behind
+  the saved preference even when a fresh page looks right.
+- A title can become blank after filtering controls or taking the
+  display prefix. Check the final title before falling back and
+  cover a real title whose text happens to equal the URL.
+- Runtime-only cost comparisons can apply to a rejected call.
+  Retain separate clean-report checks where admission must
+  succeed. Count a child test repeat apart from its parent.
+- Round-trip titles with an empty name and a URL longer than
+  the display limit. Check both the label and the full saved
+  destination before and after reload.
+- Grouped worker timeouts need both parent polling gaps and
+  child progress. Keep diagnostic failure separate from the
+  deadline and verify reaping with a stalled local fixture.
+- Check Find and Select All when changing the way a long
+  address is displayed. Sparkle's ellipsis shortens the text
+  runs that both commands use. Clipping alone preserves the
+  full text of a partially visible run.
+- At a narrow viewport, check both the original input box
+  and its visible hit region. A field can extend past the
+  right edge while its clipped hit region still fits.
+- To check a cross-tab history clear, leave the suggestion
+  list visible in the first tab and compare its rows with the
+  same input typed afresh. A cleared profile file or updated
+  document alone cannot verify the native menu.
+- For native input at fractional scale, click the first and
+  last painted pixels of the control as well as its center.
+  At 125%, logical row 129 starts at device pixel 161.
+  Dividing that pixel by 1.25 and rounding down selects
+  the preceding row.
+- For a column baseline test, vary direction independently
+  of column order and wrapping. In horizontal writing modes
+  the synthesized baseline stays on the left border when
+  cross-start moves to the right. Measure offsets from the
+  containing block and probe link hits after relative
+  positioning.
+- For clearance checks, compare the collapsed border edge
+  with the float bottom on the requested side. Probe both
+  the clearing block and the next sibling at exact contact
+  and one pixel beyond. Give negative offsets room inside
+  the clipping edge when comparing painted boxes with DOM
+  geometry.
+- For sharp box shadows, count the subsamples inside both
+  the shape and its mask at the same coordinates. Multiplying
+  separately averaged coverages can leave a fringe along
+  coincident edges. Check pixels where the outer shadow
+  extends beyond a link and verify a click there stays put.
+- When a forced break ends an inline, compare the following
+  sibling as well as the text. A hidden descendant, an empty
+  inline, a static-position placeholder and collapsed spaces
+  can all leave a similar token sequence. Include those
+  cases inside a second span and check both directions.
+
+- Compare CSSOM geometry with the unclipped borders from
+  `styled_layout::compute_boxes`. Use `Frame::boxes` for
+  Inspector coverage, which clips to ancestor overflow.
+  Negative margins make these disagree even when the
+  layout is correct. Include a display fallback such as
+  flow-root in both paths. The DOM measurement can retain
+  geometry even when the painted frame has a diagnostic.

@@ -3,21 +3,11 @@
 //! https://262.ecma-international.org/5.1/ . Resource bounds are project policy.
 //! No test increases Rust's thread-stack size.
 
-use mg_butane::runtime::{Host, Runtime, Value};
-use std::{sync::mpsc, time::Duration};
+mod support;
 
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("Unexpected host read: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("Unexpected host write: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("Unexpected host call: {name}");
-    }
-}
+use mg_butane::runtime::{Runtime, Value};
+use std::{sync::mpsc, time::Duration};
+use support::NoIo;
 
 fn grouped(expression: &str, depth: usize) -> String {
     format!("{}{expression}{}", "(".repeat(depth), ")".repeat(depth))

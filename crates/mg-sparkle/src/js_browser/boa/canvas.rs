@@ -8,9 +8,11 @@ use modern::boa_engine::object::{
     builtins::{JsArray, JsArrayBuffer, JsTypedArray, JsUint8Array},
 };
 
-pub(super) const CANVAS_GET_CONTEXT: &str = "host.canvas.getContext";
-pub(super) const CANVAS_TO_DATA_URL: &str = "host.canvas.toDataURL";
-pub(super) const CANVAS_TO_BLOB: &str = "host.canvas.toBlob";
+host_methods! {
+    CANVAS_GET_CONTEXT = "host.canvas.getContext": 1,
+    CANVAS_TO_DATA_URL = "host.canvas.toDataURL": 0,
+    CANVAS_TO_BLOB = "host.canvas.toBlob": 1,
+}
 
 const DEFAULT_WIDTH: u32 = 300;
 const DEFAULT_HEIGHT: u32 = 150;
@@ -2285,15 +2287,6 @@ pub(super) fn install_globals(context: &mut Context) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        CANVAS_GET_CONTEXT => Some(("getContext", 1)),
-        CANVAS_TO_DATA_URL => Some(("toDataURL", 0)),
-        CANVAS_TO_BLOB => Some(("toBlob", 1)),
-        _ => None,
-    }
-}
-
 fn receiver_canvas_node(this: &JsValue, context: &mut Context) -> JsResult<usize> {
     let Some(obj) = this.as_object() else {
         return Err(failure(
@@ -2498,17 +2491,31 @@ fn finite_arg(args: &[JsValue], idx: usize, context: &mut Context) -> JsResult<O
     Ok(v.is_finite().then_some(v))
 }
 
-fn require_finite_arg(args: &[JsValue], idx: usize, context: &mut Context) -> JsResult<f64> {
-    let v = args
-        .get(idx)
-        .unwrap_or(&JsValue::undefined())
-        .to_number(context)?;
-    if !v.is_finite() {
-        return Err(JsNativeError::typ()
-            .with_message("Non-finite floating-point value is not allowed")
-            .into());
+// Drawing ignores non-finite coordinates, but later conversions may still
+// run JavaScript or throw. Finish every ToNumber in order before ignoring it.
+fn finite_args<const N: usize>(
+    args: &[JsValue],
+    start: usize,
+    ctx: &mut Context,
+) -> JsResult<Option<[f64; N]>> {
+    let mut values = [0.0; N];
+    let mut valid = true;
+    for (i, slot) in values.iter_mut().enumerate() {
+        if let Some(value) = finite_arg(args, start + i, ctx)? {
+            *slot = value;
+        } else {
+            valid = false;
+        }
     }
-    Ok(v)
+    Ok(valid.then_some(values))
+}
+
+fn require_finite_arg(args: &[JsValue], idx: usize, context: &mut Context) -> JsResult<f64> {
+    finite_arg(args, idx, context)?.ok_or_else(|| {
+        JsNativeError::typ()
+            .with_message("Non-finite floating-point value is not allowed")
+            .into()
+    })
 }
 
 fn build_gradient_object(grad_id: usize, context: &mut Context) -> JsResult<JsObject> {
@@ -2959,7 +2966,7 @@ fn ctx_restore(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult
 fn ctx_scale(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    if let (Some(sx), Some(sy)) = (finite_arg(args, 0, ctx)?, finite_arg(args, 1, ctx)?)
+    if let Some([sx, sy]) = finite_args(args, 0, ctx)?
         && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
     {
         surf.state.transform = mul_matrix(&surf.state.transform, &[sx, 0.0, 0.0, sy, 0.0, 0.0]);
@@ -2982,7 +2989,7 @@ fn ctx_rotate(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<J
 fn ctx_translate(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    if let (Some(tx), Some(ty)) = (finite_arg(args, 0, ctx)?, finite_arg(args, 1, ctx)?)
+    if let Some([tx, ty]) = finite_args(args, 0, ctx)?
         && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
     {
         surf.state.transform = mul_matrix(&surf.state.transform, &[1.0, 0.0, 0.0, 1.0, tx, ty]);
@@ -2993,14 +3000,8 @@ fn ctx_translate(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResul
 fn ctx_transform(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-        finite_arg(args, 4, ctx)?,
-        finite_arg(args, 5, ctx)?,
-    ) && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
+    if let Some([a, b, c, d, e, f]) = finite_args(args, 0, ctx)?
+        && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
     {
         surf.state.transform = mul_matrix(&surf.state.transform, &[a, b, c, d, e, f]);
     }
@@ -3044,14 +3045,8 @@ fn ctx_set_transform(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsR
         }
         return Ok(JsValue::undefined());
     }
-    if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-        finite_arg(args, 4, ctx)?,
-        finite_arg(args, 5, ctx)?,
-    ) && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
+    if let Some([a, b, c, d, e, f]) = finite_args(args, 0, ctx)?
+        && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
     {
         surf.state.transform = [a, b, c, d, e, f];
     }
@@ -3111,12 +3106,7 @@ fn rect_quad_points(m: &[f64; 6], x: f64, y: f64, w: f64, h: f64) -> Vec<(f64, f
 fn ctx_clear_rect(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    let (Some(x), Some(y), Some(w), Some(h)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-    ) else {
+    let Some([x, y, w, h]) = finite_args(args, 0, ctx)? else {
         return Ok(JsValue::undefined());
     };
     if w == 0.0 || h == 0.0 {
@@ -3171,12 +3161,7 @@ fn ctx_clear_rect(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
 fn ctx_fill_rect(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    let (Some(x), Some(y), Some(w), Some(h)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-    ) else {
+    let Some([x, y, w, h]) = finite_args(args, 0, ctx)? else {
         return Ok(JsValue::undefined());
     };
     if w == 0.0 || h == 0.0 {
@@ -3208,12 +3193,7 @@ fn ctx_fill_rect(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResul
 fn ctx_stroke_rect(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    let (Some(x), Some(y), Some(w), Some(h)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-    ) else {
+    let Some([x, y, w, h]) = finite_args(args, 0, ctx)? else {
         return Ok(JsValue::undefined());
     };
     if w == 0.0 && h == 0.0 {
@@ -3283,7 +3263,7 @@ fn ctx_close_path(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsRes
 fn ctx_move_to(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    if let (Some(x), Some(y)) = (finite_arg(args, 0, ctx)?, finite_arg(args, 1, ctx)?)
+    if let Some([x, y]) = finite_args(args, 0, ctx)?
         && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
         && surf.subpaths.len() < MAX_SUBPATHS
     {
@@ -3299,7 +3279,7 @@ fn ctx_move_to(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<
 fn ctx_line_to(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    if let (Some(x), Some(y)) = (finite_arg(args, 0, ctx)?, finite_arg(args, 1, ctx)?)
+    if let Some([x, y]) = finite_args(args, 0, ctx)?
         && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
     {
         let pt = apply_matrix(&surf.state.transform, x, y);
@@ -3311,12 +3291,8 @@ fn ctx_line_to(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<
 fn ctx_rect(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    if let (Some(x), Some(y), Some(w), Some(h)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-    ) && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
+    if let Some([x, y, w, h]) = finite_args(args, 0, ctx)?
+        && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
         && surf.subpaths.len() < MAX_SUBPATHS
     {
         let pts = rect_quad_points(&surf.state.transform, x, y, w, h);
@@ -3397,12 +3373,7 @@ fn parse_round_rect_radii(arg: Option<&JsValue>, ctx: &mut Context) -> JsResult<
 fn ctx_round_rect(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    let (Some(x), Some(y), Some(w), Some(h)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-    ) else {
+    let Some([x, y, w, h]) = finite_args(args, 0, ctx)? else {
         return Ok(JsValue::undefined());
     };
     let mut radii = parse_round_rect_radii(args.get(4), ctx)?;
@@ -3482,13 +3453,7 @@ fn ctx_round_rect(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
 fn ctx_arc(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    let (Some(x), Some(y), Some(radius), Some(start_angle), Some(end_angle)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-        finite_arg(args, 4, ctx)?,
-    ) else {
+    let Some([x, y, radius, start_angle, end_angle]) = finite_args(args, 0, ctx)? else {
         return Ok(JsValue::undefined());
     };
     let ccw = args.get(5).is_some_and(JsValue::to_boolean);
@@ -3508,15 +3473,7 @@ fn ctx_arc(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsVa
 fn ctx_ellipse(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    let (Some(x), Some(y), Some(rx), Some(ry), Some(rot), Some(sa), Some(ea)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-        finite_arg(args, 4, ctx)?,
-        finite_arg(args, 5, ctx)?,
-        finite_arg(args, 6, ctx)?,
-    ) else {
+    let Some([x, y, rx, ry, rot, sa, ea]) = finite_args(args, 0, ctx)? else {
         return Ok(JsValue::undefined());
     };
     let ccw = args.get(7).is_some_and(JsValue::to_boolean);
@@ -3536,13 +3493,7 @@ fn ctx_ellipse(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<
 fn ctx_arc_to(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    let (Some(x1), Some(y1), Some(x2), Some(y2), Some(radius)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-        finite_arg(args, 4, ctx)?,
-    ) else {
+    let Some([x1, y1, x2, y2, radius]) = finite_args(args, 0, ctx)? else {
         return Ok(JsValue::undefined());
     };
     if radius < 0.0 {
@@ -3605,12 +3556,8 @@ fn ctx_quadratic_curve_to(
 ) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    if let (Some(cpx), Some(cpy), Some(x), Some(y)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-    ) && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
+    if let Some([cpx, cpy, x, y]) = finite_args(args, 0, ctx)?
+        && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
     {
         let m = surf.state.transform;
         let cp = apply_matrix(&m, cpx, cpy);
@@ -3626,14 +3573,8 @@ fn ctx_quadratic_curve_to(
 fn ctx_bezier_curve_to(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    if let (Some(cp1x), Some(cp1y), Some(cp2x), Some(cp2y), Some(x), Some(y)) = (
-        finite_arg(args, 0, ctx)?,
-        finite_arg(args, 1, ctx)?,
-        finite_arg(args, 2, ctx)?,
-        finite_arg(args, 3, ctx)?,
-        finite_arg(args, 4, ctx)?,
-        finite_arg(args, 5, ctx)?,
-    ) && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
+    if let Some([cp1x, cp1y, cp2x, cp2y, x, y]) = finite_args(args, 0, ctx)?
+        && let Some(surf) = state(ctx).borrow_mut().canvas.surfaces.get_mut(&nid)
     {
         let m = surf.state.transform;
         let c1 = apply_matrix(&m, cp1x, cp1y);
@@ -3764,7 +3705,7 @@ fn ctx_clip(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsV
 fn ctx_is_point_in_path(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
-    let (Some(x), Some(y)) = (finite_arg(args, 0, ctx)?, finite_arg(args, 1, ctx)?) else {
+    let Some([x, y]) = finite_args(args, 0, ctx)? else {
         return Ok(false.into());
     };
     let even_odd = parse_fill_rule_arg(args.get(2), ctx)?;
@@ -3821,39 +3762,24 @@ fn ctx_get_line_dash(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> Js
 // --- Text, Gradients, ImageData, & drawImage ---
 
 fn ctx_fill_text(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    modern::check_context(ctx)?;
-    let nid = ctx_node_id(this, ctx)?;
-    let text = utf8(args.first().unwrap_or(&JsValue::undefined()), ctx)?;
-    modern::check_context(ctx)?;
-    let (Some(x), Some(y)) = (finite_arg(args, 1, ctx)?, finite_arg(args, 2, ctx)?) else {
-        return Ok(JsValue::undefined());
-    };
-    let max_width = if let Some(a3) = args.get(3)
-        && !a3.is_undefined()
-    {
-        Some(a3.to_number(ctx)?)
-    } else {
-        None
-    };
-    let shared = state(ctx);
-    let mut data = shared.borrow_mut();
-    let CanvasStore {
-        surfaces,
-        gradients,
-        ..
-    } = &mut data.canvas;
-    if let Some(surf) = surfaces.get_mut(&nid) {
-        draw_text_bitmap(surf, gradients, &text, x, y, max_width, false);
-    }
-    Ok(JsValue::undefined())
+    ctx_draw_text(this, args, ctx, false)
 }
 
 fn ctx_stroke_text(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    ctx_draw_text(this, args, ctx, true)
+}
+
+fn ctx_draw_text(
+    this: &JsValue,
+    args: &[JsValue],
+    ctx: &mut Context,
+    stroke: bool,
+) -> JsResult<JsValue> {
     modern::check_context(ctx)?;
     let nid = ctx_node_id(this, ctx)?;
     let text = utf8(args.first().unwrap_or(&JsValue::undefined()), ctx)?;
     modern::check_context(ctx)?;
-    let (Some(x), Some(y)) = (finite_arg(args, 1, ctx)?, finite_arg(args, 2, ctx)?) else {
+    let Some([x, y]) = finite_args(args, 1, ctx)? else {
         return Ok(JsValue::undefined());
     };
     let max_width = if let Some(a3) = args.get(3)
@@ -3871,7 +3797,7 @@ fn ctx_stroke_text(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsRes
         ..
     } = &mut data.canvas;
     if let Some(surf) = surfaces.get_mut(&nid) {
-        draw_text_bitmap(surf, gradients, &text, x, y, max_width, true);
+        draw_text_bitmap(surf, gradients, &text, x, y, max_width, stroke);
     }
     Ok(JsValue::undefined())
 }
@@ -4252,8 +4178,7 @@ fn ctx_draw_image(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
     };
     let (mut sx, mut sy, mut sw, mut sh, mut dx, mut dy, mut dw, mut dh) = match args.len() {
         3 => {
-            let (Some(dx), Some(dy)) = (finite_arg(args, 1, ctx)?, finite_arg(args, 2, ctx)?)
-            else {
+            let Some([dx, dy]) = finite_args(args, 1, ctx)? else {
                 return Ok(JsValue::undefined());
             };
             (
@@ -4268,27 +4193,13 @@ fn ctx_draw_image(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
             )
         }
         5 => {
-            let (Some(dx), Some(dy), Some(dw), Some(dh)) = (
-                finite_arg(args, 1, ctx)?,
-                finite_arg(args, 2, ctx)?,
-                finite_arg(args, 3, ctx)?,
-                finite_arg(args, 4, ctx)?,
-            ) else {
+            let Some([dx, dy, dw, dh]) = finite_args(args, 1, ctx)? else {
                 return Ok(JsValue::undefined());
             };
             (0.0, 0.0, src_lw as f64, src_lh as f64, dx, dy, dw, dh)
         }
         _ => {
-            let (Some(sx), Some(sy), Some(sw), Some(sh), Some(dx), Some(dy), Some(dw), Some(dh)) = (
-                finite_arg(args, 1, ctx)?,
-                finite_arg(args, 2, ctx)?,
-                finite_arg(args, 3, ctx)?,
-                finite_arg(args, 4, ctx)?,
-                finite_arg(args, 5, ctx)?,
-                finite_arg(args, 6, ctx)?,
-                finite_arg(args, 7, ctx)?,
-                finite_arg(args, 8, ctx)?,
-            ) else {
+            let Some([sx, sy, sw, sh, dx, dy, dw, dh]) = finite_args(args, 1, ctx)? else {
                 return Ok(JsValue::undefined());
             };
             (sx, sy, sw, sh, dx, dy, dw, dh)

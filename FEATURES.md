@@ -27,6 +27,10 @@ Signed-out desktop visual and JavaScript UI parity across modern large-bundle we
 - [x] Default `boa-page-process-v1` limits, WPT static reftests (`558 PASS / 391 FAIL / 62 UNSUPPORTED` of `1,011`), and WPT Window (`16/16` files, `79/79` subtests) pass unchanged.
 - [x] Component boundary, dependency guard, license inventory, no-chrome embedding, workspace/JSPLAN, `< 8 MiB` packaged archive, versioned release, and public installer/updater checks pass.
 
+The [alpha icon check](docs/SITE_COMPATIBILITY.md#alpha-icon-masks)
+compares standard and WebKit mask declarations in both stylesheets
+and inline styles. The original v0.9.34 test used WebKit names only.
+
 ## F-033 : CSS visual parity, responsive Grid, HTML5 Canvas 2D, ES modules & desktop session UX
 
 Stability: stable
@@ -45,6 +49,17 @@ Pure-Rust CSS visual/grid/sizing parity, HTML5 `<canvas>` 2D graphics, browser-h
 - [x] HTML5 `<canvas>` 2D rasterization/PNG export/DOM projection, browser-hosted `<script type="module">`, `MutationObserver`/`ResizeObserver`/`IntersectionObserver`, `CustomElementRegistry`, `@font-face` `unicode-range` filtering, and large-page CDP utility worlds pass unit, isolated worker, and Playwright real-site suites (`canvas`, `esm`, `observers_wc`, `news.google.com`, `developer.mozilla.org`, `www.npr.org`).
 - [x] Independent per-tab page zoom, persistent `0o600` `localStorage`, and tab session snapshot/restore pass unit and desktop UX tests while preserving all frozen standalone `boa_pages`, `external_scripts`, and `boa_worker` assertions.
 - [x] Component boundary, no-chrome embedding, workspace/JSPLAN, both WPT score lanes, `< 8 MiB` packaged archive, versioned release, and public installer/updater checks pass.
+
+The [desktop session restore](docs/RUNNING.md#restoring-a-saved-session)
+keeps unplaced addresses available for retry in the running browser
+when all 16 tab slots are full. While a navigation is pending,
+the saved session keeps the displayed page in its tab position.
+Automatic session and local storage writes preserve files rejected
+by the corresponding [profile readers](docs/RUNNING.md#choosing-a-profile-directory).
+
+The [text overflow regression](docs/SITE_COMPATIBILITY.md#text-overflow)
+covers Unicode custom property names and quoted markers in inline
+styles and stylesheet rules.
 
 ## F-032 : Real-site compatibility, HTTP decompression & cross-origin/@import CSS
 
@@ -116,6 +131,13 @@ per-origin `localStorage`, per-tab `sessionStorage`, `HttpOnly`-isolated
 and parent-brokered same-origin `fetch()` and `XMLHttpRequest`. See
 [docs/RELEASE-v0.9.28.md](docs/RELEASE-v0.9.28.md).
 
+Block form controls use their own line in ordinary flow. Replaced
+blocks including canvas and SVG account for nearby floats and
+automatic side margins. Radio buttons and checkboxes default to
+border-box sizing and retain a checked mark in smaller controls.
+The `block_control` tests check activation, scaled paint, live
+changes to display and box sizing, placement and hit rectangles.
+
 ### Test criteria
 
 - [x] Standalone and form-associated controls (`checkbox`, `radio`, `<select>`, `<button>`, `<textarea>`, `<label>`, `<details>`, `<dialog>`) and `<div onclick>` pass layout, rendering, hit-test, and activation suites (`m2_dom_platform`).
@@ -175,14 +197,20 @@ autocomplete dropdown (`Up`/`Down`/`Enter`/click across bookmarks, history, and
 `chrome://bookmarks`, `chrome://downloads`, `chrome://settings`, and
 `chrome://version` pages; Find in Page (`Ctrl+F` / `F3` / `Shift+F3`) with live
 match counter, active/inactive highlights, and scroll-into-view; persistent
-user-local `$XDG_CONFIG_HOME/mgbrowser/history.json` (`O_NOFOLLOW`, `0o600`,
-advisory `flock`, 512 entries, `Ctrl+H`) and Clear Browsing Data
-(`Ctrl+Shift+Delete`); pure-Rust file downloads (`Content-Disposition:
-attachment`, `<a download>`, `Save link as...`, `Ctrl+S` Save Page, `Ctrl+J`,
+user-local `history.json` in the [selected profile](docs/RUNNING.md#choosing-a-profile-directory)
+or the default configuration directory (`O_NOFOLLOW`, `0o600`,
+advisory `flock`, up to 512 distinct URLs, newest first, within 2 MiB
+of serialized [history](docs/RUNNING.md#browsing-history), `Ctrl+H`,
+prior titles retained on untitled revisits) and Clear Browsing Data
+([`Ctrl+Shift+Delete`](docs/RUNNING.md#clearing-saved-browsing-data)
+with per-store failure reporting), pure-Rust file downloads (`Content-Disposition:
+attachment`, `<a download>`, `Save link as...`, [`Ctrl+S` Save Page](docs/RUNNING.md#downloads-in-multiple-tabs), `Ctrl+J`,
 `~/Downloads` with `create_new(true)` + `(1)` collision numbering up to `8 MiB`);
 toggleable Bookmarks Bar (`Ctrl+Shift+B`); Hard Reload (`Ctrl+Shift+R`), Stop
 Loading (`Escape` / toolbar `×`), `Ctrl+U` View Page Source, `Ctrl+Shift+T`
-Reopen Closed Tab, `Ctrl+N` New Window, `Ctrl+Shift+W` Close Window, `Ctrl+1..9`
+[Reopen Closed Tab](docs/RUNNING.md#reopening-a-closed-tab)
+(retained on a tab limit and reset on clear), `Ctrl+N` New Window,
+`Ctrl+Shift+W` Close Window, `Ctrl+1..9`
 tab switching, middle-click background link open & tab close, tab-strip
 right-click context menu, mouse buttons 8/9 Back/Forward, and `F11` fullscreen.
 See [docs/RELEASE-v0.9.26.md](docs/RELEASE-v0.9.26.md).
@@ -210,7 +238,9 @@ root child window, paired with mouse drag/double-click text selection, keyboard
 range editing, context-menu clipboard actions, and middle-click `PRIMARY` paste
 across DevTools Console logs/errors/REPL, all six DevTools panels and inputs, the
 Address bar, HTML `<input>` controls (blocking `Cut`/`Copy`/`PRIMARY` export on
-`<input type="password">`), and read-only web page prose. Plain text up to 256 KiB;
+`<input type="password">`), and read-only web page prose.
+The native host [orders local pastes and checks the destination of delayed replies](docs/RUNNING.md#clipboard-timing).
+Plain text up to 256 KiB;
 JavaScript `navigator.clipboard` / `ClipboardEvent` and rich MIME formats are not
 claimed. See [docs/RELEASE-v0.9.25.md](docs/RELEASE-v0.9.25.md).
 
@@ -479,7 +509,7 @@ both unchanged score lanes, required exact-source CI/hosting, normal publication
 public install/reinstall, actual v0.9.19 update/no-op, thirteen existing native
 helpers, eight layout proofs and both frozen public-worker suites pass; see the
 [public closeout](memory/logs/2026-10-25.md#v0920-public-release-closeout).
-Promise awaiting, utility worlds and every full-client criterion stay open.
+That initial foundation preceded the later v0.9.29 client support.
 
 ## F-023 : Detachable tabs and left/right page groups
 
@@ -519,10 +549,17 @@ F-004 painted DOM/input, F-005 CSS, F-013 optional chrome, F-017/F-018 appearanc
 
 ### Properties
 
-Right-click Inspect element and keyboard toggle open a bounded read-only native
-Elements/Diagnostics overlay. Retain real source/error details and explicit
-truncation. This is not Chrome DevTools, a JS debugger/evaluator or a full CSS audit.
-See docs/INSPECTOR.md for controls, diagnostic scope and native acceptance.
+Right-click Inspect element and keyboard shortcuts open native DevTools.
+Elements supports inline style edits and shares the workspace with Console,
+Sources, Network, Performance and Application. Retain source details, diagnostics
+and explicit truncation. Dialogs take keyboard and wheel input away
+from the panel beneath them. Keep the Inspector's keyboard selection
+when a dialog or context menu is dismissed. Suppress the editor caret
+and toolbar focus outline while the covering surface takes input.
+Keep the Application tab separate from the dock button and the
+Resources control separate from Clear Cookies at minimum dock width.
+See [Inspector](docs/INSPECTOR.md) for diagnostic scope and native acceptance,
+and [desktop controls](docs/RUNNING.md) for dialog and picker focus.
 
 ### Test criteria
 
@@ -628,7 +665,9 @@ hamburger menu. The redundant title row is removed; native window titles remain.
 The menu opens the same warning panel. Restart requires an explicit user action,
 launches the installation path rather than the running inode, then shuts down
 the old browser and workers. A spawn failure retains the old window for retry.
-The loaded URL and launch preferences carry over; session state does not.
+Loaded web URLs and launch preferences carry over. Built-in pages reopen
+locally and blank tabs stay blank. Restart resets each tab's Back and
+Forward lists while keeping saved visits in History.
 An already-installed newer version is recognized before querying GitHub.
 See docs/UPDATES.md. No engine or whole-browser sandbox changes.
 
@@ -785,6 +824,17 @@ See [the process-v1 profile](docs/BOA.md) and the preserved
 [initial results](docs/jsplan/RESULTS.md). Full cooperative resource control,
 JSPLAN exit gates, JIT, full Test262 and browser framework compatibility remain
 open. Exact release and public-installer receipts belong in the dated work log.
+
+The [retained interaction tests](docs/PAGE_SESSIONS.md) run the same
+click and submit cases in separate original and Boa engines. A target
+capture listener can stop the next group of listeners without canceling
+the default action. The `target_capture_stop` tests also check modern
+synthetic events with and without bubbling, including redispatch.
+
+Boa scopes passive listener cancellation to the individual event.
+The `passive_listener_scope` tests cover nested events, link defaults,
+listener exceptions and local dispatch on an AbortSignal and an
+XMLHttpRequest without network access.
 
 ### Test Criteria
 
@@ -1179,6 +1229,15 @@ MVP scope and Rust dependency boundary; initial versioned fixtures.
 
 Our Rust HTML/DOM/style/layout/paint pipeline draws a local heading, paragraph, and link in both a desktop window and headless output.
 
+The bounded HTML parser places earlier document content under a late
+top-level body without changing existing node IDs. Later body start
+tags can add missing attributes. A body end tag leaves open descendants
+in place. Template contents cannot change the outer body's attributes.
+At the nesting limit the parser keeps the readable prefix in place.
+Fragment and XML paths retain their own rules. The `late_body` tests
+cover parent links, projection, hidden text, layout and live style edits.
+Full HTML tree construction remains open.
+
 ### Test Criteria
 
 - [ ] DOM and layout snapshots match required vertical-slice fixtures.
@@ -1251,7 +1310,281 @@ F-003.
 
 The documented static MVP HTML/CSS subset supports cascade/inheritance, block and inline flow, wrapped UTF-8 text, box styling and PNG images.
 
-Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
+The standard resource loader reserves up to 16 candidates for active
+document images before CSS decorations. After stylesheets it tries
+those images in tree order, followed by fonts, stylesheet images
+and remaining document sources and inline styles. A URL
+shared with a font still follows the font policy. The `document_images`
+tests cover the request and byte caps, data and duplicate references,
+cancellation and the unchanged interactive order.
+
+An empty inline SVG `image` without `href` or `xlink:href` has
+no resource to render. The renderer checks its parent, attributes
+and node budget, omits the element and preserves adjacent shapes.
+HTML `src` does not trigger a request. Referenced images retain the
+unsupported-image fallback. See the `inline_svg_image` tests.
+
+Responsive image selection recognizes WebP in `picture`, `srcset`
+and URLs that request the format. The standard loader accepts
+WebP bytes served as `image/webp`, `application/binary` or
+`application/octet-stream`. Its existing image and transfer limits
+still apply. The `responsive_webp` tests cover source order, media
+and density selection, byte accounting and rejected responses.
+
+An in-flow block image ends the current line. Its border box takes
+horizontal auto margins and the containing block's direction into
+account, even inside an inline link. A float can move the image
+sideways or down while percentages still use the full containing
+width. The block image tests in `visual_parity` and `m2_dom_platform`
+cover adjacent margins, overflow, scale, link targets and live
+display changes. Other replaced elements retain their existing rules.
+
+An `img` with a border radius clips its pixels at the rounded
+content edge, including when overflow is visible. Border and
+padding widths reduce the inner radius. The `rounded_image`
+tests exercise scroll, display scaling, transforms and sticky
+repositioning. The rectangular hit regions remain unchanged.
+
+In a flex row or column, a naturally proportioned image with an
+automatic cross size can derive its main-axis minimum from pixel
+limits on the opposite dimension. Borders and padding count once.
+The main size and maximum can cap the automatic minimum. A flex
+basis still controls the starting size. The `flex_image_minimum`
+tests cover shrinkage, free space, stretch, scrollable overflow
+and live canvas geometry. Percentage constraints and explicit
+aspect ratios retain their prior sizing paths.
+
+A direct inline SVG in a flex row can have only a `viewBox` for
+sizing. With automatic width and height and a definite row width,
+it takes the available content width after margins, border and
+padding. It can shrink beside a sibling. The `flex_inline_svg`
+tests check wrapping, explicit dimensions, minimums, live edits
+and the distinct treatment of SVG resources loaded by `img`.
+Explicit CSS ratios and constrained cross sizes remain separate.
+
+HTML pages with a short or legacy-compat HTML doctype get the same default
+styles in paint and live script geometry, even without author CSS. Native
+edits and worker projections retain the page's layout mode. Opening a
+`details` element with scripting disabled preserves visible `noscript`
+content. Tests in `visual_parity`, `m2_dom_platform` and `m2_platform_session`
+cover pixels, hit targets, computed display, repeated clicks and readable
+fallback. Plain fragments without style or resource input retain their
+previous flow. Full HTML document-mode selection remains open.
+
+The current source accepts explicit `writing-mode: horizontal-tb` in stylesheets,
+inline styles and CSSOM. Computed styles expose the inherited mode. Vertical
+writing still uses horizontal layout with a diagnostic at each visible change
+of mode. Both `CSS.supports` and `@supports` reject vertical keywords so pages
+can use their horizontal fallbacks. The writing-mode tests
+in `visual_parity`, `m2_dom_platform` and `boa_worker` cover direction, logical
+dimensions, live style updates and CSS queries before a worker's first layout.
+
+Wrapping column flexboxes use the available content height to determine how
+many columns contribute to max-content width. A maximum height can force a
+line break without giving percentage-height children a definite basis.
+When a flex basis overrides the item's height, an unresolved percentage
+basis uses content. A definite post-flex size can still resolve percentages.
+A definite basis still respects an automatic minimum capped by a specified
+height. In a single-line row, stretching an item with a preferred aspect
+ratio transfers its height using the declared sizing box. A single-line
+row with definite height keeps that height during min-content measurement.
+Replaced descendants such as a percentage-height canvas can use the
+containing content height to determine their width. The flex tests in
+`visual_parity` and `m2_dom_platform` check positions, pixels and live
+height changes in horizontal writing. General intrinsic sizing and
+vertical layout remain open.
+
+In an auto-height flex row with wrapping disabled, the line respects
+numeric height limits before the browser stretches or aligns items.
+This includes percentage limits with a definite parent. The line size
+does not make the container a percentage basis. A stretched item can
+still resolve a percentage on its own child. The `flex_line_limits`
+tests cover nested flex and grid items, live changes, intrinsic minimums,
+overflow, automatic margins and link geometry at three display scales.
+
+An auto-height flex column uses the resolved minimum and maximum
+before distributing space between items. An upper bound can still
+break a column into lines. A percentage height without a definite
+basis remains content-sized even when both bounds give the same
+result. The `column_height_limits` tests cover automatic margins,
+forward and reverse order, wrapping, percentage limits and live
+edits to the flex basis.
+
+A cyclic gap in a flex container resolves its percentage against
+zero. The absolute term in `calc()` still separates the items.
+Wrapping rows use resolved height limits during line alignment.
+The `flex_gap_limits` controls check a definite basis, grid gaps,
+live changes to the available height and overflow in reverse
+wrapping. Some nested rows and rows with a positive minimum still
+have incomplete overflow alignment.
+
+Single-line horizontal flex rows account for a fixed length basis
+when a non-replaced item cannot grow or cannot shrink. Numeric
+preferred widths and automatic minimums contribute in the item's
+sizing box. Margins and gaps enter once. An item with a zero or
+scrollable automatic minimum reserves its padding and border before
+other items shrink. The `row_basis` checks cover floating rows, both
+sizing boxes, reversed links at three scales, stretched percentage
+children, fixed container widths and live changes to flex factors.
+Wrapping, ratio transfers, table items and percentage bases retain
+their separate sizing paths.
+
+In flex and grid containers, consecutive text forms one anonymous item.
+An absolutely positioned or fixed box starts a new text sequence without
+taking a track or gap of its own. Hidden boxes and empty `display: contents`
+wrappers leave the sequence intact. The baseline calculation follows the
+same flattened sources as paint. The `anonymous_*` visual parity tests cover
+position, gaps, hidden and whitespace-only items, baselines and the 512
+in-flow source boundary.
+
+Adjacent flex and grid items round each shared edge once in logical
+pixels. Paint, hits and allocated item bounds use those edges. Layout
+and script geometry retain fractional sizes for descendants. Ordinary
+block measurements still cover their full text advances. Transformed
+subtrees retain fractional geometry until the transform is applied.
+The `item_edge_rounding` tests check thirds, partial percentages,
+clipped links and live size changes. General subpixel rasterization
+and transformed track alignment remain open.
+
+In Sparkle's length resolver, a whole percentage with an exact
+whole-pixel product keeps that result, including the percentage
+term in a linear `calc()`. The `percentage_pixels` tests check
+enclosing boxes, visual edges, link hits and live edits. Fractional
+measurements remain available to descendants. Percentages passed
+directly to Taffy still use its own calculation.
+
+In ordinary vertical block flow, adjoining sibling margins use the largest
+positive and most negative values in the group. Empty blocks can continue
+the group across collapsible whitespace and hidden children. A line of
+text, a border or padding separates margins. Flex and grid items retain
+their individual margins. The `adjoining_margins` tests cover signed
+positions, measured height and flex baseline alignment. Parent-child
+collapse, float clearance and general nested empty blocks remain open.
+
+An ordinary float with automatic width measures its content after
+resolving horizontal margins, padding and borders against the containing
+block. Its margin box determines where the next float fits. The
+`auto_float` tests exercise both sides, text wrapping, signed margins,
+percentage edges, min/max constraints and live changes. Tables, replaced
+content and structured buttons keep their existing sizing paths.
+
+Automatic inline-block, inline-flex and inline-grid boxes with
+horizontal edges use the same margin-box width for wrapping and
+placement. Their content can shrink between intrinsic limits. The
+[`auto_inline_horizontal_edges` tests](docs/AUTO_INLINE_WIDTH.md)
+exercise both sizing boxes, signed and automatic margins, exact fit,
+wrapping and live percentage changes. Boxes without horizontal edges
+retain the existing height and percentage basis.
+
+Text inside nested boxes contributes its font metrics and collapsible
+spaces to intrinsic widths. The surrounding element contributes its
+own box edges and constraints once. The `nested_text` tests check a
+fixed child before and after live text edits, inline wrapping, font
+sizes and whitespace between siblings.
+
+In horizontal flow, an ordinary inline-block with visible overflow
+can align by its [last text line](docs/INLINE_TEXT_BASELINE.md).
+An inline-flex box can align by the first baseline from its allocated
+items. The surrounding line can take its ascent and descent from
+different boxes. The `inline_block_baseline` tests check wrapping,
+live overflow and order changes, relative offsets, nested rows and
+clickable labels. Grid, table, vertical writing and full font baseline
+metrics remain separate work.
+
+For an inline-flex column or a wrapping forward row, an item
+without text can supply a baseline from its allocated border edge.
+The surrounding line uses font ascent for participating text with
+a positive explicit line height, or a wrapping box without direct
+text. A collapsed, out-of-flow or empty group cannot supply an item
+baseline. The `inline_flex_item_baseline` tests cover reversed
+wrapping, live order changes, scaled links and replaced controls.
+Worker geometry uses its own fallback font metrics. Reversed rows
+and general baseline synthesis remain separate work.
+
+In an ordinary horizontal fieldset, a leading in-flow block legend
+takes up space before the first content baseline. A flex peer aligns
+to that first line. An inline-block fieldset can align by its last
+content line. The `fieldset_baseline` tests cover repeated and hidden
+legends, live changes, empty content and scaled links. General legend
+placement, blockification and border overlap remain open.
+
+When an explicit line height exceeds the font's natural line height,
+text and links use the font's own height within that line. Space on
+either side of the baseline can come from different runs. The
+`positive_leading` tests check line breaks, mixed sizes, hits, live
+changes and exported baselines alongside clipped and empty boxes.
+Short lines and full typography remain separate work.
+
+In horizontal lines, `vertical-align: middle` on an atomic box
+uses the parent's baseline and x-height. Nested labels can supply
+the baseline through inline blocks and flex boxes. The
+`middle_atomic` checks cover margins, short lines, live parent
+font edits and the first and last clickable rows at three scales.
+The fallback x-height is half the font size. Middle alignment of
+arbitrary inline text subtrees remains open.
+
+Top and bottom aligned text in an inline element and atomic inline
+margin boxes contribute height without moving their peers' shared
+baseline. The `inline_edge_alignment` checks cover multiple lines,
+both horizontal directions, live alignment changes and scaled link
+targets. Arbitrarily nested aligned subtrees and other alignment
+keywords remain open.
+
+In normal or nowrap text, collapsible spaces at line edges no
+longer inflate preferred widths. Keep a single separator between
+runs, including across empty inline wrappers. The
+`collapsible_intrinsic` tests check centered flex content, live
+edits, zero-width atomic boxes, decorated spans and display
+contents. Preserved whitespace modes and word fragments across
+inline boundaries need further work.
+
+A flex container's pixel width, including zero, determines its
+intrinsic contribution to an automatic table, float or inline-block.
+A pixel maximum can also cap an automatic width. The minimum takes
+precedence and border-box sizing and margins count once. The
+`flex_contribution` tests check overflowing link targets, wrapping
+and live edits in bare tables and explicit cells.
+
+Tables in a definite-width flex row can outgrow a short row when
+their cell content requires it. Measure at the flexed width so
+wrapping changes with sibling sizes. The row keeps its specified
+height. The `flex_row_table` tests cover edge insets, preferred
+minimums, wrapping and links over the cell.
+
+In a definite-width flex container, a caption spans the table's
+border box. The wrapper includes the caption above or below the
+grid. A definite column basis or row height sizes the grid. Table
+backgrounds stay inside the grid border. The `table_flex_caption`
+tests cover both axes, content wrapping, negative margins, link
+targets and live DOM geometry. Complex table fragmentation and
+width changes during the corrective pass remain unsupported.
+
+HTML and CSS tables can lay out a sequence of direct cells as one row
+without changing the document tree. Tables with only ordinary children
+retain their content. Cell widths contribute preferred column sizes,
+while cell contents and minimum widths constrain shrinkage. Flex items
+respect the resulting table minimum. Captions contribute to intrinsic
+width and take space above or below the grid. A single auto-height row
+can fill the grid. Percentage rows use the grid without the captions.
+Cell backgrounds and link hits cover the final row, while a height
+resolved against a definite row keeps its measured box. The table
+tests in `visual_parity` cover both caption sides, clipped links, the
+256-column bound and nested measurement. Mixed direct cells and ordinary
+children remain unsupported. General table fixup, distribution of extra
+height among multiple rows and full border collapse remain open.
+
+When HTML omits the root tag, a displayed body directly under the
+document can still supply overflow to the viewport. Short bodies keep
+later links reachable at a supplied scroll offset. Overflow on nested
+elements still clips their descendants. The `viewport_overflow` tests
+cover paint, target bounds and live style updates. Independent scrolling
+inside arbitrary elements remains open.
+
+Font parsing, shaping and rasterization use Rust implementations without native font bindings. Image codecs are explicitly enabled: PNG, JPEG, first-frame GIF, WebP and a restricted static SVG shape/path subset. Unsupported/broken images retain alt text and a placeholder without preventing document rendering; no C decoder fallback.
+
+The desktop and headless browser share the startup font faces across
+tabs. Page text, downloaded families and glyph caches remain separate.
+See [font loading](docs/DEPENDENCIES.md#font-loading-in-development-builds).
 
 ### Test Criteria
 
@@ -1598,13 +1931,25 @@ F-003 and F-004 initially; broader browser capabilities for eventual full protoc
 
 ### Properties
 
-Opt-in, loopback-only CDP controls the actual native browser. The subset covers discovery, stable per-tab targets, flattened sessions, navigation, actual DOM inspection/selectors, editable controls, mouse/keyboard input, and PNG viewport screenshots. Native tab moves retain target identity; closed targets reject requests. v0.9.21 ships native-host-backed creation/activation/closure under docs/TARGET_LIFECYCLE.md, with exact-source CI, public install/update and the actual public native/CDP proof verified in the 2026-10-26 log. Auto-attachment remains unsupported. Unsupported commands and parameters fail explicitly. docs/CDP.md and docs/cdp-protocol.json describe the implemented contract, limitations and roadmap toward full protocol support. No production, full Chrome, DevTools frontend, Playwright or Puppeteer compatibility claim.
+Opt-in local CDP controls the actual native browser. The subset covers discovery, stable per-tab targets, flattened sessions, navigation, actual DOM inspection/selectors, editable controls, mouse/keyboard input, and PNG viewport screenshots. Native tab moves retain target identity; closed targets reject requests. v0.9.21 ships native-host-backed creation/activation/closure under docs/TARGET_LIFECYCLE.md, with exact-source CI, public install/update and the actual public native/CDP proof verified in the 2026-10-26 log. F-024 covers the later pinned auto-attachment client. docs/CDP.md and docs/cdp-protocol.json describe the implemented contract, limitations and roadmap toward full protocol support. No production, full Chrome, DevTools frontend or Puppeteer compatibility claim.
+
+`Page.bringToFront` uses the direct or attached page's tab identity and
+waits for the host to complete activation. A native host selects the tab
+and requests window focus. An embedding without activation support
+reports an error.
+
+Desktop viewport overrides belong to a single target and restore
+the original surface on clear. A host resize takes precedence. The
+supplemental launch test compares the actual PNG, CSS dimensions
+and JavaScript viewport and verifies sibling isolation and rejected
+parameters. See [desktop viewport overrides](docs/CDP.md#desktop-viewport-overrides).
 
 v0.9.20 adds synchronous main-world evaluation/calls in the existing restricted
 page worker, bounded remote handles, supported own-property inspection and
 explicit handle/group release. Effective script permission, shared transaction
 admission, parent validation and lifetime cleanup remain enforced. Promise
-awaiting, utility worlds and broader Runtime/Debugger behavior are not supported.
+awaiting and utility worlds for the pinned F-024 client followed in
+v0.9.29. Broader Runtime and Debugger support remains incomplete.
 
 ### Test Criteria
 

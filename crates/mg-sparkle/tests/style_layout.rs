@@ -155,11 +155,14 @@ fn intrinsic_minimum_width_is_explicit_and_unrelated_loss_stays_unsupported() {
 
 #[test]
 fn absent_writing_containment_and_ratio_semantics_have_explicit_fallbacks() {
-    for (property, value) in [
-        ("writing-mode", "vertical-rl"),
-        ("contain", "layout"),
-        ("contain", "style"),
-    ] {
+    let (doc, styles, report) = compute("<div id=x style='writing-mode:vertical-rl'>text</div>");
+    let id = doc.query_selector(0, "#x").unwrap().unwrap();
+    assert_eq!(styles[id].writing_mode, style::WritingMode::VerticalRl);
+    assert!(!styles[id].layout.unsupported);
+    assert!(report.entries.iter().any(|d| d.node == Some(id)
+        && d.kind == "css-unsupported"
+        && d.message.contains("writing-mode")));
+    for (property, value) in [("contain", "layout"), ("contain", "style")] {
         let (doc, styles, report) =
             compute(&format!("<div id=x style='{property}:{value}'>text</div>"));
         let id = doc.query_selector(0, "#x").unwrap().unwrap();

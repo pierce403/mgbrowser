@@ -29,6 +29,7 @@ use style::properties::{ComputedValues, PropertyDeclarationBlock};
 use style::selector_parser::{AttrValue, Lang, NonTSPseudoClass, PseudoElement, SelectorImpl};
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
+use style::stylesheets::supports_rule::SupportsCondition;
 use style::stylesheets::{
     AllowImportRules, CssRuleType, DocumentStyleSheet, Origin, Stylesheet, UrlExtraData,
 };
@@ -192,12 +193,32 @@ pub enum Length {
 
 const _: [(); 16] = [(); std::mem::size_of::<Length>()];
 
+// A percentage such as 60% of 200 can multiply to 120.00001 in f32.
+// Restore it only for a whole percentage with an exact integer result.
+// Products of two f32 values are exact in f64. Dividing the nearest
+// pixel by the basis would also snap real fractions (65.847% of 366).
+fn percentage_length(fraction: f32, basis: f32) -> f32 {
+    let pixels = fraction * basis;
+    let whole = pixels.round();
+    if pixels == whole {
+        return pixels;
+    }
+    let percent = (fraction * 100.0).round();
+    if percent / 100.0 == fraction
+        && f64::from(percent) * f64::from(basis) == f64::from(whole) * 100.0
+    {
+        whole
+    } else {
+        pixels
+    }
+}
+
 impl Length {
     pub fn resolve(self, basis: f32) -> Option<f32> {
         match self {
             Self::Auto => None,
             Self::Px(value) => Some(value),
-            Self::Percent(value) => Some(value * basis),
+            Self::Percent(value) => Some(percentage_length(value, basis)),
             Self::Calc {
                 px,
                 percent,
@@ -205,7 +226,7 @@ impl Length {
                 op,
                 non_negative,
             } => {
-                let linear = px + percent * basis;
+                let linear = px + percentage_length(percent, basis);
                 let value = match op {
                     CalcOp::Linear => linear,
                     CalcOp::MinPx => linear.min(bound_px),
@@ -444,6 +465,7 @@ pub struct LayoutStyle {
     /// adapter must reject this snapshot, not interpret its fallback as support.
     pub unsupported: bool,
     pub(crate) outer_calc_only: bool,
+    pub(crate) block_fallback: bool,
 }
 impl Default for LayoutStyle {
     fn default() -> Self {
@@ -488,6 +510,7 @@ impl Default for LayoutStyle {
             grid: None,
             unsupported: false,
             outer_calc_only: false,
+            block_fallback: false,
         }
     }
 }
@@ -514,6 +537,14 @@ pub enum TextDirection {
     #[default]
     Ltr,
     Rtl,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WritingMode {
+    #[default]
+    HorizontalTb,
+    VerticalRl,
+    VerticalLr,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -703,7 +734,7 @@ pub enum SvgPaint {
 }
 
 /// Computed properties consumed by the bounded block/inline/table renderer.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ComputedStyle {
     pub display: Display,
     pub layout: LayoutStyle,
@@ -742,6 +773,7 @@ pub struct ComputedStyle {
     pub max_height: Length,
     pub text_align: TextAlign,
     pub direction: TextDirection,
+    pub writing_mode: WritingMode,
     pub vertical_align: VerticalAlign,
     pub white_space: WhiteSpace,
     pub visibility: Visibility,
@@ -750,6 +782,7 @@ pub struct ComputedStyle {
     pub(crate) opacity: f32,
     pub pointer_events: bool,
     pub border_collapse: bool,
+    pub caption_bottom: bool,
     /// Horizontal, vertical CSS pixel spacing.
     pub border_spacing: [f32; 2],
     /// URL layers in CSS front-to-back order. Paint in reverse order.
@@ -761,6 +794,12 @@ pub struct ComputedStyle {
 
 impl Default for ComputedStyle {
     fn default() -> Self {
+        Self::initial_with_fonts(vec!["sans-serif".to_owned()])
+    }
+}
+
+impl ComputedStyle {
+    fn initial_with_fonts(font_families: Vec<String>) -> Self {
         let black = Color { rgb: 0, alpha: 1.0 };
         Self {
             display: Display::Inline,
@@ -781,7 +820,7 @@ impl Default for ComputedStyle {
             font_size: 16.0,
             font_weight: 400,
             italic: false,
-            font_families: vec!["sans-serif".to_owned()],
+            font_families,
             line_height: None,
             underline: false,
             margin: [Length::Px(0.0); 4],
@@ -797,6 +836,7 @@ impl Default for ComputedStyle {
             max_height: Length::Auto,
             text_align: TextAlign::Start,
             direction: TextDirection::Ltr,
+            writing_mode: WritingMode::HorizontalTb,
             vertical_align: VerticalAlign::Baseline,
             white_space: WhiteSpace::Normal,
             visibility: Visibility::Visible,
@@ -805,65 +845,12 @@ impl Default for ComputedStyle {
             opacity: 1.0,
             pointer_events: true,
             border_collapse: false,
+            caption_bottom: false,
             border_spacing: [2.0; 2],
             background_images: Vec::new(),
             mask_image: None,
             before: None,
             after: None,
-        }
-    }
-}
-
-impl ComputedStyle {
-    fn clone_with_layout(&self, layout: LayoutStyle) -> Self {
-        Self {
-            display: self.display,
-            layout,
-            color: self.color,
-            background_color: self.background_color,
-            background_clip: self.background_clip,
-            background_gradient: self.background_gradient.clone(),
-            box_shadows: self.box_shadows.clone(),
-            text_shadows: self.text_shadows.clone(),
-            transform: self.transform.clone(),
-            has_transform: self.has_transform,
-            clip_rect: self.clip_rect,
-            clip_path_inset: self.clip_path_inset,
-            text_overflow_ellipsis: self.text_overflow_ellipsis,
-            svg_fill: self.svg_fill,
-            svg_stroke: self.svg_stroke,
-            font_size: self.font_size,
-            font_weight: self.font_weight,
-            italic: self.italic,
-            font_families: self.font_families.clone(),
-            line_height: self.line_height,
-            underline: self.underline,
-            margin: self.margin,
-            padding: self.padding,
-            border_width: self.border_width,
-            border_color: self.border_color,
-            border_radii: self.border_radii,
-            width: self.width,
-            height: self.height,
-            min_width: self.min_width,
-            min_height: self.min_height,
-            max_width: self.max_width,
-            max_height: self.max_height,
-            text_align: self.text_align,
-            direction: self.direction,
-            vertical_align: self.vertical_align,
-            white_space: self.white_space,
-            visibility: self.visibility,
-            visible: self.visible,
-            own_opacity: self.own_opacity,
-            opacity: self.opacity,
-            pointer_events: self.pointer_events,
-            border_collapse: self.border_collapse,
-            border_spacing: self.border_spacing,
-            background_images: self.background_images.clone(),
-            mask_image: self.mask_image.clone(),
-            before: self.before.clone(),
-            after: self.after.clone(),
         }
     }
 
@@ -872,31 +859,21 @@ impl ComputedStyle {
     pub(crate) fn inherit_for_text(&self) -> Self {
         Self {
             display: self.display,
-            layout: LayoutStyle::default(),
             color: self.color,
             background_color: self.background_color,
             background_clip: self.background_clip,
-            background_gradient: None,
-            box_shadows: Vec::new(),
             text_shadows: self.text_shadows.clone(),
-            transform: None,
-            has_transform: false,
-            clip_rect: None,
-            clip_path_inset: None,
-            text_overflow_ellipsis: false,
             svg_fill: self.svg_fill,
             svg_stroke: self.svg_stroke,
             font_size: self.font_size,
             font_weight: self.font_weight,
             italic: self.italic,
-            font_families: self.font_families.clone(),
             line_height: self.line_height,
             underline: self.underline,
             margin: self.margin,
             padding: self.padding,
             border_width: self.border_width,
             border_color: self.border_color,
-            border_radii: [(Length::Px(0.0), Length::Px(0.0)); 4],
             width: self.width,
             height: self.height,
             min_width: self.min_width,
@@ -905,25 +882,19 @@ impl ComputedStyle {
             max_height: self.max_height,
             text_align: self.text_align,
             direction: self.direction,
+            writing_mode: self.writing_mode,
             vertical_align: self.vertical_align,
             white_space: self.white_space,
             visibility: self.visibility,
             visible: self.visible,
-            own_opacity: 1.0,
             opacity: self.opacity,
             pointer_events: self.pointer_events,
             border_collapse: self.border_collapse,
+            caption_bottom: self.caption_bottom,
             border_spacing: self.border_spacing,
             background_images: self.background_images.clone(),
-            mask_image: None,
-            before: None,
-            after: None,
+            ..Self::initial_with_fonts(self.font_families.clone())
         }
-    }
-}
-impl Clone for ComputedStyle {
-    fn clone(&self) -> Self {
-        self.clone_with_layout(self.layout.clone())
     }
 }
 
@@ -956,7 +927,7 @@ col { display: table-column } colgroup { display: table-column-group }
 li { display: list-item }
 input, button, select, textarea { display: inline-block; font-size: 13.3333px }
 input, button, select, textarea { padding: 1px 2px; border: 2px solid #888 }
-select { box-sizing: border-box }
+select, input[type=checkbox], input[type=radio] { box-sizing: border-box }
 input[type=checkbox], input[type=radio] { padding: 0; border: 1px solid #666 }
 form { margin-bottom: 1em }
 hr { display: block; margin: .5em auto; border: 1px solid #888 }
@@ -1823,42 +1794,34 @@ fn svg_presentation_hints(
 }
 
 fn is_supported_text_overflow_decl_value(raw_val: &str) -> bool {
-    // Strip block comments cleanly before checking keyword/var syntax.
-    let mut cleaned = String::with_capacity(raw_val.len());
-    let bytes = raw_val.as_bytes();
-    let mut idx = 0usize;
-    while idx < bytes.len() {
-        if bytes[idx..].starts_with(b"/*") {
-            idx = bytes[idx + 2..]
-                .windows(2)
-                .position(|w| w == b"*/")
-                .map_or(bytes.len(), |p| idx + 2 + p + 2);
-            cleaned.push(' ');
-        } else {
-            let ch = raw_val[idx..].chars().next().unwrap_or(' ');
-            cleaned.push(ch);
-            idx += ch.len_utf8();
-        }
+    // Each comment separates tokens. Borrow the common comment-free value.
+    let mut cleaned = String::new();
+    let mut rest = raw_val;
+    while let Some((before, after)) = rest.split_once("/*") {
+        cleaned.push_str(before);
+        cleaned.push(' ');
+        rest = after.split_once("*/").map_or("", |(_, tail)| tail);
     }
-    let mut trimmed = cleaned.trim();
-    if trimmed.len() >= 10 {
-        let lower_tail = trimmed[trimmed.len() - 9..].to_ascii_lowercase();
-        if lower_tail == "important" {
-            let before = trimmed[..trimmed.len() - 9].trim_end();
-            if let Some(rest) = before.strip_suffix('!') {
-                trimmed = rest.trim();
-            }
-        }
+    let mut value = if cleaned.is_empty() {
+        raw_val.trim()
+    } else {
+        cleaned.push_str(rest);
+        cleaned.trim()
+    };
+
+    // Custom property names and quoted markers may contain non-ASCII text.
+    // Split at delimiters instead of assuming ASCII byte offsets are boundaries.
+    if let Some((before, priority)) = value.rsplit_once('!')
+        && priority.trim_start().eq_ignore_ascii_case("important")
+    {
+        value = before.trim_end();
     }
-    trimmed.eq_ignore_ascii_case("clip")
-        || trimmed.eq_ignore_ascii_case("ellipsis")
-        || trimmed.eq_ignore_ascii_case("inherit")
-        || trimmed.eq_ignore_ascii_case("initial")
-        || trimmed.eq_ignore_ascii_case("unset")
-        || trimmed.eq_ignore_ascii_case("revert")
-        || (trimmed.len() >= 5
-            && trimmed[..4].eq_ignore_ascii_case("var(")
-            && trimmed.ends_with(')'))
+    ["clip", "ellipsis", "inherit", "initial", "unset", "revert"]
+        .iter()
+        .any(|keyword| value.eq_ignore_ascii_case(keyword))
+        || value
+            .split_once('(')
+            .is_some_and(|(name, args)| name.eq_ignore_ascii_case("var") && args.ends_with(')'))
 }
 
 fn css_mentions_text_overflow(css: &str) -> bool {
@@ -1913,12 +1876,54 @@ fn scan_decl_value_end(raw: &[u8], val_start: usize) -> usize {
 }
 
 /// Alias legacy vendor-prefixed declaration property names dropped by modern
-/// Stylo (`-moz-border-radius*`, `-moz-box-sizing`, `-webkit-box-sizing`,
-/// `-moz-opacity`, `-moz-box-shadow`) and Stylo-disabled `text-overflow`
-/// (`13` bytes -> `--mg-txt-ovfl`, `13` bytes) into space-padded names of the
-/// exact same byte length so 1-based line and column offsets stay identical.
+/// Stylo, text-overflow and the supported mask properties. Keep the same
+/// byte length so line and column offsets stay identical.
 fn normalize_legacy_vendor_css(css: &str) -> std::borrow::Cow<'_, str> {
     normalize_css_declarations(css, false)
+}
+
+fn declaration_alias(name: &str, tail: &str) -> Option<&'static str> {
+    // Only scan the value for aliases that depend on it. Prefixes and
+    // property names are ASCII case-insensitive, values keep their spelling.
+    let value = || &tail[..scan_decl_value_end(tail.as_bytes(), 0)];
+    if name.eq_ignore_ascii_case("text-overflow") || name.eq_ignore_ascii_case("-o-text-overflow") {
+        return is_supported_text_overflow_decl_value(value()).then_some("--mg-txt-ovfl");
+    }
+
+    const MASKS: &[(&str, &str)] = &[
+        ("mask", "--mg"),
+        ("mask-image", "--mg-mskim"),
+        ("mask-size", "--mg-msks"),
+        ("mask-position", "--mg-mskposit"),
+    ];
+    let standard = match name.split_at_checked(8) {
+        Some((prefix, rest)) if prefix.eq_ignore_ascii_case("-webkit-") => rest,
+        _ => name,
+    };
+    if let Some(&(_, alias)) = MASKS
+        .iter()
+        .find(|(key, _)| standard.eq_ignore_ascii_case(key))
+    {
+        return (!value().trim().is_empty()).then_some(alias);
+    }
+
+    const LEGACY: &[(&str, &str)] = &[
+        ("-moz-border-radius", "border-radius"),
+        ("-moz-border-radius-topleft", "border-top-left-radius"),
+        ("-moz-border-radius-topright", "border-top-right-radius"),
+        (
+            "-moz-border-radius-bottomright",
+            "border-bottom-right-radius",
+        ),
+        ("-moz-border-radius-bottomleft", "border-bottom-left-radius"),
+        ("-moz-box-sizing", "box-sizing"),
+        ("-webkit-box-sizing", "box-sizing"),
+        ("-moz-opacity", "opacity"),
+        ("-moz-box-shadow", "box-shadow"),
+    ];
+    LEGACY
+        .iter()
+        .find_map(|&(key, alias)| name.eq_ignore_ascii_case(key).then_some(alias))
 }
 
 fn normalize_css_declarations(css: &str, in_declaration_list: bool) -> std::borrow::Cow<'_, str> {
@@ -1981,7 +1986,7 @@ fn normalize_css_declarations(css: &str, in_declaration_list: bool) -> std::borr
             i += 1;
             continue;
         }
-        if brace_depth > 0 && expect_prop && (b == b'-' || b == b't' || b == b'T') {
+        if brace_depth > 0 && expect_prop && matches!(b, b'-' | b't' | b'T' | b'm' | b'M') {
             let start = i;
             while i < raw.len() && (raw[i].is_ascii_alphanumeric() || raw[i] == b'-') {
                 i += 1;
@@ -2004,70 +2009,14 @@ fn normalize_css_declarations(css: &str, in_declaration_list: bool) -> std::borr
             expect_prop = false;
             if probe < raw.len() && raw[probe] == b':' {
                 let name = &css[start..ident_end];
-                let replacement: Option<&[u8]> = if name.eq_ignore_ascii_case("-moz-border-radius")
-                {
-                    Some(b"     border-radius")
-                } else if name.eq_ignore_ascii_case("-moz-border-radius-topleft") {
-                    Some(b"    border-top-left-radius")
-                } else if name.eq_ignore_ascii_case("-moz-border-radius-topright") {
-                    Some(b"    border-top-right-radius")
-                } else if name.eq_ignore_ascii_case("-moz-border-radius-bottomright") {
-                    Some(b"    border-bottom-right-radius")
-                } else if name.eq_ignore_ascii_case("-moz-border-radius-bottomleft") {
-                    Some(b"    border-bottom-left-radius")
-                } else if name.eq_ignore_ascii_case("-moz-box-sizing") {
-                    Some(b"     box-sizing")
-                } else if name.eq_ignore_ascii_case("-webkit-box-sizing") {
-                    Some(b"        box-sizing")
-                } else if name.eq_ignore_ascii_case("-moz-opacity") {
-                    Some(b"     opacity")
-                } else if name.eq_ignore_ascii_case("-moz-box-shadow") {
-                    Some(b"     box-shadow")
-                } else if name.eq_ignore_ascii_case("text-overflow")
-                    || name.eq_ignore_ascii_case("-o-text-overflow")
-                {
-                    let val_start = probe + 1;
-                    let vj = scan_decl_value_end(raw, val_start);
-                    if is_supported_text_overflow_decl_value(&css[val_start..vj]) {
-                        if name.len() == 16 {
-                            Some(b"   --mg-txt-ovfl".as_slice())
-                        } else {
-                            Some(b"--mg-txt-ovfl".as_slice())
-                        }
-                    } else {
-                        None
-                    }
-                } else if matches!(name.len(), 4 | 9 | 10 | 12 | 13 | 17 | 18 | 21) {
-                    let val_start = probe + 1;
-                    let vj = scan_decl_value_end(raw, val_start);
-                    if css[val_start..vj].trim().is_empty() {
-                        None
-                    } else if name.eq_ignore_ascii_case("mask-image") {
-                        Some(b"--mg-mskim".as_slice())
-                    } else if name.eq_ignore_ascii_case("-webkit-mask-image") {
-                        Some(b"        --mg-mskim".as_slice())
-                    } else if name.eq_ignore_ascii_case("mask") {
-                        Some(b"--mg".as_slice())
-                    } else if name.eq_ignore_ascii_case("-webkit-mask") {
-                        Some(b"        --mg".as_slice())
-                    } else if name.eq_ignore_ascii_case("mask-size") {
-                        Some(b"--mg-msks".as_slice())
-                    } else if name.eq_ignore_ascii_case("-webkit-mask-size") {
-                        Some(b"        --mg-msks".as_slice())
-                    } else if name.eq_ignore_ascii_case("mask-position") {
-                        Some(b"--mg-mskposit".as_slice())
-                    } else if name.eq_ignore_ascii_case("-webkit-mask-position") {
-                        Some(b"        --mg-mskposit".as_slice())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                if let Some(rep) = replacement {
-                    debug_assert_eq!(rep.len(), ident_end - start);
+                if let Some(alias) = declaration_alias(name, &css[probe + 1..]) {
+                    // Right-align the alias to preserve the original byte
+                    // offsets of values, diagnostics and later declarations.
+                    debug_assert!(alias.len() <= name.len());
                     let buf = out.get_or_insert_with(|| raw.to_vec());
-                    buf[start..ident_end].copy_from_slice(rep);
+                    let split = ident_end - alias.len();
+                    buf[start..split].fill(b' ');
+                    buf[split..ident_end].copy_from_slice(alias.as_bytes());
                 }
             }
             continue;
@@ -2081,6 +2030,16 @@ fn normalize_css_declarations(css: &str, in_declaration_list: bool) -> std::borr
         }
         None => std::borrow::Cow::Borrowed(css),
     }
+}
+
+// A fresh worker can parse declarations or evaluate CSS.supports before its
+// first layout. Use the same property set in each process from the first call.
+fn init_style_preferences() {
+    static PREFERENCES: std::sync::Once = std::sync::Once::new();
+    PREFERENCES.call_once(|| {
+        stylo_static_prefs::set_pref!("layout.grid.enabled", true);
+        stylo_static_prefs::set_pref!("layout.writing-mode.enabled", true);
+    });
 }
 
 /// Compute a fresh static style snapshot with no network or script capability.
@@ -2102,10 +2061,7 @@ pub fn compute_styles_with_diagnostics(
     viewport: (f32, f32),
     diagnostics: &mut StyleDiagnostics,
 ) -> Result<Vec<ComputedStyle>, String> {
-    static PREFERENCES: std::sync::Once = std::sync::Once::new();
-    PREFERENCES.call_once(|| {
-        stylo_static_prefs::set_pref!("layout.grid.enabled", true);
-    });
+    init_style_preferences();
     let diagnostics = RefCell::new(diagnostics);
     if document.nodes.is_empty() || document.nodes.len() > 50_000 {
         return Err("style DOM node bound exceeded".into());
@@ -2302,16 +2258,17 @@ pub fn compute_styles_with_diagnostics(
             node: None,
         };
         let normalized_css = normalize_legacy_vendor_css(&source.css);
-        stylist.append_stylesheet(
-            sheet(
-                &normalized_css,
-                base,
-                Origin::Author,
-                &source.media,
-                Some(&reporter),
-            ),
-            &lock.read(),
+        let author = sheet(
+            &normalized_css,
+            base,
+            Origin::Author,
+            &source.media,
+            Some(&reporter),
         );
+        if normalized_css.contains('@') {
+            apply_supports(&author.0)?;
+        }
+        stylist.append_stylesheet(author, &lock.read());
     }
     let guard = lock.read();
     let guards = StylesheetGuards {
@@ -2319,6 +2276,7 @@ pub fn compute_styles_with_diagnostics(
         ua_or_user: &guard,
     };
     stylist.flush(&guards);
+    let mut displayed = vec![true; document.nodes.len()];
     let mut values = vec![initial; document.nodes.len()];
     let mut output = vec![ComputedStyle::default(); document.nodes.len()];
     let mut snapshot_bytes = output.iter().map(snapshot_heap_bytes).sum::<usize>();
@@ -2459,6 +2417,7 @@ pub fn compute_styles_with_diagnostics(
                 snapshot.display = Display::None;
             }
         }
+        displayed[id] = displayed[parent_id] && snapshot.display != Display::None;
         if !svg_contexts[id]
             && snapshot.display != Display::None
             && !matches!(
@@ -2561,6 +2520,7 @@ pub fn compute_styles_with_diagnostics(
                 report_unsupported(
                     &pseudo_computed,
                     &pseudo_snapshot,
+                    displayed[id] && snapshot.writing_mode != pseudo_snapshot.writing_mode,
                     id,
                     &document.base_url,
                     &mut diagnostics.borrow_mut(),
@@ -2579,6 +2539,7 @@ pub fn compute_styles_with_diagnostics(
         report_unsupported(
             &computed,
             &snapshot,
+            displayed[id] && output[parent_id].writing_mode != snapshot.writing_mode,
             id,
             &document.base_url,
             &mut diagnostics.borrow_mut(),
@@ -3003,8 +2964,95 @@ pub(crate) fn evaluate_media_query(
     (serialized, matched)
 }
 
+/// A declaration can be represented in CSSOM without its layout being usable.
+/// Keep boolean composition and all other features in Stylo's parsed grammar.
+fn supports(cond: &SupportsCondition, cx: &style::parser::ParserContext) -> bool {
+    use SupportsCondition as C;
+    use style::properties::longhands::writing_mode;
+    match cond {
+        C::Not(c) => !supports(c, cx),
+        C::Parenthesized(c) => supports(c, cx),
+        C::And(v) => v.iter().all(|c| supports(c, cx)),
+        C::Or(v) => v.iter().any(|c| supports(c, cx)),
+        C::Declaration(d) => {
+            let mut input = cssparser::ParserInput::new(&d.0);
+            let mut p = cssparser::Parser::new(&mut input);
+            if p.expect_ident_matching("writing-mode").is_ok()
+                && p.expect_colon().is_ok()
+                && writing_mode::parse(cx, &mut p)
+                    .is_ok_and(|m| m != writing_mode::get_initial_value())
+            {
+                return false;
+            }
+            d.eval(cx)
+        }
+        _ => cond.eval(cx),
+    }
+}
+
+// Re-evaluate @supports before handing this newly parsed tree to the stylist.
+// Read child lists first, then update only the private, unshared rule flags.
+fn apply_supports(sheet: &Stylesheet) -> Result<(), String> {
+    use style::stylesheets::CssRule;
+    let lock = &sheet.shared_lock;
+    let contents = sheet.contents.read_with(&lock.read()).clone();
+    let cx = style::parser::ParserContext::new(
+        contents.origin,
+        &contents.url_data,
+        Some(CssRuleType::Style),
+        style_traits::ParsingMode::DEFAULT,
+        contents.quirks_mode,
+        std::borrow::Cow::Borrowed(&contents.namespaces),
+        None,
+        None,
+        Default::default(),
+    );
+    let mut groups = vec![contents.rules.clone()];
+    while let Some(group) = groups.pop() {
+        let guard = lock.read();
+        let mut changes = Vec::new();
+        for (index, rule) in group.read_with(&guard).0.iter().enumerate() {
+            let children = match rule {
+                CssRule::Supports(r) => {
+                    let enabled = supports(&r.condition, &cx);
+                    if enabled != r.enabled {
+                        changes.push((index, enabled));
+                    }
+                    &r.rules
+                }
+                CssRule::Media(r) => &r.rules,
+                CssRule::Document(r) => &r.rules,
+                CssRule::AppearanceBase(r) => &r.rules,
+                CssRule::LayerBlock(r) => &r.rules,
+                CssRule::Scope(r) => &r.rules,
+                CssRule::Container(r) => &r.rules,
+                CssRule::StartingStyle(r) => &r.rules,
+                CssRule::Style(r) => {
+                    let Some(rules) = &r.read_with(&guard).rules else {
+                        continue;
+                    };
+                    rules
+                }
+                _ => continue,
+            };
+            groups.push(children.clone());
+        }
+        drop(guard);
+        for (index, enabled) in changes {
+            let mut guard = lock.write();
+            if let CssRule::Supports(rule) = &mut group.write_with(&mut guard).0[index] {
+                Arc::get_mut(rule)
+                    .ok_or("unexpected shared @supports rule")?
+                    .enabled = enabled;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(feature = "modern")]
 pub(crate) fn css_supports_declaration(property: &str, value: &str) -> bool {
+    use style::stylesheets::supports_rule::Declaration;
     if property.trim().is_empty()
         || value.trim().is_empty()
         || property.len() > 1024
@@ -3012,12 +3060,32 @@ pub(crate) fn css_supports_declaration(property: &str, value: &str) -> bool {
     {
         return false;
     }
-    let decl_str = format!("{}: {}", property.trim(), value.trim());
-    style::stylesheets::supports_rule::Declaration(decl_str).eval(
+    let input = format!("{}: {}", property.trim(), value.trim());
+    let mut input = cssparser::ParserInput::new(&input);
+    let parsed = cssparser::Parser::new(&mut input).parse_entirely(Declaration::parse);
+    parsed.is_ok_and(|d| supports_query(&SupportsCondition::Declaration(d)))
+}
+
+#[cfg(feature = "modern")]
+pub(crate) fn css_supports_condition(condition: &str) -> bool {
+    if condition.trim().is_empty() || condition.len() > 8192 {
+        return false;
+    }
+    let mut input = cssparser::ParserInput::new(condition);
+    let parsed = cssparser::Parser::new(&mut input)
+        .parse_entirely(style::stylesheets::supports_rule::parse_condition_or_declaration);
+    parsed.is_ok_and(|c| supports_query(&c))
+}
+
+#[cfg(feature = "modern")]
+fn supports_query(cond: &SupportsCondition) -> bool {
+    init_style_preferences();
+    supports(
+        cond,
         &style::parser::ParserContext::new(
             Origin::Author,
             &UrlExtraData::from(url::Url::parse("about:blank").unwrap()),
-            Some(style::stylesheets::CssRuleType::Style),
+            Some(CssRuleType::Style),
             style_traits::ParsingMode::DEFAULT,
             QuirksMode::NoQuirks,
             Default::default(),
@@ -3028,43 +3096,32 @@ pub(crate) fn css_supports_declaration(property: &str, value: &str) -> bool {
     )
 }
 
-#[cfg(feature = "modern")]
-pub(crate) fn css_supports_condition(condition: &str) -> bool {
-    if condition.trim().is_empty() || condition.len() > 8192 {
-        return false;
-    }
-    let mut input = cssparser::ParserInput::new(condition);
-    let mut parser = cssparser::Parser::new(&mut input);
-    let Ok(cond) =
-        parser.parse_entirely(style::stylesheets::supports_rule::SupportsCondition::parse)
-    else {
-        return false;
-    };
-    cond.eval(&style::parser::ParserContext::new(
-        Origin::Author,
-        &UrlExtraData::from(url::Url::parse("about:blank").unwrap()),
-        Some(style::stylesheets::CssRuleType::Style),
-        style_traits::ParsingMode::DEFAULT,
-        QuirksMode::NoQuirks,
-        Default::default(),
-        None,
-        None,
-        Default::default(),
-    ))
-}
-
 fn report_unsupported(
     values: &ComputedValues,
     rendered: &ComputedStyle,
+    mode_changed_in_flow: bool,
     node: usize,
     source: &str,
     diagnostics: &mut StyleDiagnostics,
 ) {
-    use style::values::computed::Display as D;
     use style_traits::ToCss;
     let box_style = values.get_box();
     if rendered.display == Display::None {
         return;
+    }
+    // The computed mode survives in the snapshot for CSSOM. Until the
+    // renderer supports vertical flow, diagnose it locally so one vertical
+    // widget doesn't force the entire page into unstyled layout.
+    if mode_changed_in_flow && rendered.writing_mode != WritingMode::HorizontalTb {
+        diagnostics.record(
+            "css-unsupported",
+            format_args!(
+                "CSS writing-mode: vertical flow is not implemented; using horizontal layout"
+            ),
+            format_args!("{source}"),
+            Some(node),
+            None,
+        );
     }
     let background = values.get_background();
     if rendered.background_clip == BackgroundBox::Unsupported {
@@ -3114,7 +3171,7 @@ fn report_unsupported(
     // Represented formatting contexts are implemented by the bounded layout
     // adapter. Rejected snapshots and actual layout failures report their own
     // specific reasons; admitting a display value alone is not success.
-    if rendered.display == Display::Block && box_style.display != D::Block {
+    if rendered.layout.block_fallback {
         diagnostics.record(
             "css-unsupported",
             format_args!(
@@ -4049,9 +4106,7 @@ fn renderer_layout(
     source: &str,
     diagnostics: &mut StyleDiagnostics,
 ) -> Result<LayoutStyle, String> {
-    use style::properties::longhands::{
-        box_sizing, contain, direction, flex_direction, flex_wrap, writing_mode,
-    };
+    use style::properties::longhands::{box_sizing, contain, direction, flex_direction, flex_wrap};
     use style::values::computed::Display as D;
     use style::values::generics::{
         box_::PositionProperty,
@@ -4145,6 +4200,7 @@ fn renderer_layout(
         aspect_ratio,
         aspect_ratio_auto: p.aspect_ratio.auto,
         original_was_inline_level,
+        block_fallback: display == Display::Block && b.display != D::Block,
         float,
         clear,
         position,
@@ -4202,22 +4258,12 @@ fn renderer_layout(
     };
     // Preserve a truthful fallback for layout-affecting state absent from the
     // renderer contract. This is not an exhaustive CSS support inventory.
-    let inherited = values.get_inherited_box();
-    for (name, differs, reason) in [
-        (
-            "writing-mode",
-            inherited.writing_mode != writing_mode::get_initial_value(),
-            "non-horizontal writing modes",
-        ),
-        (
+    if b.contain != contain::get_initial_value() {
+        report.convert(
             "contain",
-            b.contain != contain::get_initial_value(),
-            "CSS containment semantics",
-        ),
-    ] {
-        if differs {
-            report.convert(name, Err(MappingFailure::Unsupported(reason)), ())?;
-        }
+            Err(MappingFailure::Unsupported("CSS containment semantics")),
+            (),
+        )?;
     }
     if !output.flex_grow.is_finite() || !output.flex_shrink.is_finite() {
         return Err("non-finite computed flex factor".into());
@@ -4995,7 +5041,7 @@ fn renderer_clip_path_inset(values: &ComputedValues) -> Option<ClipPathInset> {
 
 fn renderer_style(values: &ComputedValues) -> Result<ComputedStyle, String> {
     use style::properties::longhands::{
-        border_collapse, direction, text_wrap_mode, visibility, white_space_collapse,
+        border_collapse, caption_side, direction, text_wrap_mode, visibility, white_space_collapse,
     };
     use style::values::computed::font::SingleFontFamily;
     use style::values::computed::{AlignmentBaseline, Display as D, LineHeight};
@@ -5368,6 +5414,14 @@ fn renderer_style(values: &ComputedValues) -> Result<ComputedStyle, String> {
         max_height: max_size_length(&position.max_height),
         text_align,
         direction: direction_val,
+        writing_mode: {
+            use style::logical_geometry::WritingModeProperty as Mode;
+            match values.get_inherited_box().writing_mode {
+                Mode::HorizontalTb => WritingMode::HorizontalTb,
+                Mode::VerticalRl => WritingMode::VerticalRl,
+                Mode::VerticalLr => WritingMode::VerticalLr,
+            }
+        },
         vertical_align,
         white_space,
         visibility: match values.get_inherited_box().visibility {
@@ -5380,6 +5434,7 @@ fn renderer_style(values: &ComputedValues) -> Result<ComputedStyle, String> {
         opacity: effects.opacity.clamp(0.0, 1.0),
         pointer_events: values.get_inherited_ui().pointer_events != PointerEvents::None,
         border_collapse: table.border_collapse == border_collapse::computed_value::T::Collapse,
+        caption_bottom: table.caption_side == caption_side::computed_value::T::Bottom,
         border_spacing: [
             table.border_spacing.0.width.0.px(),
             table.border_spacing.0.height.0.px(),

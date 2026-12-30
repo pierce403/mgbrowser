@@ -8,6 +8,7 @@ pub mod platform;
 pub mod restart;
 pub mod session_store;
 pub mod settings;
+mod store_file;
 pub mod updater;
 pub mod workspace;
 

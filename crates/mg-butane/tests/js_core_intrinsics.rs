@@ -2,30 +2,16 @@
 //! ES5.1 sections 15, 15.2.4, 15.4.4, 15.5.4, 15.6.2/4 and 15.7.2/4.
 //! No website source, replacement runtime, accessor syntax or descriptor API.
 
-use mg_butane::runtime::{Host, Runtime, Value};
+mod support;
 
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected Host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected Host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected Host call: {name}");
-    }
-}
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::clean;
+use mg_butane::runtime::{Runtime, Value};
+use support::NoIo;
 
 const CORE: [&str; 5] = ["Object", "Array", "String", "Number", "Boolean"];
-
-fn clean(runtime: &Runtime) {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, 4 * 1024 * 1024);
-    assert!(report.first_rejected.is_none(), "{report:?}");
-    assert!(!runtime.is_fatal());
-}
 
 fn yes(source: &str) {
     let mut runtime = Runtime::new();

@@ -278,8 +278,10 @@ impl Browser {
             } else {
                 self.find.input_rect = None;
             }
-            if self.omnibox.open && self.focus == Focus::Address && self.height >= 280 {
-                self.paint_omnibox_dropdown(c, 196, aw);
+            if self.omnibox.open && self.focus == Focus::Address {
+                // Extend left from the field's right edge on narrow windows.
+                let w = aw.max(280);
+                self.paint_omnibox_dropdown(c, 196 - (w - aw) as i32, w);
             }
         } else {
             self.find.input_rect = None;
@@ -401,6 +403,7 @@ impl Browser {
                 self.dialog_button(c, (x, y + 142), 212, "Close", Action::CloseMenu, 4);
             }
         }
+        self.move_dialog_page(0);
         if self.bookmarks_open {
             self.paint_bookmarks(c);
         }
@@ -459,9 +462,9 @@ impl Browser {
             }
             let note = if self.restart_available {
                 if self.restart_tab_count > 1 {
-                    "Reopens all tab URLs. Layout, edits,"
+                    "Tabs reopen in one pane. Unsaved edits,"
                 } else {
-                    "Reopens page. Unsaved edits and"
+                    "Web pages reload. Unsaved edits,"
                 }
             } else if compact {
                 "Restart after updating. Escape closes."
@@ -482,11 +485,7 @@ impl Browser {
                     &mut self.fonts,
                     x + 16,
                     y + if compact { 153 } else { 214 },
-                    if self.restart_tab_count > 1 {
-                        "cookies and history will be lost."
-                    } else {
-                        "memory-only cookies will be lost."
-                    },
+                    "cookies and Back/Forward lists are lost.",
                     13.,
                     palette.muted,
                 );
@@ -598,26 +597,36 @@ impl Browser {
                 palette.ink,
             );
             self.dialog_button(c, (x + 248, y + size_y), 34, "+", Action::ScaleUp, 5);
-            if !compact && w >= 560 {
-                let search_label = format!("Search: {}", self.search_engine.label());
+            if self.settings_choices_visible() {
+                let search_x = x + 290;
+                let bar_x = x + w as i32 - 130;
+                for (left, title) in [(search_x, "Search engine"), (bar_x, "Bookmarks bar")] {
+                    c.text(
+                        &mut self.fonts,
+                        left,
+                        y + size_y - 22,
+                        title,
+                        13.,
+                        palette.muted,
+                    );
+                }
                 self.dialog_button(
                     c,
-                    (x + 296, y + size_y),
-                    152,
-                    &search_label,
+                    (search_x, y + size_y),
+                    (bar_x - search_x - 8) as u32,
+                    self.search_engine.label(),
                     Action::CycleSearchEngine,
                     7,
                 );
-                let bar_label = if self.bookmarks_bar {
-                    "Bar: Shown"
-                } else {
-                    "Bar: Hidden"
-                };
                 self.dialog_button(
                     c,
-                    (x + 456, y + size_y),
-                    128,
-                    bar_label,
+                    (bar_x, y + size_y),
+                    114,
+                    if self.bookmarks_bar {
+                        "Shown"
+                    } else {
+                        "Hidden"
+                    },
                     Action::ToggleBookmarksBar,
                     8,
                 );
@@ -664,9 +673,6 @@ impl Browser {
         let h = self.height.saturating_sub(40).min(540);
         let x = (self.width - w) as i32 / 2;
         let y = (self.height - h) as i32 / 2;
-        self.bookmark_page = self
-            .bookmark_page
-            .min(self.bookmarks.len().saturating_sub(1) / self.bookmark_rows());
         c.rect(x, y, w, h, p.border);
         c.rect(x + 2, y + 2, w - 4, h - 4, p.panel);
         c.text(
@@ -792,26 +798,22 @@ impl Browser {
     }
 
     fn paint_omnibox_dropdown(&mut self, c: &mut Canvas, x: i32, w: u32) {
-        if self.omnibox.suggestions.is_empty() || w < 120 {
-            return;
-        }
-        let p = self.effective_theme().palette();
-        let row_h = 30i32;
-        let max_rows = ((self.height as i32 - 90) / row_h).clamp(1, 6) as usize;
-        let count = self.omnibox.suggestions.len().min(max_rows);
+        let count = self.omnibox.suggestions.len() as u32;
         if count == 0 {
             return;
         }
-        let y = 52;
-        let h = count as u32 * row_h as u32 + 4;
-        c.rect(x, y, w, h, p.border);
-        c.rect(x + 1, y + 1, w - 2, h - 2, p.panel);
-        for idx in 0..count {
-            let ry = y + 2 + idx as i32 * row_h;
+        let p = self.effective_theme().palette();
+        let y = SUGGESTION_TOP;
+        // At 360x240 there is room for six 25px rows above the status bar.
+        let available = self.height - self.page_footer() - y as u32 - 4;
+        let row_h = (available / count).min(30);
+        let h = count * row_h + 4;
+        self.overlay_panel(c, x, y, w, h);
+        for (idx, suggestion) in self.omnibox.suggestions.iter().enumerate() {
+            let ry = y + 2 + idx as i32 * row_h as i32;
             let selected = self.omnibox.selected == Some(idx);
-            let suggestion = self.omnibox.suggestions[idx].clone();
             if selected {
-                c.rect(x + 2, ry, w - 4, row_h as u32, p.selection);
+                c.rect(x + 2, ry, w - 4, row_h, p.selection);
             }
             let prefix = match suggestion.kind {
                 omnibox::SuggestionKind::Search => "? ",
@@ -822,15 +824,36 @@ impl Browser {
             };
             let full = format!("{prefix}{}", suggestion.label);
             let shown = fit_head(&mut self.fonts, &full, 13., w as f32 - 20.);
-            c.text(&mut self.fonts, x + 10, ry + 7, &shown, 13., p.ink);
+            c.text(
+                &mut self.fonts,
+                x + 10,
+                ry + (row_h as i32 - 16) / 2,
+                &shown,
+                13.,
+                p.ink,
+            );
             self.hits.push(Hit {
                 x: x + 2,
                 y: ry,
                 w: w - 4,
-                h: row_h as u32,
-                action: Action::OmniboxSelect(suggestion.target),
+                h: row_h,
+                action: Action::OmniboxSelect(suggestion.target.clone()),
             });
         }
+    }
+
+    fn overlay_panel(&mut self, c: &mut Canvas, x: i32, y: i32, w: u32, h: u32) {
+        let p = self.effective_theme().palette();
+        c.rect(x, y, w, h, p.border);
+        c.rect(x + 1, y + 1, w - 2, h - 2, p.panel);
+        // Cover the page and bookmark bar even between the controls.
+        self.hits.push(Hit {
+            x,
+            y,
+            w,
+            h,
+            action: Action::OverlayBackground,
+        });
     }
 
     fn paint_find_bar(&mut self, c: &mut Canvas) {
@@ -844,8 +867,7 @@ impl Browser {
         let h = 36u32;
         let x = (page_w as i32 - w as i32 - 14).max(6);
         let y = self.page_top() + 8;
-        c.rect(x, y, w, h, p.border);
-        c.rect(x + 1, y + 1, w - 2, h - 2, p.panel);
+        self.overlay_panel(c, x, y, w, h);
 
         let btn_area = 94u32;
         let count_str = if self.find.query.is_empty() {
@@ -953,9 +975,6 @@ impl Browser {
         let x = (self.width - w) as i32 / 2;
         let y = (self.height - h) as i32 / 2;
         let rows = self.bookmark_rows();
-        self.history_page = self
-            .history_page
-            .min(self.browsing_history.len().saturating_sub(1) / rows);
         c.rect(x, y, w, h, p.border);
         c.rect(x + 2, y + 2, w - 4, h - 4, p.panel);
         c.text(
@@ -1074,9 +1093,6 @@ impl Browser {
         let x = (self.width - w) as i32 / 2;
         let y = (self.height - h) as i32 / 2;
         let rows = self.bookmark_rows();
-        self.download_page = self
-            .download_page
-            .min(self.downloads.len().saturating_sub(1) / rows);
         c.rect(x, y, w, h, p.border);
         c.rect(x + 2, y + 2, w - 4, h - 4, p.panel);
         c.text(
@@ -1150,7 +1166,7 @@ impl Browser {
             );
             index += 1;
         }
-        if !self.downloads.is_empty() && w >= 360 {
+        if self.has_finished_downloads() && w >= 360 {
             self.dialog_button(
                 c,
                 (x + 176, fy),

@@ -3,21 +3,13 @@
 use super::*;
 use modern::boa_engine::{JsSymbol, object::builtins::JsArray};
 
-pub(super) const MATCHES: &str = "host.dom.matches";
-pub(super) const WEBKIT_MATCHES: &str = "host.dom.webkitMatchesSelector";
-pub(super) const CLOSEST: &str = "host.dom.closest";
-pub(super) const NODELIST_ITEM: &str = "host.nodelist.item";
-
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        "host.dom.querySelector" => Some(("querySelector", 1)),
-        "host.dom.querySelectorAll" => Some(("querySelectorAll", 1)),
-        MATCHES => Some(("matches", 1)),
-        WEBKIT_MATCHES => Some(("webkitMatchesSelector", 1)),
-        CLOSEST => Some(("closest", 1)),
-        NODELIST_ITEM => Some(("item", 1)),
-        _ => None,
-    }
+host_methods! {
+    "host.dom.querySelector": 1,
+    "host.dom.querySelectorAll": 1,
+    MATCHES = "host.dom.matches": 1,
+    WEBKIT_MATCHES = "host.dom.webkitMatchesSelector": 1,
+    CLOSEST = "host.dom.closest": 1,
+    NODELIST_ITEM = "host.nodelist.item": 1,
 }
 
 fn query_root_id(this: &JsValue, context: &mut Context) -> JsResult<usize> {

@@ -1,25 +1,24 @@
 //! Independent bound-function admission tests. Authored sources, public Runtime
 //! APIs and ordinary paid ingress only; no page input or increased realm/stack cap.
 
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
+#[path = "support/stack.rs"]
+pub mod stack;
+
+#[path = "support/allocation.rs"]
+pub mod allocation;
+#[path = "support/exhaustion.rs"]
+pub mod exhaustion;
+
+use allocation::{deltas, leave as leave_budget, report};
+use exhaustion::{failure, latch};
+use mg_butane::runtime::{AllocationPhase, Host, Runtime, Value};
+use support::NoIo;
+
 const RECORD: u64 = 160;
 const SLOT: u64 = 64;
 const BIND_NAME: u64 = "Function.bind".len() as u64;
-
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
 
 #[derive(Default)]
 struct ProbeHost {
@@ -46,25 +45,6 @@ impl Host for ProbeHost {
             Ok(Value::Number(self.arguments.len() as f64))
         }
     }
-}
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
-}
-
-fn deltas(before: AllocationReport, after: AllocationReport) -> (u64, u64) {
-    assert_eq!(after.phases.bootstrap, before.phases.bootstrap);
-    assert_eq!(after.phases.source, before.phases.source);
-    assert_eq!(after.phases.ast, before.phases.ast);
-    assert_eq!(after.phases.regex_compile, before.phases.regex_compile);
-    assert_eq!(after.phases.regex_result, before.phases.regex_result);
-    let code = after.phases.function_code - before.phases.function_code;
-    let runtime = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, code + runtime);
-    (code, runtime)
 }
 
 fn target(runtime: &mut Runtime) -> Value {
@@ -98,52 +78,6 @@ fn chain(runtime: &mut Runtime, mut function: Value, count: usize) -> Value {
         function = bind(runtime, function, Value::Null, vec![]);
     }
     function
-}
-
-fn leave_budget(runtime: &mut Runtime, desired: u64) {
-    runtime.set_global("padding", Value::String(Vec::new()));
-    let remaining = LIMIT - report(runtime).accepted_bytes;
-    assert!(remaining > desired + 2);
-    runtime.set_global(
-        "padding",
-        Value::String(vec![b'p' as u16; ((remaining - desired) / 2) as usize]),
-    );
-    let after = report(runtime);
-    assert!(after.first_rejected.is_none());
-    assert!((desired..=desired + 1).contains(&(LIMIT - after.accepted_bytes)));
-}
-
-fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
-    assert_eq!(
-        runtime
-            .execute("var forbidden_later=true;", &mut NoIo)
-            .unwrap_err(),
-        error
-    );
-    assert_eq!(runtime.get_global("forbidden_later"), Value::Undefined);
-    assert_eq!(
-        call(runtime, Value::Native("Number".into()), vec![]).unwrap_err(),
-        error
-    );
-    runtime.set_global("forbidden_ingress", Value::text("not admitted"));
-    assert_eq!(runtime.get_global("forbidden_ingress"), Value::Undefined);
-    assert_eq!(report(runtime), first);
-}
-
-fn failure(
-    runtime: &Runtime,
-    error: &str,
-    phase: AllocationPhase,
-    request: u64,
-) -> AllocationReport {
-    assert!(error.contains("allocation budget exhausted"), "{error}");
-    let first = report(runtime);
-    let rejected = first.first_rejected.unwrap();
-    assert_eq!(rejected.phase, phase);
-    assert_eq!(rejected.requested_bytes, request);
-    assert_eq!(rejected.accepted_bytes, first.accepted_bytes);
-    assert!(request > LIMIT - first.accepted_bytes);
-    first
 }
 
 #[test]
@@ -601,45 +535,11 @@ fn combined_expression_and_bound_reentry_remains_bounded_on_default_stack() {
         }
         return;
     }
-    use std::{
-        process::{Child, Command, Stdio},
-        time::{Duration, Instant},
-    };
-    struct OwnedChild(Child);
-    impl Drop for OwnedChild {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "combined_expression_and_bound_reentry_remains_bounded_on_default_stack",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("start only the owned default-stack resource test child"),
+    stack::run(
+        "combined_expression_and_bound_reentry_remains_bounded_on_default_stack",
+        CHILD,
+        10,
+        10,
+        stack::Output::Quiet,
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            assert!(
-                status.success(),
-                "owned bound-resource child failed: {status}"
-            );
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "owned bound-resource child deadline"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }

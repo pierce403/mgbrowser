@@ -814,12 +814,9 @@ impl Canvas {
             return;
         }
         let size = font_size(size);
-        let Some(ref font_face) = fonts.font else {
+        let Some(ascent) = fonts.ascent(size) else {
             return;
         };
-        let ascent = font_face
-            .horizontal_line_metrics(size)
-            .map_or(size, |metrics| metrics.ascent);
         let baseline = y as f32 + ascent;
         let has_rclip = self.has_rounded_clip();
         let mut pen = x as f32;
@@ -1005,7 +1002,7 @@ impl Canvas {
     /// Paint a CSS `box-shadow` (outer or `inset`) using CSS Backgrounds 3 §7.1
     /// geometry: outer shadows mask out `border_logical`'s interior even when the
     /// element background is transparent; `inset` shadows clip strictly to
-    /// `padding_logical`'s interior.
+    /// `padding_logical`'s interior. A NaN alpha leaves the canvas untouched.
     #[allow(clippy::too_many_arguments)]
     pub fn paint_box_shadow(
         &mut self,
@@ -1021,7 +1018,11 @@ impl Canvas {
         scroll: i32,
     ) {
         let base_alpha = alpha.clamp(0.0, 1.0);
-        if base_alpha <= 0.0 || !offset_x.is_finite() || !offset_y.is_finite() {
+        if base_alpha.is_nan()
+            || base_alpha <= 0.0
+            || !offset_x.is_finite()
+            || !offset_y.is_finite()
+        {
             return;
         }
         let blur_phys = if blur_radius.is_finite() {
@@ -1056,257 +1057,139 @@ impl Canvas {
         let has_rclip = self.has_rounded_clip();
         let stride = self.width as usize;
 
-        if !inset {
-            let border_phys = border_logical.to_physical(self, scroll);
-            let shadow_phys = if blur_phys <= 0.05 {
-                let s_log = border_logical.offset_and_spread(offset_x, offset_y, spread_radius);
-                if s_log.w <= 0.0 || s_log.h <= 0.0 {
-                    return;
+        // A sharp shadow moves in logical coordinates before edge snapping.
+        // Blur uses the scaled offset and spread on the physical mask.
+        let logical = if inset {
+            padding_logical
+        } else {
+            border_logical
+        };
+        let mask = logical.to_physical(self, scroll);
+        if inset && (mask.w <= 0.0 || mask.h <= 0.0) {
+            return;
+        }
+        let spread = if inset { -spread_radius } else { spread_radius };
+        let sharp = blur_phys <= 0.05;
+        let source = if sharp {
+            let r = logical.offset_and_spread(offset_x, offset_y, spread);
+            (r.w > 0.0 && r.h > 0.0).then(|| r.to_physical(self, scroll))
+        } else {
+            let r = mask.offset_and_spread(
+                offset_x * self.scale,
+                offset_y * self.scale,
+                spread * self.scale,
+            );
+            (r.w > 0.0 && r.h > 0.0).then_some(r)
+        };
+
+        // An empty outer shadow draws nothing. A collapsed inset hole leaves
+        // the entire padding box shaded, even when a blur was requested.
+        let (bounds, pad) = if inset {
+            (mask, 0.0)
+        } else if let Some(r) = source
+            && r.w > 0.0
+            && r.h > 0.0
+        {
+            (r, pad_blur)
+        } else {
+            return;
+        };
+        let left = clamp_x((bounds.x - pad).floor());
+        let top = clamp_y((bounds.y - pad).floor());
+        let right = clamp_x((bounds.x + bounds.w + pad).ceil());
+        let bottom = clamp_y((bounds.y + bounds.h + pad).ceil());
+        if left >= right || top >= bottom {
+            return;
+        }
+        for sy in top..bottom {
+            let row_start = sy * stride;
+            for sx in left..right {
+                let ux = sx as u32;
+                let uy = sy as u32;
+                if (inset && mask.pixel_is_wholly_outside(ux, uy))
+                    || (!inset && mask.pixel_is_wholly_inside(ux, uy))
+                {
+                    continue;
                 }
-                s_log.to_physical(self, scroll)
-            } else {
-                let s_phys = border_phys.offset_and_spread(
-                    offset_x * self.scale,
-                    offset_y * self.scale,
-                    spread_radius * self.scale,
-                );
-                if s_phys.w <= 0.0 || s_phys.h <= 0.0 {
-                    return;
-                }
-                s_phys
-            };
-            if shadow_phys.w <= 0.0 || shadow_phys.h <= 0.0 {
-                return;
-            }
-            let left = clamp_x((shadow_phys.x - pad_blur).floor());
-            let top = clamp_y((shadow_phys.y - pad_blur).floor());
-            let right = clamp_x((shadow_phys.x + shadow_phys.w + pad_blur).ceil());
-            let bottom = clamp_y((shadow_phys.y + shadow_phys.h + pad_blur).ceil());
-            if left >= right || top >= bottom {
-                return;
-            }
-            for sy in top..bottom {
-                let row_start = sy * stride;
-                for sx in left..right {
-                    let ux = sx as u32;
-                    let uy = sy as u32;
-                    if border_phys.pixel_is_wholly_inside(ux, uy) {
+                let clip_cov = if has_rclip {
+                    let c = self.rounded_clip_coverage(ux, uy);
+                    if c == 0 {
                         continue;
                     }
-                    let clip_cov = if has_rclip {
-                        let c = self.rounded_clip_coverage(ux, uy);
-                        if c == 0 {
-                            continue;
-                        }
-                        f32::from(c) / 255.0
+                    f32::from(c) / 255.0
+                } else {
+                    1.0
+                };
+                let cov = if sharp && let Some(shape) = source.as_ref() {
+                    // Sample both edges together. Multiplying two independent
+                    // pixel averages would leak color across coincident edges.
+                    let (outer, hole) = if inset {
+                        (&mask, shape)
                     } else {
-                        1.0
+                        (shape, &mask)
                     };
-                    let cov = if blur_phys <= 0.05 {
-                        if shadow_phys.pixel_is_wholly_outside(ux, uy) {
-                            continue;
-                        }
-                        if shadow_phys.pixel_is_wholly_inside(ux, uy)
-                            && border_phys.pixel_is_wholly_outside(ux, uy)
-                        {
-                            1.0
-                        } else {
-                            let mut hits = 0u32;
-                            for dy in SUBSAMPLES_4X4 {
-                                let py = sy as f32 + dy;
-                                for dx in SUBSAMPLES_4X4 {
-                                    let px = sx as f32 + dx;
-                                    if shadow_phys.contains_point(px, py)
-                                        && !border_phys.contains_point(px, py)
-                                    {
-                                        hits += 1;
-                                    }
-                                }
-                            }
-                            if hits == 0 {
-                                continue;
-                            }
-                            hits as f32 * (1.0 / 16.0)
-                        }
+                    if (inset && hole.pixel_is_wholly_inside(ux, uy))
+                        || (!inset && outer.pixel_is_wholly_outside(ux, uy))
+                    {
+                        continue;
+                    }
+                    if outer.pixel_is_wholly_inside(ux, uy) && hole.pixel_is_wholly_outside(ux, uy)
+                    {
+                        1.0
                     } else {
-                        let mask_out = if border_phys.pixel_is_wholly_outside(ux, uy) {
-                            1.0
-                        } else {
-                            let mut out_hits = 0u32;
-                            for dy in SUBSAMPLES_4X4 {
-                                let py = sy as f32 + dy;
-                                for dx in SUBSAMPLES_4X4 {
-                                    let px = sx as f32 + dx;
-                                    if !border_phys.contains_point(px, py) {
-                                        out_hits += 1;
-                                    }
-                                }
-                            }
-                            if out_hits == 0 {
-                                continue;
-                            }
-                            out_hits as f32 * (1.0 / 16.0)
-                        };
-                        blurred_rounded_rect_coverage(
+                        shadow_samples(ux, uy, |x, y| {
+                            outer.contains_point(x, y) && !hole.contains_point(x, y)
+                        })
+                    }
+                } else {
+                    let full = if inset {
+                        mask.pixel_is_wholly_inside(ux, uy)
+                    } else {
+                        mask.pixel_is_wholly_outside(ux, uy)
+                    };
+                    let visible = if full {
+                        1.0
+                    } else {
+                        shadow_samples(ux, uy, |x, y| mask.contains_point(x, y) == inset)
+                    };
+                    if visible == 0.0 {
+                        continue;
+                    }
+                    if let Some(shape) = source.as_ref() {
+                        let blur = blurred_rounded_rect_coverage(
                             sx as f32 + 0.5,
                             sy as f32 + 0.5,
-                            &shadow_phys,
+                            shape,
                             sigma,
-                        ) * mask_out
-                    };
-                    let eff_a = (base_alpha * cov * clip_cov).clamp(0.0, 1.0);
-                    if eff_a <= 1.0 / 512.0 {
-                        continue;
-                    }
-                    let dst = self.pixels[row_start + sx];
-                    if eff_a >= 1.0 {
-                        self.pixels[row_start + sx] = color & 0x00ff_ffff;
+                        );
+                        if inset {
+                            (1.0 - blur).clamp(0.0, 1.0) * visible
+                        } else {
+                            blur * visible
+                        }
                     } else {
-                        let inv = 1.0 - eff_a;
-                        let r = (fg_rgb[0] * eff_a + ((dst >> 16) & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        let g = (fg_rgb[1] * eff_a + ((dst >> 8) & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        let b = (fg_rgb[2] * eff_a + (dst & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        self.pixels[row_start + sx] = (r << 16) | (g << 8) | b;
+                        visible
                     }
+                };
+                let eff_a = (base_alpha * cov * clip_cov).clamp(0.0, 1.0);
+                if eff_a <= 1.0 / 512.0 {
+                    continue;
                 }
-            }
-        } else {
-            let pad_phys = padding_logical.to_physical(self, scroll);
-            if pad_phys.w <= 0.0 || pad_phys.h <= 0.0 {
-                return;
-            }
-            let hole_phys = if blur_phys <= 0.05 {
-                let h_log = padding_logical.offset_and_spread(offset_x, offset_y, -spread_radius);
-                (h_log.w > 0.0 && h_log.h > 0.0).then(|| h_log.to_physical(self, scroll))
-            } else {
-                let h_phys = pad_phys.offset_and_spread(
-                    offset_x * self.scale,
-                    offset_y * self.scale,
-                    -spread_radius * self.scale,
-                );
-                (h_phys.w > 0.0 && h_phys.h > 0.0).then_some(h_phys)
-            };
-            let left = clamp_x(pad_phys.x.floor());
-            let top = clamp_y(pad_phys.y.floor());
-            let right = clamp_x((pad_phys.x + pad_phys.w).ceil());
-            let bottom = clamp_y((pad_phys.y + pad_phys.h).ceil());
-            if left >= right || top >= bottom {
-                return;
-            }
-            for sy in top..bottom {
-                let row_start = sy * stride;
-                for sx in left..right {
-                    let ux = sx as u32;
-                    let uy = sy as u32;
-                    if pad_phys.pixel_is_wholly_outside(ux, uy) {
-                        continue;
-                    }
-                    let clip_cov = if has_rclip {
-                        let c = self.rounded_clip_coverage(ux, uy);
-                        if c == 0 {
-                            continue;
-                        }
-                        f32::from(c) / 255.0
-                    } else {
-                        1.0
-                    };
-                    let cov = match hole_phys {
-                        None => {
-                            if pad_phys.pixel_is_wholly_inside(ux, uy) {
-                                1.0
-                            } else {
-                                let mut hits = 0u32;
-                                for dy in SUBSAMPLES_4X4 {
-                                    let py = sy as f32 + dy;
-                                    for dx in SUBSAMPLES_4X4 {
-                                        if pad_phys.contains_point(sx as f32 + dx, py) {
-                                            hits += 1;
-                                        }
-                                    }
-                                }
-                                hits as f32 * (1.0 / 16.0)
-                            }
-                        }
-                        Some(ref hole) if blur_phys <= 0.05 => {
-                            if hole.pixel_is_wholly_inside(ux, uy) {
-                                continue;
-                            }
-                            if pad_phys.pixel_is_wholly_inside(ux, uy)
-                                && hole.pixel_is_wholly_outside(ux, uy)
-                            {
-                                1.0
-                            } else {
-                                let mut hits = 0u32;
-                                for dy in SUBSAMPLES_4X4 {
-                                    let py = sy as f32 + dy;
-                                    for dx in SUBSAMPLES_4X4 {
-                                        let px = sx as f32 + dx;
-                                        if pad_phys.contains_point(px, py)
-                                            && !hole.contains_point(px, py)
-                                        {
-                                            hits += 1;
-                                        }
-                                    }
-                                }
-                                if hits == 0 {
-                                    continue;
-                                }
-                                hits as f32 * (1.0 / 16.0)
-                            }
-                        }
-                        Some(ref hole) => {
-                            let pad_in = if pad_phys.pixel_is_wholly_inside(ux, uy) {
-                                1.0
-                            } else {
-                                let mut hits = 0u32;
-                                for dy in SUBSAMPLES_4X4 {
-                                    let py = sy as f32 + dy;
-                                    for dx in SUBSAMPLES_4X4 {
-                                        if pad_phys.contains_point(sx as f32 + dx, py) {
-                                            hits += 1;
-                                        }
-                                    }
-                                }
-                                if hits == 0 {
-                                    continue;
-                                }
-                                hits as f32 * (1.0 / 16.0)
-                            };
-                            let hole_cov = blurred_rounded_rect_coverage(
-                                sx as f32 + 0.5,
-                                sy as f32 + 0.5,
-                                hole,
-                                sigma,
-                            );
-                            (1.0 - hole_cov).clamp(0.0, 1.0) * pad_in
-                        }
-                    };
-                    let eff_a = (base_alpha * cov * clip_cov).clamp(0.0, 1.0);
-                    if eff_a <= 1.0 / 512.0 {
-                        continue;
-                    }
-                    let dst = self.pixels[row_start + sx];
-                    if eff_a >= 1.0 {
-                        self.pixels[row_start + sx] = color & 0x00ff_ffff;
-                    } else {
-                        let inv = 1.0 - eff_a;
-                        let r = (fg_rgb[0] * eff_a + ((dst >> 16) & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        let g = (fg_rgb[1] * eff_a + ((dst >> 8) & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        let b = (fg_rgb[2] * eff_a + (dst & 255) as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u32;
-                        self.pixels[row_start + sx] = (r << 16) | (g << 8) | b;
-                    }
+                let dst = self.pixels[row_start + sx];
+                if eff_a >= 1.0 {
+                    self.pixels[row_start + sx] = color & 0x00ff_ffff;
+                } else {
+                    let inv = 1.0 - eff_a;
+                    let r = (fg_rgb[0] * eff_a + ((dst >> 16) & 255) as f32 * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u32;
+                    let g = (fg_rgb[1] * eff_a + ((dst >> 8) & 255) as f32 * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u32;
+                    let b = (fg_rgb[2] * eff_a + (dst & 255) as f32 * inv)
+                        .round()
+                        .clamp(0.0, 255.0) as u32;
+                    self.pixels[row_start + sx] = (r << 16) | (g << 8) | b;
                 }
             }
         }
@@ -1397,12 +1280,9 @@ impl Canvas {
         blur_phys: f32,
     ) {
         let size = font_size(size);
-        let Some(ref font_face) = fonts.font else {
+        let Some(ascent) = fonts.ascent(size) else {
             return;
         };
-        let ascent = font_face
-            .horizontal_line_metrics(size)
-            .map_or(size, |metrics| metrics.ascent);
         let baseline = fy + ascent;
         let sigma = (blur_phys * 0.5).clamp(0.25, 16.0);
         let rad = (sigma * 2.5).ceil() as i64;
@@ -1660,6 +1540,19 @@ fn gaussian_cdf_fast(z: f32) -> f32 {
     if z < 0.0 { half_erfc } else { 1.0 - half_erfc }
 }
 
+fn shadow_samples(sx: u32, sy: u32, contains: impl Fn(f32, f32) -> bool) -> f32 {
+    let mut hits = 0;
+    for dy in SUBSAMPLES_4X4 {
+        let y = sy as f32 + dy;
+        for dx in SUBSAMPLES_4X4 {
+            if contains(sx as f32 + dx, y) {
+                hits += 1;
+            }
+        }
+    }
+    hits as f32 * (1.0 / 16.0)
+}
+
 fn blurred_rounded_rect_coverage(px: f32, py: f32, rect: &RoundedRect, sigma: f32) -> f32 {
     if rect.w <= 0.0 || rect.h <= 0.0 || sigma <= 0.0 {
         return 0.0;
@@ -1789,9 +1682,13 @@ struct PositionedGlyph {
     y_offset: f32,
 }
 
-pub struct Fonts {
+struct ParsedFace {
     bytes: Vec<u8>,
-    font: Option<fontdue::Font>,
+    raster: fontdue::Font,
+}
+
+pub struct Fonts {
+    face: Option<Rc<ParsedFace>>,
     cache: HashMap<(u16, u32), (fontdue::Metrics, Vec<u8>)>,
     cached_bytes: usize,
     shape_cache: HashMap<(u64, u32), (Box<str>, f32, Rc<[PositionedGlyph]>)>,
@@ -1807,8 +1704,7 @@ impl Fonts {
     /// where no font bytes or filesystem access exist.
     pub(crate) fn fallback_metrics() -> Self {
         Self {
-            bytes: Vec::new(),
-            font: None,
+            face: None,
             cache: HashMap::new(),
             cached_bytes: 0,
             shape_cache: HashMap::new(),
@@ -1823,20 +1719,12 @@ impl Fonts {
     /// Parse caller-owned font data without selecting a platform font or doing I/O.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
         let bytes = crate::woff::decode_font_bytes(bytes)?;
-        let font = fontdue::Font::from_bytes(&*bytes, fontdue::FontSettings::default())
+        let raster = fontdue::Font::from_bytes(&*bytes, fontdue::FontSettings::default())
             .map_err(|error| format!("Cannot rasterize font: {error}"))?;
         rustybuzz::Face::from_slice(&bytes, 0).ok_or_else(|| "Cannot shape font".to_owned())?;
         Ok(Self {
-            bytes,
-            font: Some(font),
-            cache: HashMap::new(),
-            cached_bytes: 0,
-            shape_cache: HashMap::new(),
-            shape_cached_bytes: 0,
-            shaping_stats: Default::default(),
-            synthetic_styles: false,
-            bold: None,
-            families: HashMap::new(),
+            face: Some(Rc::new(ParsedFace { bytes, raster })),
+            ..Self::fallback_metrics()
         })
     }
 
@@ -1845,6 +1733,24 @@ impl Fonts {
         let mut fonts = Self::from_bytes(bytes)?;
         fonts.bold = bold.map(Self::from_bytes).transpose()?.map(Box::new);
         Ok(fonts)
+    }
+
+    /// Share only the immutable base faces. Page fonts, text and caches start empty.
+    pub fn for_new_page(&self) -> Self {
+        Self {
+            face: self.face.clone(),
+            bold: self.bold.as_ref().map(|face| Box::new(face.for_new_page())),
+            ..Self::fallback_metrics()
+        }
+    }
+
+    fn raster(&self) -> Option<&fontdue::Font> {
+        self.face.as_ref().map(|face| &face.raster)
+    }
+
+    fn ascent(&self, size: f32) -> Option<f32> {
+        let metrics = self.raster()?.horizontal_line_metrics(size);
+        Some(metrics.map_or(size, |m| m.ascent))
     }
 
     pub fn clear_families(&mut self) {
@@ -1920,7 +1826,7 @@ impl Fonts {
     /// Measure the same shaped advances that `Canvas::text` paints.
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
         let size = font_size(size);
-        if self.font.is_none() {
+        if self.face.is_none() {
             return (text.chars().count() as f32 * size * 0.6).max(0.0);
         }
         if text.len() <= 256 {
@@ -1943,8 +1849,7 @@ impl Fonts {
 
     pub fn line_height(&self, size: f32) -> i32 {
         let size = font_size(size);
-        self.font
-            .as_ref()
+        self.raster()
             .and_then(|f| f.horizontal_line_metrics(size))
             .map_or(size * 1.25, |metrics| metrics.new_line_size)
             .ceil() as i32
@@ -1953,12 +1858,38 @@ impl Fonts {
     /// Logical-pixel-aligned normal CSS line metrics. Round ascent and descent
     /// separately, retaining a stable baseline independent of output scale.
     pub fn css_line_height(&self, size: f32) -> f32 {
+        self.css_line_metrics(size, false).1
+    }
+
+    fn weighted(&self, bold: bool) -> &Self {
+        if bold {
+            self.bold.as_deref().unwrap_or(self)
+        } else {
+            self
+        }
+    }
+
+    pub(crate) fn x_height(&self, size: f32, bold: bool) -> f32 {
+        if size <= 0. {
+            return 0.;
+        }
         let size = font_size(size);
-        self.font
-            .as_ref()
+        self.weighted(bold)
+            .raster()
+            .filter(|f| f.has_glyph('x'))
+            .map(|f| f.metrics('x', size).bounds.height.round())
+            .filter(|h| h.is_finite() && *h > 0.)
+            .unwrap_or(size * 0.5)
+    }
+
+    pub(crate) fn css_line_metrics(&self, size: f32, bold: bool) -> (f32, f32) {
+        let size = font_size(size);
+        self.weighted(bold)
+            .raster()
             .and_then(|f| f.horizontal_line_metrics(size))
-            .map_or(size * 1.2, |metrics| {
-                metrics.ascent.round() - metrics.descent.round() + metrics.line_gap.round()
+            .map_or((size, size * 1.2), |m| {
+                let ascent = m.ascent.round();
+                (ascent, ascent - m.descent.round() + m.line_gap.round())
             })
     }
 
@@ -1979,7 +1910,8 @@ impl Fonts {
         };
         self.shaping_stats.misses = self.shaping_stats.misses.saturating_add(1);
         // The face was validated when the font was loaded and bytes are private.
-        let face = rustybuzz::Face::from_slice(&self.bytes, 0).expect("validated font face");
+        let bytes = &self.face.as_ref().expect("validated font face").bytes;
+        let face = rustybuzz::Face::from_slice(bytes, 0).expect("validated font face");
         let scale = size / face.units_per_em() as f32;
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(text);
@@ -2028,8 +1960,7 @@ impl Fonts {
         let key = (id, size.to_bits());
         if !self.cache.contains_key(&key) {
             let glyph = self
-                .font
-                .as_ref()
+                .raster()
                 .expect("validated font face")
                 .rasterize_indexed(id, size);
             if self.cached_bytes + glyph.1.len() > GLYPH_CACHE_BYTES
@@ -2058,6 +1989,26 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn pages_share_only_parsed_faces() {
+        let mut first = shaping_fonts();
+        first.bold = Some(Box::new(shaping_fonts()));
+        first.register_family("web", first.face.as_ref().unwrap().bytes.clone());
+        let width = first.width_weight("bold", 17., true);
+        Canvas::new(70, 40, 0).text(&mut first, 1, 2, "one", 16., 1);
+        assert!(!first.cache.is_empty());
+        assert_eq!(first.families.len(), 1);
+        let mut next = first.for_new_page();
+        for bold in [false, true] {
+            let face = |f: &Fonts| f.weighted(bold).face.clone().unwrap();
+            assert!(Rc::ptr_eq(&face(&first), &face(&next)));
+        }
+        assert!(next.cache.is_empty() && next.families.is_empty());
+        assert_eq!(next.shaping_cache_stats(), ShapingCacheStats::default());
+        drop(first);
+        assert_eq!(next.width_weight("bold", 17., true), width);
     }
 
     #[test]
@@ -2094,7 +2045,7 @@ mod tests {
     #[test]
     fn shaping_totals_survive_retired_downloaded_faces() {
         let mut fonts = shaping_fonts();
-        fonts.register_family("fixture", fonts.bytes.clone());
+        fonts.register_family("fixture", fonts.face.as_ref().unwrap().bytes.clone());
         fonts
             .select_family(&["fixture".into()])
             .width("fixture", 16.);
@@ -2426,7 +2377,7 @@ mod tests {
     #[test]
     fn synthetic_bold_and_italic_apply_only_to_downloaded_families() {
         let mut fonts = shaping_fonts();
-        fonts.register_family("WebMono", fonts.bytes.clone());
+        fonts.register_family("WebMono", fonts.face.as_ref().unwrap().bytes.clone());
 
         // System fonts without a bold face keep exact regular pixels.
         let mut sys_reg = Canvas::new(160, 40, 0xffffff);

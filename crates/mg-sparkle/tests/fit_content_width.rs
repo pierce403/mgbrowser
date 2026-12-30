@@ -1,55 +1,11 @@
 //! Intrinsic width keywords: generic sizing, not site-specific CSS.
-use mg_sparkle::{
-    document::{Document, parse},
-    paint::Fonts,
-    render::{Controls, Frame, LayoutBox, Viewport, render_scaled},
-    style,
-};
+pub mod common;
 
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}}</style>{body}"
-        ),
-        "https://fixture.example/",
-    )
-}
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
-}
+use common::{fonts, rect, width_document as document};
+use mg_sparkle::{document::Document, render::Frame, style};
+
 fn frame(document: &Document, width: u32, scale: f32) -> Frame {
-    let frame = render_scaled(
-        document,
-        &mut fonts(),
-        Viewport {
-            width,
-            height: 300,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    );
-    assert!(
-        !frame
-            .diagnostics
-            .entries
-            .iter()
-            .any(|d| matches!(d.kind, "css-parse" | "style-fallback" | "layout-fallback")),
-        "{:?}",
-        frame.diagnostics
-    );
-    frame
-}
-fn rect<'a>(doc: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = doc.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|r| r.node == id).unwrap()
+    common::styled_frame(document, width, 300, 0, scale)
 }
 
 #[test]
@@ -249,17 +205,7 @@ fn max_keyword_preservation_keeps_function_and_unresolved_grid_area_truthful() {
     let doc = document(
         "<div style='display:grid;grid-template-columns:1fr 1fr'><div style='width:200px;max-width:fit-content'>text</div></div>",
     );
-    let f = render_scaled(
-        &doc,
-        &mut fonts(),
-        Viewport {
-            width: 320,
-            height: 300,
-            scroll: 0,
-        },
-        &Controls::default(),
-        1.0,
-    );
+    let f = common::render_at(&doc, 320, 300, 0, 1.0);
     assert!(
         f.diagnostics
             .entries
@@ -336,17 +282,7 @@ fn min_keyword_is_typed_but_function_and_grid_area_remain_explicit_boundaries() 
     let doc = document(
         "<div style='display:grid;grid-template-columns:1fr 1fr'><div style='min-width:fit-content'>text</div></div>",
     );
-    let f = render_scaled(
-        &doc,
-        &mut fonts(),
-        Viewport {
-            width: 320,
-            height: 300,
-            scroll: 0,
-        },
-        &Controls::default(),
-        1.0,
-    );
+    let f = common::render_at(&doc, 320, 300, 0, 1.0);
     assert!(
         f.diagnostics
             .entries

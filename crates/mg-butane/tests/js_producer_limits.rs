@@ -7,9 +7,12 @@
 //! Static operator storage subtracts the independently counted removed buffers
 //! from historical AST/total pins only; docs/STATIC_OPERATORS.md records evidence.
 
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::report;
 use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
 
-const LIMIT: u64 = 4 * 1024 * 1024;
 const ORIGINAL: &str = "TypeError: property access on null or undefined";
 const CAUGHT: &str = "var box={length:undefined},rounds=0,last='';for(var i=0;i<64;i++){try{box.length.name;}catch(e){last=e;rounds++;}}rounds;";
 const MISSING: &str = "var box={},rounds=0,last='';for(var i=0;i<64;i++){try{box.length.name;}catch(e){last=e;rounds++;}}rounds;";
@@ -43,13 +46,6 @@ impl Host for Fixture {
         self.calls += 1;
         Ok(Value::Null)
     }
-}
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
 }
 
 fn exact(runtime: &Runtime, accepted: u64, expected: [u64; 7]) {

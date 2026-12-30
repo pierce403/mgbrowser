@@ -3,24 +3,17 @@
 //! and evaluates no extra code. Only escaping host diagnostics gain the suffix.
 //! Inputs are authored fixtures, not website source or a substitute JS engine.
 
+mod support;
+
+#[path = "support/vocabulary.rs"]
+mod vocabulary;
+
 use mg_butane::runtime::{Host, Runtime, Value};
+use support::NoIo;
 
 const CAUGHT: &str = "TypeError: property access on null or undefined";
 const UNCAUGHT: &str =
     "Uncaught JavaScript exception: TypeError: property access on null or undefined";
-
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
 
 // Additive host-only context: keep the complete original member block and
 // explicitly author each immediate producer expectation, never infer it from
@@ -345,85 +338,7 @@ fn short_circuit_and_conditional_branches_never_report_unevaluated_accesses() {
 
 #[test]
 fn complete_declared_standard_key_vocabulary_is_named_without_guessing() {
-    let keys = [
-        "prototype",
-        "constructor",
-        "length",
-        "name",
-        "message",
-        "call",
-        "apply",
-        "bind",
-        "toString",
-        "valueOf",
-        "forEach",
-        "map",
-        "filter",
-        "some",
-        "every",
-        "reduce",
-        "push",
-        "pop",
-        "shift",
-        "unshift",
-        "slice",
-        "join",
-        "concat",
-        "indexOf",
-        "includes",
-        "reverse",
-        "appendChild",
-        "removeChild",
-        "insertBefore",
-        "remove",
-        "addEventListener",
-        "removeEventListener",
-        "querySelector",
-        "querySelectorAll",
-        "getElementById",
-        "getElementsByTagName",
-        "getElementsByClassName",
-        "createElement",
-        "createTextNode",
-        "setAttribute",
-        "getAttribute",
-        "hasAttribute",
-        "removeAttribute",
-        "textContent",
-        "innerHTML",
-        "innerText",
-        "style",
-        "classList",
-        "className",
-        "id",
-        "parentNode",
-        "parentElement",
-        "firstChild",
-        "lastChild",
-        "nextSibling",
-        "previousSibling",
-        "ownerDocument",
-        "documentElement",
-        "head",
-        "body",
-        "children",
-        "childNodes",
-        "forms",
-        "elements",
-        "document",
-        "navigator",
-        "location",
-        "href",
-        "search",
-        "cookie",
-        "userAgent",
-        "getComputedStyle",
-        "onload",
-        "onclick",
-        "submit",
-        "focus",
-    ];
-    for key in keys {
+    for key in vocabulary::MEMBER_KEYS {
         diagnostic(
             &format!("null['{key}'];"),
             "resolve-read",

@@ -55,6 +55,7 @@ pub struct Document {
     pub resources: HashMap<String, ResourceData>,
     /// Bounded, human-readable resource failures, without discarding the page.
     pub resource_warnings: Vec<String>,
+    html_doctype: bool,
     scripting_enabled: bool,
     interactive_style_budget: bool,
 }
@@ -161,6 +162,16 @@ pub struct Node {
 }
 
 impl Node {
+    fn new(tag: impl Into<String>, parent: usize) -> Self {
+        Self {
+            tag: tag.into(),
+            parent,
+            text: String::new(),
+            attributes: Vec::new(),
+            children: Vec::new(),
+        }
+    }
+
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
@@ -178,6 +189,37 @@ impl Document {
     /// content must stay hidden in both projected and styled DOM rendering.
     pub fn scripting_enabled(&self) -> bool {
         self.scripting_enabled
+    }
+
+    pub fn has_html_doctype(&self) -> bool {
+        self.html_doctype
+    }
+
+    pub(crate) fn uses_style(&self, sheets: &[StylesheetSource]) -> bool {
+        self.html_doctype
+            || !sheets.is_empty()
+            || !self.resources.is_empty()
+            || self
+                .nodes
+                .iter()
+                .any(|node| node.has("style") || matches!(node.tag.as_str(), "svg" | "canvas"))
+    }
+
+    /// A node projection does not carry the original doctype or fetched resources.
+    pub fn take_page_resources(&mut self, page: &mut Self) {
+        self.html_doctype = page.html_doctype;
+        self.stylesheets = std::mem::take(&mut page.stylesheets);
+        self.resources = std::mem::take(&mut page.resources);
+        self.resource_warnings = std::mem::take(&mut page.resource_warnings);
+    }
+
+    /// Rebuild visible items after a native edit in the original parsing mode.
+    pub fn reproject(&mut self, page_url: &str) -> Result<(), String> {
+        let mut next = project_checked(&mut self.nodes, page_url, self.scripting_enabled)?;
+        next.take_page_resources(self);
+        next.interactive_style_budget = self.interactive_style_budget;
+        *self = next;
+        Ok(())
     }
 
     pub fn set_interactive_style_budget(&mut self, enabled: bool) {
@@ -309,8 +351,8 @@ impl Document {
 
     /// Select the preferred image URL reference for an `<img>` element, honoring
     /// enclosing `<picture><source srcset type media>` and `<img srcset>` while
-    /// skipping unsupported image formats (such as WebP/AVIF) when a supported
-    /// PNG/JPEG/GIF/SVG candidate or `<img src>` fallback is available.
+    /// skipping unsupported image formats (such as AVIF) when a supported
+    /// PNG/JPEG/GIF/SVG/WebP candidate or `<img src>` fallback is available.
     pub fn effective_image_reference(
         &self,
         img_id: usize,
@@ -721,17 +763,58 @@ pub fn parse(html: &str, page_url: &str) -> Document {
 /// This remains the documented partial HTML tree builder (plus bounded XML/XHTML
 /// parsing for XML/XHTML documents), not full HTML5 parsing.
 pub fn parse_with_scripting(html: &str, page_url: &str, scripting: bool) -> Document {
-    let nodes = if is_xml_source(html, page_url) {
+    let html = html.strip_prefix('\u{feff}').unwrap_or(html);
+    let xml = is_xml_source(html, page_url);
+    let nodes = if xml {
         build_xml_tree(html)
     } else {
         build_tree(html)
     };
-    project_arena(nodes, page_url, scripting).0
+    let mut doc = project_arena(nodes, page_url, scripting).0;
+    doc.html_doctype = !xml && html_doctype(html);
+    doc
+}
+
+fn html_doctype(input: &str) -> bool {
+    let mut start = input[..input.floor_char_boundary(MAX_SOURCE)].trim_ascii_start();
+    while let Some(comment) = start.strip_prefix("<!--") {
+        let Some((_, rest)) = comment.split_once("-->") else {
+            return false;
+        };
+        start = rest.trim_ascii_start();
+    }
+    let Some((decl, _)) = start.split_once('>') else {
+        return false;
+    };
+    let mut parts = decl.split_ascii_whitespace();
+    parts
+        .next()
+        .is_some_and(|s| s.eq_ignore_ascii_case("<!doctype"))
+        && parts.next().is_some_and(|s| s.eq_ignore_ascii_case("html"))
+        && match parts.next() {
+            None => true,
+            Some(keyword) => {
+                keyword.eq_ignore_ascii_case("system")
+                    && matches!(
+                        parts.next(),
+                        Some("\"about:legacy-compat\"" | "'about:legacy-compat'")
+                    )
+                    && parts.next().is_none()
+            }
+        }
 }
 
 /// Project a worker-owned full arena without reparsing HTML or renumbering nodes.
 /// Detached trees remain in the arena but cannot supply visible content/forms.
-pub fn project_nodes(nodes: Vec<Node>, page_url: &str) -> Result<Document, String> {
+pub fn project_nodes(mut nodes: Vec<Node>, page_url: &str) -> Result<Document, String> {
+    project_checked(&mut nodes, page_url, true)
+}
+
+fn project_checked(
+    nodes: &mut Vec<Node>,
+    page_url: &str,
+    scripting: bool,
+) -> Result<Document, String> {
     if nodes.is_empty() || nodes.len() > MAX_NODES {
         return Err("Invalid script snapshot node count".into());
     }
@@ -838,8 +921,9 @@ pub fn project_nodes(nodes: Vec<Node>, page_url: &str) -> Result<Document, Strin
     if visited != nodes.len() {
         return Err("Cyclic script snapshot arena".into());
     }
-    let (mut document, overflow) = project_arena(nodes, page_url, true);
+    let (mut document, overflow) = project_arena(std::mem::take(nodes), page_url, scripting);
     if overflow {
+        *nodes = document.nodes;
         Err("Script snapshot projection limit exceeded".into())
     } else {
         document.materialize_inline_canvas_resources();
@@ -1223,6 +1307,7 @@ fn project_arena(nodes: Vec<Node>, page_url: &str, scripting: bool) -> (Document
         stylesheets: Vec::new(),
         resources: HashMap::new(),
         resource_warnings: Vec::new(),
+        html_doctype: false,
         scripting_enabled: scripting,
         interactive_style_budget: false,
         refresh: tree_order.iter().find_map(|&id| {
@@ -1404,13 +1489,7 @@ pub(crate) fn parse_xml_nodes(source: &str) -> Result<Vec<Node>, &'static str> {
 }
 
 fn build_xml_tree(source: &str) -> Vec<Node> {
-    let mut nodes = vec![Node {
-        tag: "#document".to_owned(),
-        attributes: Vec::new(),
-        text: String::new(),
-        parent: 0,
-        children: Vec::new(),
-    }];
+    let mut nodes = vec![Node::new("#document", 0)];
     if source.len() > MAX_SOURCE || has_internal_dtd_or_entity(source) {
         return nodes;
     }
@@ -1446,37 +1525,17 @@ fn build_xml_tree(source: &str) -> Vec<Node> {
             {
                 continue;
             }
-            let mut attributes = Vec::new();
+            let mut element = Node::new(tag, parent_id);
             for attr in xml_node.attributes() {
-                let key = attr.name().to_ascii_lowercase();
-                let value = attr.value();
-                let max_attr_len = if is_allowed_data_image_attr(&tag, &key, value) {
-                    MAX_DATA_IMAGE_ATTRIBUTE
-                } else {
-                    MAX_ATTRIBUTE
-                };
-                if attributes.len() < 256
-                    && !key.is_empty()
-                    && key.len() <= 256
-                    && !key.bytes().any(|c| {
-                        c.is_ascii_control()
-                            || c.is_ascii_whitespace()
-                            || matches!(c, b'=' | b'/' | b'<' | b'>' | b'\'' | b'"')
-                    })
-                    && value.len() <= max_attr_len
-                    && !attributes.iter().any(|(old, _)| *old == key)
-                {
-                    attributes.push((key, value.to_owned()));
-                }
+                add_attribute(
+                    &mut element,
+                    attr.name().to_ascii_lowercase(),
+                    attr.value(),
+                    str::to_owned,
+                );
             }
             let id = nodes.len();
-            nodes.push(Node {
-                tag,
-                attributes,
-                text: String::new(),
-                parent: parent_id,
-                children: Vec::new(),
-            });
+            nodes.push(element);
             nodes[parent_id].children.push(id);
             for child in xml_node.children().rev() {
                 stack.push((child, id, depth + 1));
@@ -1502,18 +1561,10 @@ fn build_tree(source: &str) -> Vec<Node> {
 }
 
 fn build_tree_inner(source: &str, synthesize_body: bool) -> Vec<Node> {
-    let mut end = source.len().min(MAX_SOURCE);
-    while !source.is_char_boundary(end) {
-        end -= 1;
-    }
-    let source = &source[..end];
-    let mut nodes = vec![Node {
-        tag: "#document".to_owned(),
-        attributes: Vec::new(),
-        text: String::new(),
-        parent: 0,
-        children: Vec::new(),
-    }];
+    let source = &source[..source.floor_char_boundary(MAX_SOURCE)];
+    let mut nodes = vec![Node::new("#document", 0)];
+    let mut body: Option<usize> = None;
+    let mut can_wrap = true;
     let mut stack = vec![0];
     let mut pos = 0;
     while pos < source.len() && nodes.len() < MAX_NODES {
@@ -1557,11 +1608,29 @@ fn build_tree_inner(source: &str, synthesize_body: bool) -> Vec<Node> {
             continue;
         }
         let tag = inside[..name_end].to_ascii_lowercase();
+        // A body end token does not pop open descendants.
+        if synthesize_body
+            && tag == "body"
+            && (closing || stack.iter().any(|&id| nodes[id].tag == "template"))
+        {
+            continue;
+        }
         if closing {
             if let Some(index) = stack.iter().rposition(|id| nodes[*id].tag == tag) {
                 stack.truncate(index.max(1));
             }
             continue;
+        }
+        if synthesize_body && tag == "body" {
+            if let Some(id) = body {
+                // Further body tokens supply only attributes still missing.
+                attributes(&mut nodes[id], &inside[name_end..]);
+                continue;
+            }
+            if stack.last().is_some_and(|&id| nodes[id].tag == "head") {
+                stack.pop();
+            }
+            body = Some(nodes.len());
         }
         // Table optional end tags are scoped to the nearest table. In
         // particular a nested table must not close its containing outer cell.
@@ -1657,14 +1726,18 @@ fn build_tree_inner(source: &str, synthesize_body: bool) -> Vec<Node> {
                 .unwrap_or(false);
         let svg_self_closing = svg_context && inside.trim_end().ends_with('/');
         let id = nodes.len();
-        let attributes = attributes(&tag, &inside[name_end..]);
-        nodes.push(Node {
-            tag: tag.clone(),
-            attributes,
-            text: String::new(),
-            parent,
-            children: Vec::new(),
-        });
+        // At the depth limit leave the readable prefix in place. A last
+        // text child can already occupy the deepest permitted level.
+        can_wrap &= stack.len() + 1 < MAX_DEPTH;
+        let mut element = Node::new(&tag, parent);
+        attributes(&mut element, &inside[name_end..]);
+        if can_wrap
+            && body == Some(id)
+            && matches!(nodes[parent].tag.as_str(), "#document" | "html")
+        {
+            element.children = body_contents(&mut nodes, parent, true);
+        }
+        nodes.push(element);
         nodes[parent].children.push(id);
         if matches!(tag.as_str(), "script" | "style" | "textarea" | "title") {
             let end = raw_end(source, pos, &tag).unwrap_or(source.len());
@@ -1686,9 +1759,9 @@ fn build_tree_inner(source: &str, synthesize_body: bool) -> Vec<Node> {
     }
     if synthesize_body
         && nodes.len() < MAX_NODES
-        && !nodes
-            .iter()
-            .any(|n| matches!(n.tag.as_str(), "body" | "frameset"))
+        && can_wrap
+        && body.is_none()
+        && !nodes.iter().any(|n| n.tag == "frameset")
         && !nodes[0].children.iter().any(|&id| nodes[id].tag == "svg")
     {
         let container = nodes[0]
@@ -1697,40 +1770,42 @@ fn build_tree_inner(source: &str, synthesize_body: bool) -> Vec<Node> {
             .copied()
             .find(|&id| nodes[id].tag == "html")
             .unwrap_or(0);
-        let is_head_item = |id: usize| {
-            matches!(
-                nodes[id].tag.as_str(),
-                "head" | "title" | "meta" | "link" | "style" | "base"
-            )
-        };
-        if let Some(first_body) = nodes[container].children.iter().position(|&id| {
-            !is_head_item(id) && !(nodes[id].tag == "#text" && nodes[id].text.trim().is_empty())
-        }) {
-            let mut head_children = nodes[container].children[..first_body].to_vec();
-            let mut body_children = Vec::new();
-            for &id in &nodes[container].children[first_body..] {
-                if is_head_item(id) {
-                    head_children.push(id);
-                } else {
-                    body_children.push(id);
-                }
-            }
-            let body_id = nodes.len();
-            for &id in &body_children {
-                nodes[id].parent = body_id;
-            }
-            head_children.push(body_id);
-            nodes[container].children = head_children;
+        let children = body_contents(&mut nodes, container, false);
+        if !children.is_empty() {
+            let id = nodes.len();
+            nodes[container].children.push(id);
             nodes.push(Node {
-                tag: "body".to_owned(),
-                attributes: Vec::new(),
-                text: String::new(),
-                parent: container,
-                children: body_children,
+                children,
+                ..Node::new("body", container)
             });
         }
     }
     nodes
+}
+
+// A late body start tag and an omitted one share the content already parsed.
+// Keep the original node IDs, metadata and leading head whitespace.
+fn body_contents(nodes: &mut [Node], parent: usize, explicit: bool) -> Vec<usize> {
+    let id = nodes.len();
+    let mut content = Vec::new();
+    let mut siblings = std::mem::take(&mut nodes[parent].children);
+    siblings.retain(|&child| {
+        let n = &mut nodes[child];
+        if matches!(
+            n.tag.as_str(),
+            "head" | "title" | "meta" | "link" | "style" | "base"
+        ) || (content.is_empty()
+            && ((explicit && n.tag == "script")
+                || (n.tag == "#text" && n.text.trim_ascii().is_empty())))
+        {
+            return true;
+        }
+        n.parent = id;
+        content.push(child);
+        false
+    });
+    nodes[parent].children = siblings;
+    content
 }
 
 fn add_text(nodes: &mut Vec<Node>, parent: usize, text: String) {
@@ -1739,11 +1814,8 @@ fn add_text(nodes: &mut Vec<Node>, parent: usize, text: String) {
     }
     let id = nodes.len();
     nodes.push(Node {
-        tag: "#text".to_owned(),
-        attributes: Vec::new(),
         text,
-        parent,
-        children: Vec::new(),
+        ..Node::new("#text", parent)
     });
     nodes[parent].children.push(id);
 }
@@ -1785,10 +1857,9 @@ fn raw_end(source: &str, mut start: usize, name: &str) -> Option<usize> {
     None
 }
 
-fn attributes(tag: &str, source: &str) -> Vec<(String, String)> {
+fn attributes(element: &mut Node, source: &str) {
     let bytes = source.as_bytes();
     let mut pos = 0;
-    let mut result = Vec::new();
     while pos < bytes.len() {
         while pos < bytes.len() && (bytes[pos].is_ascii_whitespace() || bytes[pos] == b'/') {
             pos += 1;
@@ -1830,29 +1901,32 @@ fn attributes(tag: &str, source: &str) -> Vec<(String, String)> {
                 value = &source[start..pos];
             }
         }
-        let max_attr_len = if is_allowed_data_image_attr(tag, &key, value) {
-            MAX_DATA_IMAGE_ATTRIBUTE
-        } else {
-            MAX_ATTRIBUTE
-        };
-        if result.len() < 256
-            && !key.is_empty()
-            && key.len() <= 256
-            && !key.bytes().any(|c| {
-                c.is_ascii_control()
-                    || c.is_ascii_whitespace()
-                    || matches!(c, b'=' | b'/' | b'<' | b'>' | b'\'' | b'"')
-            })
-            && value.len() <= max_attr_len
-            && !result.iter().any(|(old, _)| *old == key)
-        {
-            let decoded = decode_entities(value);
-            if decoded.len() <= max_attr_len {
-                result.push((key, decoded));
-            }
+        add_attribute(element, key, value, decode_entities);
+    }
+}
+
+fn add_attribute(element: &mut Node, key: String, value: &str, decode: fn(&str) -> String) {
+    let limit = if is_allowed_data_image_attr(&element.tag, &key, value) {
+        MAX_DATA_IMAGE_ATTRIBUTE
+    } else {
+        MAX_ATTRIBUTE
+    };
+    if element.attributes.len() < 256
+        && !key.is_empty()
+        && key.len() <= 256
+        && !key.bytes().any(|c| {
+            c.is_ascii_control()
+                || c.is_ascii_whitespace()
+                || matches!(c, b'=' | b'/' | b'<' | b'>' | b'\'' | b'"')
+        })
+        && value.len() <= limit
+        && !element.has(&key)
+    {
+        let decoded = decode(value);
+        if decoded.len() <= limit {
+            element.attributes.push((key, decoded));
         }
     }
-    result
 }
 
 fn is_void(tag: &str) -> bool {
@@ -2482,7 +2556,12 @@ fn is_supported_image_mime(mime: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         essence.as_str(),
-        "" | "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/svg+xml"
+        "" | "image/png"
+            | "image/jpeg"
+            | "image/jpg"
+            | "image/gif"
+            | "image/svg+xml"
+            | "image/webp"
     )
 }
 
@@ -2499,8 +2578,7 @@ fn is_likely_unsupported_image_url(url: &str) -> bool {
         .split_once('?')
         .map_or((no_frag, ""), |(p, q)| (p, q));
     let lower_path = path.to_ascii_lowercase();
-    if lower_path.ends_with(".webp")
-        || lower_path.ends_with(".avif")
+    if lower_path.ends_with(".avif")
         || lower_path.ends_with(".jxl")
         || lower_path.ends_with(".heic")
         || lower_path.ends_with(".heif")
@@ -2512,12 +2590,9 @@ fn is_likely_unsupported_image_url(url: &str) -> bool {
         return true;
     }
     let lower_q = query.to_ascii_lowercase();
-    lower_q.split('&').any(|kv| {
-        matches!(
-            kv,
-            "format=webp" | "format=avif" | "fm=webp" | "fm=avif" | "f=webp" | "f=avif"
-        )
-    })
+    lower_q
+        .split('&')
+        .any(|kv| matches!(kv, "format=avif" | "fm=avif" | "f=avif"))
 }
 
 fn picture_media_matches(media: &str, viewport_w: f32) -> bool {
@@ -3277,16 +3352,51 @@ mod tests {
     }
 
     #[test]
+    fn responsive_webp_selection_respects_media_density_and_url_hints() {
+        let doc = parse(
+            r#"<picture>
+                 <source type="image/avif" srcset="/skip.avif">
+                 <source type="IMAGE/WebP; quality=80" media="(min-width: 600px)" srcset="/card 1x, /card-large 2x">
+                 <source srcset="/small.webp 1x">
+                 <img id="pic" src="/fallback.jpg">
+               </picture>
+               <img id="density" src="/fallback.jpg" srcset="/low.WeBp 1x, /high.webp 2x">"#,
+            "https://example.org/",
+        );
+        let pic = doc.query_selector(0, "#pic").unwrap().unwrap();
+        assert_eq!(
+            doc.effective_image_reference(pic, 800., 2.).as_deref(),
+            Some("/card-large")
+        );
+        assert_eq!(
+            doc.effective_image_reference(pic, 480., 1.).as_deref(),
+            Some("/small.webp")
+        );
+        let density = doc.query_selector(0, "#density").unwrap().unwrap();
+        for (scale, expected) in [(1., "/low.WeBp"), (2., "/high.webp")] {
+            assert_eq!(
+                doc.effective_image_reference(density, 800., scale)
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+        for param in ["format", "fm", "f"] {
+            let url = format!("/thumb?{param}=webp#card");
+            assert_eq!(select_srcset_candidate(&url, 800., 1., true), Some(url));
+        }
+    }
+
+    #[test]
     fn responsive_picture_and_srcset_skip_unsupported_formats_and_preserve_comma_urls() {
         let doc = parse(
             r#"<picture>
                 <source type="image/avif" srcset="/hero.avif 1x, /hero@2x.avif 2x">
-                <source type="image/webp" srcset="/hero.webp 800w">
+                <source type="image/jxl" srcset="/hero.jxl 800w">
                 <source media="(max-width: 600px)" srcset="/mobile.png 480w">
                 <source media="(min-width: 601px)" srcset="/cdn/w_400,c_fill/card.jpg 400w, /cdn/w_960,c_fill/card.jpg 960w, /cdn/w_2400,c_fill/card.jpg 2400w">
                 <img id="pic" src="/fallback.png" alt="Hero">
             </picture>
-            <img id="only-webp-srcset" src="/safe.png" srcset="/a.webp 1x, /b.webp 2x">
+            <img id="only-avif-srcset" src="/safe.png" srcset="/a.avif 1x, /b.avif 2x">
             <img id="density" src="/low.png" srcset="/std.png 1x, /hi.png 2x">"#,
             "https://example.org/",
         );
@@ -3299,7 +3409,7 @@ mod tests {
             doc.effective_image_reference(pic, 480.0, 1.0).as_deref(),
             Some("/mobile.png")
         );
-        let fallback_img = doc.query_selector(0, "#only-webp-srcset").unwrap().unwrap();
+        let fallback_img = doc.query_selector(0, "#only-avif-srcset").unwrap().unwrap();
         assert_eq!(
             doc.effective_image_reference(fallback_img, 1280.0, 1.0)
                 .as_deref(),

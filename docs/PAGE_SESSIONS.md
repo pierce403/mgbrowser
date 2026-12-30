@@ -75,6 +75,23 @@ lifetime bounds; this is not full DOM ephemeron GC. See [BOA.md](BOA.md).
   have distinct effects. Only a property handler returning literal false cancels
   through its return value. Ordinary callback errors are reported and other
   listeners continue; latched runtime failure stops callbacks and defaults.
+- The target receives separate capture and non-capture
+  [listener invocations](https://dom.spec.whatwg.org/#concept-event-listener-invoke).
+  Both report phase 2. A capture listener calling `stopPropagation()`
+  allows the other capture listeners on that target to run, then skips
+  the non-capture invocation and ancestors. `stopImmediatePropagation()`
+  also stops the remaining capture listeners. Neither method cancels
+  a click or submit default on its own. The modern DOM path honors
+  stop flags set before `dispatchEvent()` and clears them after
+  [dispatch](https://dom.spec.whatwg.org/#concept-event-dispatch),
+  including when the event does not bubble.
+- In Boa a passive listener prevents cancellation of the event it is
+  currently handling. Follow the [DOM cancellation rule](https://dom.spec.whatwg.org/#set-the-canceled-flag)
+  for each event, including a nested dispatch on the same target.
+  An active listener can still cancel a different event. A passive
+  outer event stays protected until its listener finishes, including
+  while calling a nested active listener. The modern Event API uses
+  that same rule for `preventDefault()` and `returnValue = false`.
 - Clicking a submit button delivers click and then, if uncanceled, submit in one
   transaction. Enter activates the default submit button where available.
   Submit targets the form and exposes submitter. The parent constructs the real
@@ -161,6 +178,27 @@ See [Window errors](WINDOW_ERRORS.md) for dispatch, provenance and retention.
 
 These semantics are a bounded subset of the [DOM event dispatch algorithm](https://dom.spec.whatwg.org/#dispatching-events)
 and [HTML form submission](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm).
+
+## Web Storage replay
+
+The page worker records up to 256 operations per storage area
+per transaction. At capacity, a write can replace the most recent
+pending set for its key. A later removal makes that set ineligible.
+A clear discards the previous list and records the clear itself.
+
+The worker keeps the total UTF-8 bytes of keys and values after
+each operation. A replacement changes every total from that set
+through the end of the list by the same amount. Check all those
+totals against 512 KiB before changing the list or the live value.
+Otherwise a later removal or a smaller value for another key can
+make the final state fit even though the parent would drop the
+earlier write. The byte totals stay in the worker. Only the original
+operation format reaches Chassis, which still checks its own quota.
+
+`cargo test --locked -p mg-browser --test storage_operations`
+checks page observations and host replay for both storage areas.
+The cases use the same starting values for the page and host.
+They do not cover concurrent changes from a second tab.
 
 ## Lifecycle and resource policy
 

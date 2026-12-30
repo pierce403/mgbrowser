@@ -1,8 +1,10 @@
 //! Public inline-SVG rendering, not screenshots or claims about a live site.
+pub mod common;
+
+use common::{geometry, hit, pixel, rect};
 use mg_sparkle::{
     document::{Document, ResourceData, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
 fn document(body: &str) -> Document {
@@ -15,34 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, scroll: i32, scale: f32) -> Frame {
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let frame = render_scaled(
-        document,
-        &mut fonts,
-        Viewport {
-            width: 320,
-            height: 200,
-            scroll,
-        },
-        &Controls::default(),
-        scale,
-    );
-    assert!(
-        !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
-            diagnostic.kind,
-            "css-parse" | "style-fallback" | "layout-fallback"
-        )),
-        "must use the actual styled path: {:?}",
-        frame.diagnostics
-    );
-    frame
+    common::styled_frame(document, 320, 200, scroll, scale)
 }
 
 fn supported(frame: &Frame) {
@@ -55,37 +30,6 @@ fn supported(frame: &Frame) {
         "SVG must actually decode rather than use an image fallback: {:?}",
         frame.diagnostics
     );
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = document.query_selector(0, selector).unwrap().unwrap();
-    frame
-        .boxes
-        .iter()
-        .rev()
-        .find(|rect| rect.node == id)
-        .unwrap()
-}
-
-fn geometry(rect: &LayoutBox) -> (i32, i32, u32, u32) {
-    (rect.x, rect.y, rect.width, rect.height)
-}
-
-fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
-    let x = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let y = frame.canvas.physical_edge(i64::from(y)) as usize;
-    frame.canvas.pixels[y * frame.canvas.width as usize + x]
-}
-
-fn hit(frame: &Frame, x: i32, y: i32) -> Option<&str> {
-    frame.hits.iter().rev().find_map(|hit| {
-        if x >= hit.x && y >= hit.y && x < hit.x + hit.w as i32 && y < hit.y + hit.h as i32 {
-            if let Action::Link { href, .. } = &hit.action {
-                return Some(href.as_str());
-            }
-        }
-        None
-    })
 }
 
 #[test]
@@ -239,12 +183,7 @@ fn structured_button_paints_dom_children_and_keeps_whole_button_action() {
                 .hits
                 .iter()
                 .rev()
-                .find(|hit| {
-                    cx >= hit.x
-                        && cy >= hit.y
-                        && cx < hit.x + hit.w as i32
-                        && cy < hit.y + hit.h as i32
-                })
+                .find(|hit| common::contains(hit, cx, cy))
                 .unwrap();
             assert!(matches!(hit.action, Action::Submit(node) if node == control));
         }

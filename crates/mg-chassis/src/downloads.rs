@@ -34,45 +34,89 @@ pub struct PendingDownload {
     pub body: Vec<u8>,
 }
 
-/// Parse an HTTP `Content-Disposition` header value, returning `(is_attachment, filename)`.
+/// Return the attachment flag and suggested filename before basename sanitization.
 pub fn parse_content_disposition(header: &str) -> (bool, Option<String>) {
-    let mut parts = header.split(';');
-    let disp_type = parts
+    // A semicolon inside a quoted value belongs to that value, even
+    // when it appears in a parameter we do not otherwise recognize.
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut parts = header.split(|ch| {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if ch == ';' && !quoted {
+            return true;
+        }
+        false
+    });
+    let attachment = parts
         .next()
-        .map(|s| s.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    let is_attachment = disp_type == "attachment";
-    let mut filename = None;
-    let mut filename_ext = None;
-    for raw_param in parts {
-        let Some((k, v)) = raw_param.split_once('=') else {
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("attachment"));
+    let mut plain = None;
+    let mut extended = None;
+    for part in parts {
+        let Some((key, value)) = part.split_once('=') else {
             continue;
         };
-        let key = k.trim().to_ascii_lowercase();
-        let val = v.trim();
-        if key == "filename*" {
-            // RFC 5987 / 8187: UTF-8''percent-encoded
-            let encoded = if let Some((_, after_lang)) = val.split_once("''") {
-                after_lang
-            } else {
-                val.trim_matches('"')
-            };
-            let decoded = percent_decode_utf8(encoded);
-            if !decoded.trim().is_empty() {
-                filename_ext = Some(decoded);
+        let value = value.trim();
+        if key.trim().eq_ignore_ascii_case("filename*") {
+            if let Some(name) = extended_name(value).filter(|s| !s.trim().is_empty()) {
+                extended = Some(name);
             }
-        } else if key == "filename" {
-            let unquoted = val
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .map(|s| s.replace("\\\"", "\"").replace("\\\\", "\\"))
-                .unwrap_or_else(|| val.to_owned());
-            if !unquoted.trim().is_empty() {
-                filename = Some(unquoted);
-            }
+        } else if key.trim().eq_ignore_ascii_case("filename")
+            && let Some(name) = plain_name(value).filter(|s| !s.trim().is_empty())
+        {
+            plain = Some(name);
         }
     }
-    (is_attachment, filename_ext.or(filename))
+    (attachment, extended.or(plain))
+}
+
+fn plain_name(value: &str) -> Option<String> {
+    let Some(rest) = value.strip_prefix('"') else {
+        return Some(value.to_owned());
+    };
+    let mut chars = rest.chars();
+    let mut name = String::with_capacity(rest.len());
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return chars.as_str().is_empty().then_some(name),
+            '\\' => name.push(chars.next()?),
+            _ => name.push(ch),
+        }
+    }
+    None
+}
+
+// Decode UTF-8 or legacy Latin-1 after the optional language tag.
+// Leave the plain filename available when this value cannot be decoded.
+fn extended_name(value: &str) -> Option<String> {
+    let (charset, rest) = value.split_once('\'')?;
+    let (_, encoded) = rest.split_once('\'')?;
+    let latin1 =
+        charset.eq_ignore_ascii_case("iso-8859-1") || charset.eq_ignore_ascii_case("latin1");
+    if !latin1 && !charset.eq_ignore_ascii_case("utf-8") {
+        return None;
+    }
+    let mut bytes = encoded.bytes();
+    let mut out = Vec::with_capacity(encoded.len());
+    while let Some(b) = bytes.next() {
+        out.push(if b == b'%' {
+            hex_nibble(bytes.next()?)? * 16 + hex_nibble(bytes.next()?)?
+        } else if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+            b
+        } else {
+            return None;
+        });
+    }
+    if latin1 {
+        Some(out.into_iter().map(char::from).collect())
+    } else {
+        String::from_utf8(out).ok()
+    }
 }
 
 fn percent_decode_utf8(input: &str) -> String {
@@ -249,16 +293,67 @@ pub(crate) struct FetchedDownload {
     pub result: Result<crate::net::Response, String>,
 }
 
+// Discard a finished row before one that still owns a fetch or save.
+fn trim_download_history(entries: &mut Vec<DownloadEntry>) {
+    if entries.len() > MAX_DOWNLOAD_HISTORY {
+        let i = entries
+            .iter()
+            .position(|d| d.state != DownloadState::InProgress)
+            .unwrap_or(0);
+        entries.remove(i);
+    }
+}
+
 impl crate::Browser {
     pub fn downloads(&self) -> &[DownloadEntry] {
         &self.downloads
     }
 
-    pub fn set_downloads(&mut self, entries: Vec<DownloadEntry>) {
+    pub fn set_downloads(&mut self, mut entries: Vec<DownloadEntry>) {
+        if entries.len() > MAX_DOWNLOAD_HISTORY {
+            entries.drain(..entries.len() - MAX_DOWNLOAD_HISTORY);
+        }
+        let changed = self.downloads_open && self.downloads != entries;
         self.downloads = entries;
-        if self.downloads.len() > MAX_DOWNLOAD_HISTORY {
-            let drain = self.downloads.len() - MAX_DOWNLOAD_HISTORY;
-            self.downloads.drain(0..drain);
+        if changed {
+            self.list_changed();
+        }
+        self.refresh_current_internal_page();
+        self.dirty = true;
+    }
+
+    /// Apply one save result from another tab in the same session.
+    /// Keep pending rows and their original order even if a later save finishes first.
+    pub fn merge_download(&mut self, entry: DownloadEntry) {
+        let mut entries = self.downloads.clone();
+        entries.retain(|old| old.id != entry.id);
+        entries.push(entry);
+        entries.sort_by_key(|row| row.id);
+        trim_download_history(&mut entries);
+        self.set_downloads(entries);
+    }
+
+    pub(crate) fn has_finished_downloads(&self) -> bool {
+        self.downloads
+            .iter()
+            .any(|row| row.state != DownloadState::InProgress)
+    }
+
+    pub fn download_clear_requested(&self) -> bool {
+        self.download_clear
+    }
+
+    /// Apply a list clear without canceling outstanding requests or writes.
+    pub fn clear_finished_downloads(&mut self) {
+        self.download_clear = false;
+        self.finished_downloads.clear();
+        if !self.has_finished_downloads() {
+            return;
+        }
+        self.downloads
+            .retain(|d| d.state == DownloadState::InProgress);
+        if self.downloads_open {
+            self.list_changed();
         }
         self.refresh_current_internal_page();
         self.dirty = true;
@@ -266,6 +361,19 @@ impl crate::Browser {
 
     pub fn take_pending_downloads(&mut self) -> Vec<PendingDownload> {
         std::mem::take(&mut self.pending_downloads)
+    }
+
+    /// Drain locally finished rows for other tabs. Imported rows are not reissued.
+    pub fn take_download_results(&mut self) -> Vec<DownloadEntry> {
+        if self.finished_downloads.is_empty() {
+            return Vec::new();
+        }
+        let ids = std::mem::take(&mut self.finished_downloads);
+        self.downloads
+            .iter()
+            .filter(|d| ids.contains(&d.id))
+            .cloned()
+            .collect()
     }
 
     pub fn complete_download(&mut self, id: u64, result: Result<String, String>) {
@@ -282,6 +390,13 @@ impl crate::Browser {
                     entry.error = Some(err.clone());
                     self.status = format!("Download failed: {err}");
                 }
+            }
+            if self.finished_downloads.len() == MAX_DOWNLOAD_HISTORY {
+                self.finished_downloads.remove(0);
+            }
+            self.finished_downloads.push(id);
+            if self.downloads_open {
+                self.list_changed();
             }
             self.refresh_current_internal_page();
             self.dirty = true;
@@ -305,6 +420,18 @@ impl crate::Browser {
         None
     }
 
+    fn download_queue_full(&mut self) -> bool {
+        // Reserve a save slot for each link whose response is still pending.
+        // An embedding host can take the files before completing the saves.
+        if (self.downloads.len() < MAX_DOWNLOAD_HISTORY || self.has_finished_downloads())
+            && self.pending_downloads.len() + self.dl_inflight < MAX_DOWNLOAD_HISTORY
+        {
+            return false;
+        }
+        self.warn_download("Download queue is full");
+        true
+    }
+
     pub(crate) fn start_download(&mut self, url: &str, suggested: Option<&str>) {
         let Ok(parsed) = url::Url::parse(url) else {
             self.status = "Invalid download URL".into();
@@ -321,8 +448,10 @@ impl crate::Browser {
             self.dirty = true;
             return;
         }
-        self.next_download_id = self.next_download_id.saturating_add(1);
-        let id = self.next_download_id;
+        if self.download_queue_full() {
+            return;
+        }
+        let id = self.allocate_download_id();
         let clean_url = parsed.to_string();
         let initial_name =
             sanitize_download_filename(suggested, &clean_url, "application/octet-stream");
@@ -360,33 +489,31 @@ impl crate::Browser {
         content_type: &str,
         body: Vec<u8>,
     ) {
-        self.next_download_id = self.next_download_id.saturating_add(1);
-        let id = self.next_download_id;
-        let cd_name = content_disposition.and_then(|cd| parse_content_disposition(cd).1);
+        if self.download_queue_full() {
+            return;
+        }
+        let id = self.allocate_download_id();
+        let name = content_disposition.and_then(|cd| parse_content_disposition(cd).1);
+        self.queue_download(id, url, name.as_deref(), content_type, body);
+    }
+
+    fn queue_download(
+        &mut self,
+        id: u64,
+        url: &str,
+        suggested: Option<&str>,
+        content_type: &str,
+        body: Vec<u8>,
+    ) {
         let mime = content_type
             .split(';')
             .next()
             .unwrap_or("application/octet-stream")
             .trim()
             .to_owned();
-        let filename = sanitize_download_filename(cd_name.as_deref(), url, &mime);
+        let filename = sanitize_download_filename(suggested, url, &mime);
         let bytes = body.len();
-        if bytes > MAX_DOWNLOAD_BYTES {
-            self.push_download_entry(DownloadEntry {
-                id,
-                url: url.to_owned(),
-                filename,
-                saved_path: None,
-                mime,
-                bytes,
-                state: DownloadState::Failed,
-                error: Some("Download exceeds 8 MiB limit".into()),
-            });
-            self.status = "Download exceeds 8 MiB limit".into();
-            self.dirty = true;
-            return;
-        }
-        self.push_download_entry(DownloadEntry {
+        let entry = DownloadEntry {
             id,
             url: url.to_owned(),
             filename: filename.clone(),
@@ -395,8 +522,15 @@ impl crate::Browser {
             bytes,
             state: DownloadState::InProgress,
             error: None,
-        });
-        if self.pending_downloads.len() < MAX_DOWNLOAD_HISTORY {
+        };
+        if let Some(row) = self.downloads.iter_mut().find(|row| row.id == id) {
+            *row = entry;
+        } else {
+            self.push_download_entry(entry);
+        }
+        if bytes > MAX_DOWNLOAD_BYTES {
+            self.complete_download(id, Err("Download exceeds 8 MiB limit".into()));
+        } else {
             self.pending_downloads.push(PendingDownload {
                 id,
                 url: url.to_owned(),
@@ -404,24 +538,39 @@ impl crate::Browser {
                 mime,
                 body,
             });
+            self.status = format!("Downloaded {filename} ({bytes} bytes) · saving...");
+            self.refresh_current_internal_page();
+            self.dirty = true;
         }
-        self.status = format!("Downloaded {filename} ({bytes} bytes) · saving...");
-        self.refresh_current_internal_page();
+    }
+
+    fn warn_download(&mut self, message: &'static str) {
+        self.status = message.into();
+        self.download_warning = Some(message);
         self.dirty = true;
+    }
+
+    /// Replace any earlier desktop notice when a save cannot start.
+    pub fn take_download_warning(&mut self) -> Option<&'static str> {
+        self.download_warning.take()
     }
 
     pub(crate) fn save_current_page(&mut self) {
         if self.page_url == "about:blank" {
-            self.status = "Nothing to save on about:blank".into();
-            self.dirty = true;
+            self.warn_download("Nothing to save on about:blank");
             return;
         }
-        let html = if !self.devtools.page_source.is_empty() {
-            self.devtools.page_source.clone()
+        let source = if self.devtools.page_source.len() == self.page_source_bytes {
+            &self.devtools.page_source
+        } else if (self.page_mime.is_empty() || self.page_mime.contains("html"))
+            && self.raw_page_html.len() == self.page_source_bytes
+        {
+            &self.raw_page_html
         } else {
-            self.serialize_outer_html(0)
+            self.warn_download("Cannot save page: complete source unavailable");
+            return;
         };
-        let bytes = html.into_bytes();
+        let bytes = source.as_bytes().to_vec();
         self.enqueue_loaded_download(&self.page_url.clone(), None, "text/html", bytes);
     }
 
@@ -435,65 +584,44 @@ impl crate::Browser {
                         .as_deref()
                         .and_then(|cd| parse_content_disposition(cd).1);
                     let preferred = msg.suggested.as_deref().or(cd_name.as_deref());
-                    let mime = resp
-                        .content_type
-                        .split(';')
-                        .next()
-                        .unwrap_or("application/octet-stream")
-                        .trim()
-                        .to_owned();
-                    let final_url = resp.url.to_string();
-                    let filename = sanitize_download_filename(preferred, &final_url, &mime);
-                    let len = resp.body.len();
-                    if let Some(entry) = self.downloads.iter_mut().find(|d| d.id == msg.id) {
-                        entry.url = final_url.clone();
-                        entry.filename = filename.clone();
-                        entry.mime = mime.clone();
-                        entry.bytes = len;
-                        if len > MAX_DOWNLOAD_BYTES {
-                            entry.state = DownloadState::Failed;
-                            entry.error = Some("Download exceeds 8 MiB limit".into());
-                        } else if self.pending_downloads.len() < MAX_DOWNLOAD_HISTORY {
-                            self.pending_downloads.push(PendingDownload {
-                                id: msg.id,
-                                url: final_url,
-                                suggested_filename: filename.clone(),
-                                mime,
-                                body: resp.body,
-                            });
-                            self.status =
-                                format!("Downloaded {filename} ({len} bytes) · saving...");
-                        }
+                    if self.downloads.iter().any(|d| d.id == msg.id) {
+                        self.queue_download(
+                            msg.id,
+                            resp.url.as_str(),
+                            preferred,
+                            &resp.content_type,
+                            resp.body,
+                        );
                     }
                     self.devtools
                         .sync_network_exchanges(&self.session.recent_exchanges());
                 }
                 Ok(resp) => {
                     let err = format!("HTTP {}", resp.status);
-                    if let Some(entry) = self.downloads.iter_mut().find(|d| d.id == msg.id) {
-                        entry.state = DownloadState::Failed;
-                        entry.error = Some(err.clone());
-                    }
+                    self.complete_download(msg.id, Err(err.clone()));
                     self.status = format!("Download failed ({err}): {}", msg.url);
                 }
-                Err(err) => {
-                    if let Some(entry) = self.downloads.iter_mut().find(|d| d.id == msg.id) {
-                        entry.state = DownloadState::Failed;
-                        entry.error = Some(err.clone());
-                    }
-                    self.status = format!("Download failed: {err}");
-                }
+                Err(err) => self.complete_download(msg.id, Err(err)),
             }
-            self.refresh_current_internal_page();
-            self.dirty = true;
+        }
+    }
+
+    fn allocate_download_id(&self) -> u64 {
+        // Session clones share a counter. A host can also supply earlier rows.
+        loop {
+            let id = self.session.next_download_id();
+            if id != 0 && !self.downloads.iter().any(|entry| entry.id == id) {
+                return id;
+            }
         }
     }
 
     fn push_download_entry(&mut self, entry: DownloadEntry) {
-        if self.downloads.len() >= MAX_DOWNLOAD_HISTORY {
-            self.downloads.remove(0);
-        }
         self.downloads.push(entry);
+        trim_download_history(&mut self.downloads);
+        if self.downloads_open {
+            self.list_changed();
+        }
     }
 }
 

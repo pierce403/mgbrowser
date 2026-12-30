@@ -23,14 +23,19 @@ impl SearchEngine {
         }
     }
 
+    fn search_form(self) -> (&'static str, &'static str) {
+        match self {
+            Self::DuckDuckGo => ("https://html.duckduckgo.com/html/", "q"),
+            Self::Google => ("https://www.google.com/search", "q"),
+            Self::Wikipedia => ("https://en.wikipedia.org/w/index.php", "search"),
+        }
+    }
+
     pub fn search_url(self, query: &str) -> String {
+        let (action, field) = self.search_form();
         let encoded: String =
             url::form_urlencoded::byte_serialize(query.trim().as_bytes()).collect();
-        match self {
-            Self::DuckDuckGo => format!("https://html.duckduckgo.com/html/?q={encoded}"),
-            Self::Google => format!("https://www.google.com/search?q={encoded}"),
-            Self::Wikipedia => format!("https://en.wikipedia.org/w/index.php?search={encoded}"),
-        }
+        format!("{action}?{field}={encoded}")
     }
 }
 
@@ -46,33 +51,45 @@ pub enum InternalPage {
 }
 
 impl InternalPage {
-    pub fn canonical_url(self) -> &'static str {
+    const PAGES: [Self; 7] = [
+        Self::NewTab,
+        Self::History,
+        Self::Bookmarks,
+        Self::Downloads,
+        Self::Settings,
+        Self::Version,
+        Self::Blank,
+    ];
+
+    // The first spelling is the destination displayed and saved by the browser.
+    fn addresses(self) -> &'static [&'static str] {
         match self {
-            Self::Blank => "about:blank",
-            Self::NewTab => "chrome://newtab",
-            Self::History => "chrome://history",
-            Self::Bookmarks => "chrome://bookmarks",
-            Self::Downloads => "chrome://downloads",
-            Self::Settings => "chrome://settings",
-            Self::Version => "chrome://version",
+            Self::Blank => &["about:blank"],
+            Self::NewTab => &["chrome://newtab", "about:newtab", "mg://newtab"],
+            Self::History => &["chrome://history", "about:history", "mg://history"],
+            Self::Bookmarks => &["chrome://bookmarks", "about:bookmarks", "mg://bookmarks"],
+            Self::Downloads => &["chrome://downloads", "about:downloads", "mg://downloads"],
+            Self::Settings => &["chrome://settings", "about:settings", "mg://settings"],
+            Self::Version => &[
+                "chrome://version",
+                "about:version",
+                "about:about",
+                "chrome://about",
+                "mg://version",
+            ],
         }
     }
 
+    pub fn canonical_url(self) -> &'static str {
+        self.addresses()[0]
+    }
+
     pub fn parse(input: &str) -> Option<Self> {
-        let trimmed = input.trim();
-        let lower = trimmed.to_ascii_lowercase();
+        let lower = input.trim().to_ascii_lowercase();
         let clean = lower.trim_end_matches('/');
-        match clean {
-            "about:blank" => Some(Self::Blank),
-            "about:newtab" | "chrome://newtab" | "mg://newtab" => Some(Self::NewTab),
-            "about:history" | "chrome://history" | "mg://history" => Some(Self::History),
-            "about:bookmarks" | "chrome://bookmarks" | "mg://bookmarks" => Some(Self::Bookmarks),
-            "about:downloads" | "chrome://downloads" | "mg://downloads" => Some(Self::Downloads),
-            "about:settings" | "chrome://settings" | "mg://settings" => Some(Self::Settings),
-            "about:version" | "about:about" | "chrome://version" | "chrome://about"
-            | "mg://version" => Some(Self::Version),
-            _ => None,
-        }
+        Self::PAGES
+            .into_iter()
+            .find(|page| page.addresses().contains(&clean))
     }
 }
 
@@ -88,6 +105,14 @@ pub fn resolve_omnibox_input(raw: &str, engine: SearchEngine) -> Option<OmniboxR
     if trimmed.is_empty() {
         return None;
     }
+    Some(
+        direct_target(trimmed)
+            .unwrap_or_else(|| OmniboxResolution::Url(engine.search_url(trimmed))),
+    )
+}
+
+// Keep the distinction between a typed address and a generated search URL.
+fn direct_target(trimmed: &str) -> Option<OmniboxResolution> {
     if let Some(page) = InternalPage::parse(trimmed) {
         return Some(OmniboxResolution::Internal(page));
     }
@@ -96,7 +121,7 @@ pub fn resolve_omnibox_input(raw: &str, engine: SearchEngine) -> Option<OmniboxR
     }
     // Any whitespace means search query.
     if trimmed.chars().any(char::is_whitespace) {
-        return Some(OmniboxResolution::Url(engine.search_url(trimmed)));
+        return None;
     }
     // Check host[:port][/path] shapes.
     let host_port = trimmed.split(['/', '?', '#']).next().unwrap_or(trimmed);
@@ -106,7 +131,7 @@ pub fn resolve_omnibox_input(raw: &str, engine: SearchEngine) -> Option<OmniboxR
     if looks_like_domain_or_ip(host_port) {
         return Some(OmniboxResolution::Url(format!("https://{trimmed}")));
     }
-    Some(OmniboxResolution::Url(engine.search_url(trimmed)))
+    None
 }
 
 fn is_local_host_port(host_port: &str) -> bool {
@@ -189,51 +214,36 @@ pub fn build_suggestions(
     let q_low = q.to_ascii_lowercase();
     let mut out = Vec::with_capacity(MAX_OMNIBOX_SUGGESTIONS);
 
-    if let Some(res) = resolve_omnibox_input(q, engine) {
-        match res {
-            OmniboxResolution::Internal(page) => {
-                let url = page.canonical_url().to_owned();
-                out.push(OmniboxSuggestion {
-                    kind: SuggestionKind::Internal,
-                    label: format!("Open {url}"),
-                    target: url,
-                });
-            }
-            OmniboxResolution::Url(url) => {
-                let is_search = url.starts_with("https://html.duckduckgo.com/")
-                    || url.starts_with("https://www.google.com/search?")
-                    || url.starts_with("https://en.wikipedia.org/w/index.php?search=");
-                out.push(OmniboxSuggestion {
-                    kind: if is_search {
-                        SuggestionKind::Search
-                    } else {
-                        SuggestionKind::Navigate
-                    },
-                    label: if is_search {
-                        format!("Search {} for \"{q}\"", engine.label())
-                    } else {
-                        url.clone()
-                    },
-                    target: url,
-                });
+    out.push(match direct_target(q) {
+        Some(OmniboxResolution::Internal(page)) => {
+            let url = page.canonical_url();
+            OmniboxSuggestion {
+                kind: SuggestionKind::Internal,
+                label: format!("Open {url}"),
+                target: url.into(),
             }
         }
-    }
+        Some(OmniboxResolution::Url(url)) => OmniboxSuggestion {
+            kind: SuggestionKind::Navigate,
+            label: url.clone(),
+            target: url,
+        },
+        None => OmniboxSuggestion {
+            kind: SuggestionKind::Search,
+            label: format!("Search {} for \"{q}\"", engine.label()),
+            target: engine.search_url(q),
+        },
+    });
 
     if q_low.starts_with("chrome") || q_low.starts_with("about:") || q_low.starts_with("mg:") {
-        for page in [
-            InternalPage::NewTab,
-            InternalPage::History,
-            InternalPage::Bookmarks,
-            InternalPage::Downloads,
-            InternalPage::Settings,
-            InternalPage::Version,
-        ] {
+        for page in InternalPage::PAGES {
             if out.len() >= MAX_OMNIBOX_SUGGESTIONS {
                 break;
             }
             let url = page.canonical_url();
-            if url.contains(&q_low) && !out.iter().any(|s| s.target == url) {
+            if page.addresses().iter().any(|url| url.starts_with(&q_low))
+                && !out.iter().any(|s| s.target == url)
+            {
                 out.push(OmniboxSuggestion {
                     kind: SuggestionKind::Internal,
                     label: url.to_owned(),
@@ -283,6 +293,20 @@ fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+fn saved_page_card(url: &str, title: &str, visits: Option<u32>) -> String {
+    let url = html_escape(url);
+    let title = html_escape(title);
+    let count = match visits {
+        Some(1) => "1 visit · ".to_owned(),
+        Some(n) => format!("{n} visits · "),
+        None => String::new(),
+    };
+    format!(
+        "<div class=\"card saved\"><div><a href=\"{url}\">{title}</a></div>\
+         <div class=\"muted\">{count}{url}</div></div>"
+    )
 }
 
 /// Generate clean, styled HTML for internal `chrome://` and `about:` pages.
@@ -338,9 +362,16 @@ pub fn render_internal_html_with_session(
         .nav a { margin-right: 16px; color: #1d5c2e; text-decoration: none; font-weight: bold; font-size: 13px; }
         .card { background: #ffffff; border: 1px solid #d8e0d5; padding: 12px 16px; margin-bottom: 10px; }
         .muted { color: #5c6b60; font-size: 13px; }
+        .saved > div { overflow: hidden; }
+        .saved .muted { white-space: nowrap; }
         .badge { display: inline-block; padding: 2px 8px; background: #e5efe6; color: #1f5129; font-size: 12px; font-weight: bold; }
         input { padding: 6px 10px; font-size: 15px; border: 1px solid #b5c2b7; width: 340px; }
         button { padding: 6px 14px; font-size: 14px; background: #2c5e34; color: #ffffff; border: none; }
+        @media (max-width: 520px) {
+            form { display: flex; }
+            input { min-width: 0; }
+            button { flex-shrink: 0; }
+        }
     </style>";
     let nav = "<div class=\"nav\">\
         <a href=\"chrome://newtab\">New Tab</a>\
@@ -354,12 +385,13 @@ pub fn render_internal_html_with_session(
     match page {
         InternalPage::Blank => String::new(),
         InternalPage::NewTab => {
+            let (action, field) = engine.search_form();
             let mut body = format!(
                 "<!doctype html><title>New Tab</title>{style}<body>{nav}\
                 <h1>mgbrowser</h1>\
                 <p class=\"sub\">Pure-Rust desktop browser · Search with {} or enter any URL in the address bar.</p>\
-                <form action=\"https://html.duckduckgo.com/html/\" method=\"get\">\
-                  <input name=\"q\" placeholder=\"Search the web...\">\
+                <form action=\"{action}\" method=\"get\">\
+                  <input name=\"{field}\" placeholder=\"Search the web...\">\
                   <button type=\"submit\">Search</button>\
                 </form>",
                 html_escape(engine.label())
@@ -390,25 +422,13 @@ pub fn render_internal_html_with_session(
             if !bookmarks.is_empty() {
                 body.push_str("<h2>Saved Bookmarks</h2>");
                 for bm in bookmarks.iter().take(12) {
-                    body.push_str(&format!(
-                        "<div class=\"card\"><a href=\"{}\">{}</a> <span class=\"muted\">{}</span></div>",
-                        html_escape(&bm.url),
-                        html_escape(&bm.title),
-                        html_escape(&bm.url)
-                    ));
+                    body.push_str(&saved_page_card(&bm.url, &bm.title, None));
                 }
             }
             if !history.is_empty() {
                 body.push_str("<h2>Recent History</h2>");
                 for h in history.iter().take(8) {
-                    body.push_str(&format!(
-                        "<div class=\"card\"><a href=\"{}\">{}</a> <span class=\"muted\">— {} ({} visit{})</span></div>",
-                        html_escape(&h.url),
-                        html_escape(&h.title),
-                        html_escape(&h.url),
-                        h.visits,
-                        if h.visits == 1 { "" } else { "s" }
-                    ));
+                    body.push_str(&saved_page_card(&h.url, &h.title, Some(h.visits)));
                 }
             }
             body.push_str("</body>");
@@ -425,13 +445,10 @@ pub fn render_internal_html_with_session(
                 body.push_str("<div class=\"card\">No browsing history recorded yet.</div>");
             } else {
                 for entry in history.iter().take(120) {
-                    body.push_str(&format!(
-                        "<div class=\"card\"><a href=\"{}\">{}</a><div class=\"muted\">{} · {} visit{}</div></div>",
-                        html_escape(&entry.url),
-                        html_escape(&entry.title),
-                        html_escape(&entry.url),
-                        entry.visits,
-                        if entry.visits == 1 { "" } else { "s" }
+                    body.push_str(&saved_page_card(
+                        &entry.url,
+                        &entry.title,
+                        Some(entry.visits),
                     ));
                 }
             }
@@ -449,12 +466,7 @@ pub fn render_internal_html_with_session(
                 body.push_str("<div class=\"card\">No bookmarks saved yet.</div>");
             } else {
                 for bm in bookmarks {
-                    body.push_str(&format!(
-                        "<div class=\"card\"><a href=\"{}\">{}</a><div class=\"muted\">{}</div></div>",
-                        html_escape(&bm.url),
-                        html_escape(&bm.title),
-                        html_escape(&bm.url)
-                    ));
+                    body.push_str(&saved_page_card(&bm.url, &bm.title, None));
                 }
             }
             body.push_str("</body>");
@@ -538,6 +550,10 @@ impl crate::Browser {
     pub fn set_search_engine(&mut self, engine: SearchEngine) {
         if self.search_engine != engine {
             self.search_engine = engine;
+            if self.page_url == "chrome://newtab" {
+                self.refresh_current_internal_page();
+            }
+            self.refresh_open_omnibox();
             self.dirty = true;
         }
     }
@@ -565,26 +581,57 @@ impl crate::Browser {
         self.bookmarks_bar_change.take()
     }
 
+    // A host update can move a saved destination to a different row.
+    pub(crate) fn refresh_open_omnibox(&mut self) {
+        if self.omnibox.open {
+            self.rebuild_omnibox(self.omnibox.selected);
+        }
+    }
+
     pub(crate) fn refresh_omnibox_suggestions(&mut self) {
+        self.rebuild_omnibox(None);
+    }
+
+    fn rebuild_omnibox(&mut self, keep: Option<usize>) {
         if !self.chrome || self.focus != crate::Focus::Address {
-            self.omnibox.open = false;
-            self.omnibox.selected = None;
-            self.omnibox.suggestions.clear();
+            self.dismiss_omnibox();
             return;
         }
-        self.omnibox.suggestions = build_suggestions(
+        let suggestions = build_suggestions(
             &self.address,
             self.search_engine,
             &self.bookmarks,
             &self.browsing_history,
         );
-        self.omnibox.open = !self.omnibox.suggestions.is_empty();
-        self.omnibox.selected = None;
+        let selected = keep
+            .and_then(|i| self.omnibox.suggestions.get(i))
+            .and_then(|prev| {
+                suggestions.iter().position(|s| {
+                    s.target == prev.target
+                        || s.kind == SuggestionKind::Search && s.kind == prev.kind
+                })
+            });
+        self.set_omnibox(OmniboxState {
+            open: !suggestions.is_empty(),
+            selected,
+            suggestions,
+        });
+    }
+
+    pub(crate) fn dismiss_omnibox(&mut self) {
+        self.set_omnibox(OmniboxState::default());
+    }
+
+    fn set_omnibox(&mut self, next: OmniboxState) {
+        // A pending release must not reach a replacement row or the page behind it.
+        if self.omnibox.suggestions != next.suggestions {
+            self.invalidate_overlay();
+        }
+        self.omnibox = next;
     }
 
     pub(crate) fn submit_omnibox(&mut self, raw: &str) {
-        self.omnibox.open = false;
-        self.omnibox.selected = None;
+        self.dismiss_omnibox();
         let Some(resolution) = resolve_omnibox_input(raw, self.search_engine) else {
             return;
         };
@@ -596,8 +643,7 @@ impl crate::Browser {
 
     pub(crate) fn load_internal_page(&mut self, page: InternalPage, add_history: bool) {
         self.stop_scroll();
-        self.omnibox.open = false;
-        self.omnibox.selected = None;
+        self.dismiss_omnibox();
         if self.loading {
             self.finish_initial_load(Some("net::ERR_ABORTED: superseded navigation".into()));
         }
@@ -633,24 +679,6 @@ impl crate::Browser {
             self.devtools.close();
         }
         let canonical = page.canonical_url().to_owned();
-        let theme_summary = format!(
-            "{:?} (effective {:?})",
-            self.theme_preference,
-            self.effective_theme()
-        );
-        let html = render_internal_html_with_session(
-            page,
-            &self.about_lines,
-            &self.bookmarks,
-            &self.browsing_history,
-            &self.downloads,
-            self.search_engine,
-            &theme_summary,
-            self.effective_scale_percent(),
-            self.scripts_enabled,
-            self.page_zoom_percent,
-            &self.previous_session,
-        );
         self.address = canonical.clone();
         self.selection.address_cursor = self.address.len();
         self.selection.address_anchor = None;
@@ -662,19 +690,10 @@ impl crate::Browser {
         self.open_select = None;
         self.edit_versions.clear();
         self.devtools.new_navigation_to(&canonical);
-        self.devtools.set_page_source(&html);
-        self.raw_page_html = if html.len() <= mg_sparkle::js_browser::MAX_SOURCE {
-            html.clone()
-        } else {
-            String::new()
-        };
-        self.document = mg_sparkle::document::parse(&html, &canonical);
+        self.install_internal_document(page);
         self.page_url = canonical.clone();
         self.page_mime = "text/html".into();
         self.page_loader = self.generation;
-        self.dom_epoch += 1;
-        self.frame_cache = None;
-        self.style_cache.clear();
         self.last_load_ok = true;
         self.status = format!("Internal page · {canonical}");
         if self.cdp_enabled {
@@ -730,7 +749,10 @@ impl crate::Browser {
         if page == InternalPage::Blank {
             return;
         }
-        let canonical = page.canonical_url().to_owned();
+        self.install_internal_document(page);
+    }
+
+    fn install_internal_document(&mut self, page: InternalPage) {
         let theme_summary = format!(
             "{:?} (effective {:?})",
             self.theme_preference,
@@ -750,7 +772,13 @@ impl crate::Browser {
             &self.previous_session,
         );
         self.devtools.set_page_source(&html);
-        self.document = mg_sparkle::document::parse(&html, &canonical);
+        self.document = mg_sparkle::document::parse(&html, page.canonical_url());
+        self.page_source_bytes = html.len();
+        self.raw_page_html = if html.len() <= mg_sparkle::js_browser::MAX_SOURCE {
+            html
+        } else {
+            String::new()
+        };
         self.dom_epoch += 1;
         self.frame_cache = None;
         self.style_cache.clear();

@@ -20,9 +20,11 @@ use modern::boa_engine::{
 use modern::boa_gc::{Finalize, Trace};
 use std::collections::{HashMap, HashSet};
 
-pub(super) const EL_ANIMATE: &str = "host.m5.animate";
-pub(super) const EL_GET_ANIMATIONS: &str = "host.m5.elGetAnimations";
-pub(super) const DOC_GET_ANIMATIONS: &str = "host.m5.docGetAnimations";
+host_methods! {
+    EL_ANIMATE = "host.m5.animate": 1,
+    EL_GET_ANIMATIONS = "host.m5.elGetAnimations" as "getAnimations": 0,
+    DOC_GET_ANIMATIONS = "host.m5.docGetAnimations" as "getAnimations": 0,
+}
 
 const MAX_OBSERVERS: usize = 256;
 const MAX_QUEUED_MUTATION_RECORDS: usize = 2048;
@@ -238,15 +240,6 @@ impl ObserversWcState {
         self.keyframe_effect_proto = None;
         self.main_visual_viewport = None;
         self.vv_listeners.clear();
-    }
-}
-
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        EL_ANIMATE => Some(("animate", 1)),
-        EL_GET_ANIMATIONS => Some(("getAnimations", 0)),
-        DOC_GET_ANIMATIONS => Some(("getAnimations", 0)),
-        _ => None,
     }
 }
 

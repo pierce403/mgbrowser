@@ -293,9 +293,7 @@ pub fn update_with_progress(
     // An installer or another window may already have replaced our executable.
     // Recognize that locally, without making restart depend on API availability.
     if version(current)? > version(env!("CARGO_PKG_VERSION"))? {
-        return Ok(format!(
-            "Installed v{current}. Restart mgbrowser to use the new build."
-        ));
+        return Ok(format!("Installed v{current}. Restart to apply."));
     }
     let Some(tag) = release_tag(&download(API)?, current)? else {
         return Ok(format!("mgbrowser {current}: no newer stable release"));
@@ -319,9 +317,7 @@ pub fn update_with_progress(
     let archive = response.body;
     report(UpdateEvent::Status("Verifying checksum and installing..."));
     install(target, &archive, &checksum, &tag[1..])?;
-    Ok(format!(
-        "Installed {tag}. Restart mgbrowser to use the new build."
-    ))
+    Ok(format!("Installed {tag}. Restart to apply."))
 }
 
 #[cfg(test)]

@@ -1,9 +1,8 @@
 //! Find-in-page (`Ctrl+F`, `F3`, `Shift+F3`, `Ctrl+G`) state, matching, and highlights.
 
 use crate::clipboard::{
-    self, DocTextRun, clamp_utf8, edit_delete_backward, edit_delete_forward, edit_move_cursor,
-    edit_replace_selection_or_insert, next_char_boundary, next_word_boundary, normalized_range,
-    prev_char_boundary, prev_word_boundary,
+    self, CaretMove, DocTextRun, clamp_utf8, edit_delete_backward, edit_delete_forward,
+    edit_replace_selection_or_insert,
 };
 use crate::{Browser, Focus};
 
@@ -27,68 +26,68 @@ pub(crate) struct FindState {
     pub anchor: Option<usize>,
     pub matches: Vec<FindMatch>,
     pub active: usize,
-    pub matched_epoch: u64,
-    pub matched_geometry: u64,
     pub input_rect: Option<(i32, i32, u32, u32)>,
 }
 
 /// Scan positioned `DocTextRun`s case-insensitively for `query`.
 /// Preserves exact UTF-8 byte offsets in each original `run.text`.
 pub(crate) fn scan_runs_case_insensitive(runs: &[DocTextRun], query: &str) -> Vec<FindMatch> {
-    if query.is_empty() {
+    let needle: Vec<_> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
         return Vec::new();
     }
-    let needle_chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-    if needle_chars.is_empty() {
-        return Vec::new();
+
+    // Knuth-Morris-Pratt. A mismatch keeps the longest usable prefix
+    // without rescanning the run or making a lowercase copy of it.
+    let mut prefix = vec![0; needle.len()];
+    let advance = |mut n: usize, ch: char, prefix: &[usize]| {
+        while n != 0 && needle[n] != ch {
+            n = prefix[n - 1];
+        }
+        n + usize::from(needle[n] == ch)
+    };
+    for i in 1..needle.len() {
+        prefix[i] = advance(prefix[i - 1], needle[i], &prefix);
     }
+
+    // A lowercase expansion may contain several characters. Only
+    // its first is a valid start and only its last is a valid end.
+    let mut starts = vec![None; needle.len()];
     let mut matches = Vec::new();
-    for (run_idx, run) in runs.iter().enumerate() {
-        if run.text.is_empty() {
-            continue;
-        }
-        let mut lowered: Vec<(char, usize, usize)> = Vec::with_capacity(run.text.len());
-        for (byte_idx, ch) in run.text.char_indices() {
-            let end_byte = byte_idx + ch.len_utf8();
-            for lc in ch.to_lowercase() {
-                lowered.push((lc, byte_idx, end_byte));
-            }
-        }
-        if lowered.len() < needle_chars.len() {
-            continue;
-        }
-        let mut i = 0;
-        while i + needle_chars.len() <= lowered.len() {
-            let mut ok = true;
-            for (k, &nc) in needle_chars.iter().enumerate() {
-                if lowered[i + k].0 != nc {
-                    ok = false;
-                    break;
+    for (idx, run) in runs.iter().enumerate() {
+        let (mut slot, mut n) = (0, 0);
+        for (byte, original) in run.text.char_indices() {
+            let lower = original.to_lowercase();
+            let count = lower.len();
+            for (i, ch) in lower.enumerate() {
+                starts[slot] = (i == 0).then_some(byte);
+                slot += 1;
+                if slot == needle.len() {
+                    slot = 0;
                 }
-            }
-            if ok {
-                let b0 = lowered[i].1;
-                let b1 = lowered[i + needle_chars.len() - 1].2;
-                let clean_boundary = (i == 0 || lowered[i - 1].1 != b0)
-                    && (i + needle_chars.len() == lowered.len()
-                        || lowered[i + needle_chars.len()].1
-                            != lowered[i + needle_chars.len() - 1].1);
-                if clean_boundary && b1 > b0 {
+                n = advance(n, ch, &prefix);
+                if n != needle.len() {
+                    continue;
+                }
+                // The next slot holds the start of this full match.
+                if i + 1 == count
+                    && let Some(start) = starts[slot]
+                {
                     matches.push(FindMatch {
-                        run: run_idx,
-                        byte_start: b0,
-                        byte_end: b1,
+                        run: idx,
+                        byte_start: start,
+                        byte_end: byte + original.len_utf8(),
                         doc_y: run.doc_y,
                         height: run.height,
                     });
-                    if matches.len() >= MAX_FIND_MATCHES {
+                    if matches.len() == MAX_FIND_MATCHES {
                         return matches;
                     }
-                    i += needle_chars.len();
-                    continue;
+                    n = 0; // Skip overlapping matches.
+                } else {
+                    n = prefix[n - 1];
                 }
             }
-            i += 1;
         }
     }
     matches
@@ -118,7 +117,10 @@ impl Browser {
         if !self.chrome {
             return;
         }
-        self.omnibox.open = false;
+        self.dismiss_omnibox();
+        if !self.find.open {
+            self.invalidate_overlay();
+        }
         self.find.open = true;
         self.focus = Focus::FindInput;
         if !self.find.query.is_empty() {
@@ -135,6 +137,9 @@ impl Browser {
     }
 
     pub(crate) fn close_find_bar(&mut self) {
+        if self.find.open {
+            self.invalidate_overlay();
+        }
         self.find.open = false;
         self.find.input_rect = None;
         if self.focus == Focus::FindInput {
@@ -144,14 +149,18 @@ impl Browser {
         self.dirty = true;
     }
 
-    pub(crate) fn recompute_find_matches(&mut self, scroll_to_active: bool) {
+    pub(crate) fn refresh_find_matches(&mut self) {
         self.find.matches = scan_runs_case_insensitive(&self.selection.page_runs, &self.find.query);
-        self.find.matched_epoch = self.dom_epoch;
-        self.find.matched_geometry = self.geometry_revision;
-        if self.find.matches.is_empty() {
+        if self.find.active >= self.find.matches.len() {
             self.find.active = 0;
-        } else if self.find.active >= self.find.matches.len() {
-            self.find.active = 0;
+        }
+    }
+
+    pub(crate) fn recompute_find_matches(&mut self, scroll_to_active: bool) {
+        if self.page_text_current() || self.find.query.is_empty() {
+            self.refresh_find_matches();
+        } else {
+            self.ensure_page_text();
         }
         if scroll_to_active && !self.find.matches.is_empty() {
             self.scroll_active_find_into_view();
@@ -167,11 +176,7 @@ impl Browser {
             self.open_find_bar();
             return;
         }
-        if self.find.matched_epoch != self.dom_epoch
-            || self.find.matched_geometry != self.geometry_revision
-        {
-            self.recompute_find_matches(false);
-        }
+        self.ensure_page_text();
         let total = self.find.matches.len();
         if total == 0 {
             self.dirty = true;
@@ -254,6 +259,18 @@ impl Browser {
             self.find.anchor = Some(0);
             self.find.cursor = self.find.query.len();
         }
+        if let Some(movement) = CaretMove::from_keysym(sym) {
+            movement.apply(
+                &self.find.query,
+                &mut self.find.cursor,
+                &mut self.find.anchor,
+                ctrl,
+                shift,
+            );
+            self.select_all = false;
+            self.dirty = true;
+            return true;
+        }
         let mut cur = self.find.cursor;
         let mut anc = self.find.anchor;
         match sym {
@@ -277,55 +294,6 @@ impl Browser {
                 }
                 true
             }
-            0xff51 => {
-                let target =
-                    if !shift && let Some((b0, _)) = normalized_range(&self.find.query, cur, anc) {
-                        b0
-                    } else if ctrl {
-                        prev_word_boundary(&self.find.query, cur)
-                    } else {
-                        prev_char_boundary(&self.find.query, cur)
-                    };
-                edit_move_cursor(&self.find.query, &mut cur, &mut anc, target, shift);
-                self.find.cursor = cur;
-                self.find.anchor = anc;
-                self.select_all = false;
-                self.dirty = true;
-                true
-            }
-            0xff53 => {
-                let target =
-                    if !shift && let Some((_, b1)) = normalized_range(&self.find.query, cur, anc) {
-                        b1
-                    } else if ctrl {
-                        next_word_boundary(&self.find.query, cur)
-                    } else {
-                        next_char_boundary(&self.find.query, cur)
-                    };
-                edit_move_cursor(&self.find.query, &mut cur, &mut anc, target, shift);
-                self.find.cursor = cur;
-                self.find.anchor = anc;
-                self.select_all = false;
-                self.dirty = true;
-                true
-            }
-            0xff50 => {
-                edit_move_cursor(&self.find.query, &mut cur, &mut anc, 0, shift);
-                self.find.cursor = cur;
-                self.find.anchor = anc;
-                self.select_all = false;
-                self.dirty = true;
-                true
-            }
-            0xff57 => {
-                let end = self.find.query.len();
-                edit_move_cursor(&self.find.query, &mut cur, &mut anc, end, shift);
-                self.find.cursor = cur;
-                self.find.anchor = anc;
-                self.select_all = false;
-                self.dirty = true;
-                true
-            }
             _ => false,
         }
     }
@@ -335,68 +303,18 @@ impl Browser {
         if !self.find.open || self.find.query.is_empty() {
             return;
         }
-        if self.find.matched_epoch != self.dom_epoch
-            || self.find.matched_geometry != self.geometry_revision
-        {
-            self.find.matches =
-                scan_runs_case_insensitive(&self.selection.page_runs, &self.find.query);
-            self.find.matched_epoch = self.dom_epoch;
-            self.find.matched_geometry = self.geometry_revision;
-            if self.find.active >= self.find.matches.len() {
-                self.find.active = 0;
-            }
-        }
         if self.find.matches.is_empty() {
             return;
         }
-        let top = self.page_top();
-        let view_h = self.viewport_height() as i32;
-        let page_w = self.page_viewport_width() as i32;
-        let active_idx = self.find.active.min(self.find.matches.len() - 1);
-        for (idx, m) in self.find.matches.clone().into_iter().enumerate() {
-            let Some(run) = self.selection.page_runs.get(m.run).cloned() else {
-                continue;
-            };
-            let ry = run.doc_y - self.scroll + top;
-            let rh = run.height as i32;
-            if ry + rh <= top || ry >= top + view_h {
-                continue;
-            }
-            let b0 = clamp_utf8(&run.text, m.byte_start);
-            let b1 = clamp_utf8(&run.text, m.byte_end);
-            if b1 <= b0 {
-                continue;
-            }
-            let x0 = if b0 == 0 {
-                run.x
+        let active = self.find.active.min(self.find.matches.len() - 1);
+        for idx in 0..self.find.matches.len() {
+            let m = self.find.matches[idx];
+            let (color, alpha) = if idx == active {
+                (0xf97316, 155)
             } else {
-                run.x + self.fonts.width(&run.text[..b0], run.font_size).floor() as i32
+                (0xfacc15, 110)
             };
-            let x1 = if b1 >= run.text.len() {
-                run.x + run.width as i32
-            } else {
-                run.x + self.fonts.width(&run.text[..b1], run.font_size).ceil() as i32
-            };
-            let cx0 = x0.clamp(0, page_w);
-            let cx1 = x1.clamp(0, page_w);
-            let cy0 = ry.max(top);
-            let cy1 = (ry + rh).min(top + view_h);
-            if cx1 > cx0 && cy1 > cy0 {
-                let (color, alpha) = if idx == active_idx {
-                    (0xf97316, 155)
-                } else {
-                    (0xfacc15, 110)
-                };
-                crate::devtools::blend_rect_pub(
-                    canvas,
-                    cx0,
-                    cy0,
-                    (cx1 - cx0) as u32,
-                    (cy1 - cy0) as u32,
-                    color,
-                    alpha,
-                );
-            }
+            self.paint_text_highlight(canvas, m.run, m.byte_start..m.byte_end, color, alpha);
         }
     }
 }

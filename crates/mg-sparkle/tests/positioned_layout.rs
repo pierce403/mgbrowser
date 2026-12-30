@@ -1,76 +1,15 @@
 //! Generic, script-free positioning fixtures. These are not live-site evidence.
+pub mod common;
+
+use common::link_document as document;
+use common::{assert_styled as styled, geometry, hit, pixel, rect};
 use mg_sparkle::{
     document::{Document, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+    render::{Action, Frame},
 };
 
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<html><head><style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}} a{{text-decoration:none}}</style></head><body>{body}</body></html>"
-        ),
-        "https://fixture.example/",
-    )
-}
-
 fn frame(document: &Document, scroll: i32, scale: f32) -> Frame {
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    render_scaled(
-        document,
-        &mut fonts,
-        Viewport {
-            width: 320,
-            height: 200,
-            scroll,
-        },
-        &Controls::default(),
-        scale,
-    )
-}
-
-fn styled(frame: &Frame) {
-    assert!(
-        !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
-            diagnostic.kind,
-            "css-parse" | "style-fallback" | "layout-fallback"
-        )),
-        "must use the actual styled layout: {:?}",
-        frame.diagnostics
-    );
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = document.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|r| r.node == id).unwrap()
-}
-
-fn geometry(rect: &LayoutBox) -> (i32, i32, u32, u32) {
-    (rect.x, rect.y, rect.width, rect.height)
-}
-
-fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
-    let x = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let y = frame.canvas.physical_edge(i64::from(y)) as usize;
-    frame.canvas.pixels[y * frame.canvas.width as usize + x]
-}
-
-fn hit(frame: &Frame, x: i32, y: i32) -> Option<&str> {
-    frame.hits.iter().rev().find_map(|hit| {
-        if x >= hit.x && y >= hit.y && x < hit.x + hit.w as i32 && y < hit.y + hit.h as i32 {
-            if let Action::Link { href, .. } = &hit.action {
-                return Some(href.as_str());
-            }
-        }
-        None
-    })
+    common::render_at(document, 320, 200, scroll, scale)
 }
 
 #[test]

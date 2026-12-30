@@ -57,6 +57,13 @@ compile timestamp in GMT/UTC and source commit. The timestamp is generated durin
 the Cargo build, not at launch; `SOURCE_DATE_EPOCH` overrides it for reproducible
 builds. An updated open window continues showing its old build until restarted.
 
+The build watches the checkout's own Git HEAD and its current branch
+reference, including in linked worktrees. A commit on a topic branch
+refreshes About even when the source files stay the same. A source
+archive without its own Git metadata reports `unknown` for the revision.
+Check these cases with `python3 -B tools/test_build_identity.py` after
+the normal Rust dependencies are cached.
+
 Since v0.7.1, About displays actual received archive bytes and download progress.
 A known Content-Length gives a percentage; unknown/chunked lengths show an
 activity segment and byte count instead. Redirect bodies are not counted, and
@@ -72,12 +79,23 @@ and a retryable button. A newer version already installed by another window or
 the public installer is recognized locally when checking, before contacting
 GitHub. No restart button appears for failed checks or an already-current build.
 
-The v0.8.0 workspace restart reopens committed HTTP(S) tab URLs with fresh GETs
-in one window, or example.com for a tab without a committed page. Earlier builds
-reopen only the loaded single-page URL. Unsubmitted address edits, form/POST state, memory-only cookies,
-history, scroll and JavaScript state are not restored. The panel warns before
-the click; pane and window placement are also not restored. Saved bookmarks/theme/size and scripting/automatic-update preferences
-are retained. Debug ports and automated-journey flags are not replayed.
+Workspace restart reopens up to 16 tabs in one pane of a new window.
+It reloads committed HTTP(S) addresses with fresh GETs. History,
+Bookmarks, Settings, Version, Downloads and New Tab reopen locally.
+Blank tabs and tabs without a recognized address open as `about:blank`.
+Additional tabs accept only HTTP(S) addresses and exact built-in page
+names. Each argument is limited to 8,191 bytes without control characters.
+This change applies once the running browser includes the new restart
+logic. An older browser still chooses the addresses on its first restart
+into a newer version.
+The browser discards unsubmitted address edits, form and POST state,
+in-memory cookies, scroll positions, JavaScript state and the Back and
+Forward lists for each tab. It also discards pane and window placement.
+
+Saved visits remain in the profile's History list. The workspace restart
+smoke checks that each of its three pages has two recorded visits after
+relaunch. Saved bookmarks, theme, size, scripting and automatic-update
+preferences carry over. Debug ports and automated-journey flags are not replayed.
 Older releases still require a manual restart once to obtain this button.
 
 ## Trust and failure behavior

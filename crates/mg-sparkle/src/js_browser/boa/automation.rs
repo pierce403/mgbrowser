@@ -1067,14 +1067,62 @@ mod tests {
         assert!(reply.errors.is_empty(), "{:?}", reply.errors);
         realm
     }
+
+    fn request(owner: u64, operation: Operation) -> AutomationRequest {
+        AutomationRequest {
+            owner,
+            operation,
+            edits: vec![],
+        }
+    }
+
+    fn eval_request(
+        owner: u64,
+        source: impl Into<String>,
+        group: Option<String>,
+    ) -> AutomationRequest {
+        request(
+            owner,
+            Operation::Evaluate {
+                source: source.into(),
+                return_by_value: false,
+                group,
+                world: None,
+                await_promise: false,
+                user_gesture: false,
+            },
+        )
+    }
+
+    fn call_request(
+        owner: u64,
+        source: &str,
+        receiver: Option<u64>,
+        arguments: Vec<Argument>,
+    ) -> AutomationRequest {
+        request(
+            owner,
+            Operation::CallFunction {
+                source: source.into(),
+                receiver,
+                arguments,
+                return_by_value: false,
+                group: None,
+                world: None,
+                await_promise: false,
+                user_gesture: false,
+            },
+        )
+    }
+
     fn eval(
         realm: &mut super::super::BoaPageRealm,
         source: &str,
         by_value: bool,
     ) -> AutomationResult {
-        let (reply, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
+        let (reply, result) = realm.automation(request(
+            1,
+            Operation::Evaluate {
                 source: source.into(),
                 return_by_value: by_value,
                 group: None,
@@ -1082,8 +1130,7 @@ mod tests {
                 await_promise: false,
                 user_gesture: false,
             },
-            edits: vec![],
-        });
+        ));
         assert_eq!(reply.state, RealmState::Ready, "{:?}", reply.errors);
         result
     }
@@ -1102,26 +1149,14 @@ mod tests {
             false,
         ));
         modern::boa_gc::force_collect();
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::CallFunction {
-                source: "function(x){document.title='changed'; return this===x && this.n===7 && weak.deref()===this}".into(),
-                receiver: Some(id),
-                arguments: vec![Argument::Object(id)],
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(call_request(
+            1,
+            "function(x){document.title='changed'; return this===x && this.n===7 && weak.deref()===this}",
+            Some(id),
+            vec![Argument::Object(id)],
+        ));
         assert_eq!(result, AutomationResult::Value(RemoteValue::Boolean(true)));
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::ReleaseObject { object: id },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(request(1, Operation::ReleaseObject { object: id }));
         assert_eq!(result, AutomationResult::Released);
         eval(&mut realm, "0", false);
         modern::boa_gc::force_collect();
@@ -1138,11 +1173,7 @@ mod tests {
             "Object.defineProperty({x:1},'secret',{get(){traps++;return 99},enumerable:false})",
             false,
         ));
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::GetOwnProperties { object: id },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(request(1, Operation::GetOwnProperties { object: id }));
         let AutomationResult::Properties(properties) = result else {
             panic!("descriptors required")
         };
@@ -1166,11 +1197,8 @@ mod tests {
             "new Proxy({},{ownKeys(){traps++;return []}})",
             false,
         ));
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::GetOwnProperties { object: proxy },
-            edits: vec![],
-        });
+        let (_, result) =
+            realm.automation(request(1, Operation::GetOwnProperties { object: proxy }));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         assert_eq!(
             eval(&mut realm, "traps", false),
@@ -1201,18 +1229,10 @@ mod tests {
     fn owners_groups_tombstones_and_unsupported_trees() {
         let mut realm = loaded("");
         let id = object(eval(&mut realm, "({})", false));
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 2,
-            operation: Operation::ReleaseObject { object: id },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(request(2, Operation::ReleaseObject { object: id }));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         for _ in 0..2 {
-            let (_, result) = realm.automation(AutomationRequest {
-                owner: 1,
-                operation: Operation::ReleaseObject { object: id },
-                edits: vec![],
-            });
+            let (_, result) = realm.automation(request(1, Operation::ReleaseObject { object: id }));
             assert_eq!(result, AutomationResult::Released);
         }
         for source in [
@@ -1250,18 +1270,7 @@ mod tests {
         );
         let before = realm.engine.report();
         let revision = realm.revision;
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: " ".repeat(MAX_SOURCE_BYTES + 1),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(eval_request(1, " ".repeat(MAX_SOURCE_BYTES + 1), None));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         assert_eq!(realm.engine.report(), before);
         assert_eq!(realm.revision, revision);
@@ -1283,62 +1292,32 @@ mod tests {
     #[test]
     fn full_argument_domain_global_receiver_and_group_inheritance() {
         let mut realm = loaded("");
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "({n:7})".into(),
-                return_by_value: false,
-                group: Some("".into()),
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(eval_request(1, "({n:7})", Some("".into())));
         let parent = object(result);
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::CallFunction {
-                source: "function(a,b,c,d){if(this.n!==7||a!==undefined||!Object.is(b,-0)||c!==Infinity||d!==9n)throw 'bad';return {child:this}}".into(),
-                receiver: Some(parent),
-                arguments: vec![
-                    Argument::Undefined,
-                    Argument::Number(Number::NegativeZero),
-                    Argument::Number(Number::PositiveInfinity),
-                    Argument::BigInt("9".into()),
-                ],
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(call_request(
+            1,
+            "function(a,b,c,d){if(this.n!==7||a!==undefined||!Object.is(b,-0)||c!==Infinity||d!==9n)throw 'bad';return {child:this}}",
+            Some(parent),
+            vec![
+                Argument::Undefined,
+                Argument::Number(Number::NegativeZero),
+                Argument::Number(Number::PositiveInfinity),
+                Argument::BigInt("9".into()),
+            ],
+        ));
         let child = object(result);
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::ReleaseGroup { group: "".into() },
-            edits: vec![],
-        });
+        let (_, result) =
+            realm.automation(request(1, Operation::ReleaseGroup { group: "".into() }));
         assert_eq!(result, AutomationResult::Released);
         for id in [parent, child] {
             assert!(live(&realm.automation_registry.as_ref().unwrap().borrow(), 1, id).is_err());
         }
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::CallFunction {
-                source: "function(){return this===window}".into(),
-                receiver: None,
-                arguments: vec![],
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(call_request(
+            1,
+            "function(){return this===window}",
+            None,
+            vec![],
+        ));
         assert_eq!(result, AutomationResult::Value(RemoteValue::Boolean(true)));
     }
 
@@ -1350,11 +1329,7 @@ mod tests {
             "Object.fromEntries(Array.from({length:33},(_,i)=>['p'+i,{}]))",
             false,
         ));
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::GetOwnProperties { object: id },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(request(1, Operation::GetOwnProperties { object: id }));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         let registry = realm.automation_registry.as_ref().unwrap().borrow();
         assert_eq!(
@@ -1403,11 +1378,8 @@ mod tests {
                 &format!("Object.fromEntries(Array.from({{length:{count}}},(_,i)=>['p'+i,i]))"),
                 false,
             ));
-            let (_, result) = realm.automation(AutomationRequest {
-                owner: 1,
-                operation: Operation::GetOwnProperties { object: id },
-                edits: vec![],
-            });
+            let (_, result) =
+                realm.automation(request(1, Operation::GetOwnProperties { object: id }));
             assert_eq!(matches!(result, AutomationResult::Properties(_)), pass);
         }
         assert!(matches!(
@@ -1431,42 +1403,19 @@ mod tests {
     fn cleanup_is_js_free_and_owner_slots_and_id_history_are_not_refunded() {
         let mut realm = loaded("");
         for owner in 1..=32 {
-            let (_, result) = realm.automation(AutomationRequest {
-                owner,
-                operation: Operation::Evaluate {
-                    source: "({})".into(),
-                    return_by_value: false,
-                    group: None,
-                    world: None,
-                    await_promise: false,
-                    user_gesture: false,
-                },
-                edits: vec![],
-            });
+            let (_, result) = realm.automation(eval_request(owner, "({})", None));
             object(result);
         }
         let before = realm.engine.report();
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 33,
-            operation: Operation::Evaluate {
-                source: "throw 'must not execute'".into(),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(eval_request(33, "throw 'must not execute'", None));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         assert_eq!(realm.engine.report(), before);
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 0,
-            operation: Operation::ReleaseOwners {
+        let (_, result) = realm.automation(request(
+            0,
+            Operation::ReleaseOwners {
                 owners: (1..=32).collect(),
             },
-            edits: vec![],
-        });
+        ));
         assert_eq!(result, AutomationResult::Released);
         assert_eq!(
             realm.engine.report(),
@@ -1493,18 +1442,7 @@ mod tests {
                 .iter()
                 .all(|r| r.value.is_none())
         );
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "1".into(),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(eval_request(1, "1", None));
         assert!(
             matches!(result, AutomationResult::Rejected { .. }),
             "revoked identity is never reactivated"
@@ -1515,18 +1453,7 @@ mod tests {
     fn fatal_completion_clears_actual_registry_roots_and_stops_later_js() {
         let mut realm = loaded("");
         object(eval(&mut realm, "({})", false));
-        let (reply, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "while(true){}".into(),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (reply, result) = realm.automation(eval_request(1, "while(true){}", None));
         assert_eq!(reply.state, RealmState::Fatal);
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         assert!(
@@ -1540,18 +1467,7 @@ mod tests {
                 .all(|r| r.value.is_none())
         );
         let before = realm.engine.report();
-        let (reply, _) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "document.title='after fatal'".into(),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (reply, _) = realm.automation(eval_request(1, "document.title='after fatal'", None));
         assert_eq!(reply.state, RealmState::Fatal);
         assert_eq!(realm.engine.report(), before);
     }
@@ -1616,18 +1532,7 @@ mod tests {
         assert!(event.errors.is_empty());
         assert_eq!(event.boa.as_ref().unwrap().pending_jobs, 1);
         let admitted = event.boa.unwrap().jobs_admitted;
-        let (reply, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "7".into(),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (reply, result) = realm.automation(eval_request(1, "7", None));
         assert_eq!(
             result,
             AutomationResult::Value(RemoteValue::Number(Number::Finite(7.0)))
@@ -1640,18 +1545,8 @@ mod tests {
             "purging has no lifetime refund"
         );
         assert!(realm.state.borrow().rejections.is_empty());
-        let (reply, _) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "Promise.reject({}).catch(()=>{});9".into(),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (reply, _) =
+            realm.automation(eval_request(1, "Promise.reject({}).catch(()=>{});9", None));
         assert_eq!(reply.errors, vec![REJECTION_GAP]);
         assert_eq!(reply.boa.unwrap().pending_jobs, 0);
     }
@@ -1675,23 +1570,21 @@ mod tests {
     fn unseen_cleanup_owner_is_permanently_revoked_and_capacity_is_atomic() {
         let mut realm = loaded("");
         for range in [1..=32, 33..=64] {
-            let (_, result) = realm.automation(AutomationRequest {
-                owner: 0,
-                operation: Operation::ReleaseOwners {
+            let (_, result) = realm.automation(request(
+                0,
+                Operation::ReleaseOwners {
                     owners: range.collect(),
                 },
-                edits: vec![],
-            });
+            ));
             assert_eq!(result, AutomationResult::Released);
         }
         let before = realm.engine.report();
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 0,
-            operation: Operation::ReleaseOwners {
+        let (_, result) = realm.automation(request(
+            0,
+            Operation::ReleaseOwners {
                 owners: vec![64, 65],
             },
-            edits: vec![],
-        });
+        ));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         assert_eq!(
             realm
@@ -1703,18 +1596,7 @@ mod tests {
                 .len(),
             64
         );
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "throw 'not executed'".into(),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(eval_request(1, "throw 'not executed'", None));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         assert_eq!(realm.engine.report(), before);
     }
@@ -1723,33 +1605,22 @@ mod tests {
     fn exact_cumulative_512_ids_survive_repeated_group_release() {
         let mut realm = loaded("");
         for batch in 0..16 {
-            let (_, result) = realm.automation(AutomationRequest {
-                owner: 1,
-                operation: Operation::Evaluate {
-                    source: "Object.fromEntries(Array.from({length:31},(_,i)=>['p'+i,{}]))".into(),
-                    return_by_value: false,
-                    group: Some("batch".into()),
-                    world: None,
-                    await_promise: false,
-                    user_gesture: false,
-                },
-                edits: vec![],
-            });
+            let (_, result) = realm.automation(eval_request(
+                1,
+                "Object.fromEntries(Array.from({length:31},(_,i)=>['p'+i,{}]))",
+                Some("batch".into()),
+            ));
             let id = object(result);
             assert_eq!(id, batch * 32 + 1);
-            let (_, result) = realm.automation(AutomationRequest {
-                owner: 1,
-                operation: Operation::GetOwnProperties { object: id },
-                edits: vec![],
-            });
+            let (_, result) =
+                realm.automation(request(1, Operation::GetOwnProperties { object: id }));
             assert!(matches!(result,AutomationResult::Properties(v) if v.len()==31));
-            let (_, result) = realm.automation(AutomationRequest {
-                owner: 1,
-                operation: Operation::ReleaseGroup {
+            let (_, result) = realm.automation(request(
+                1,
+                Operation::ReleaseGroup {
                     group: "batch".into(),
                 },
-                edits: vec![],
-            });
+            ));
             assert_eq!(result, AutomationResult::Released);
         }
         assert_eq!(
@@ -1787,32 +1658,10 @@ mod tests {
     fn exact_live_root_and_group_caps_never_evict_a_live_handle() {
         let mut realm = loaded("");
         for group in 0..32 {
-            let (_, result) = realm.automation(AutomationRequest {
-                owner: 1,
-                operation: Operation::Evaluate {
-                    source: "({})".into(),
-                    return_by_value: false,
-                    group: Some(group.to_string()),
-                    world: None,
-                    await_promise: false,
-                    user_gesture: false,
-                },
-                edits: vec![],
-            });
+            let (_, result) = realm.automation(eval_request(1, "({})", Some(group.to_string())));
             object(result);
         }
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "({})".into(),
-                return_by_value: false,
-                group: Some("overflow".into()),
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(eval_request(1, "({})", Some("overflow".into())));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         assert_eq!(
             realm
@@ -1832,11 +1681,8 @@ mod tests {
             false,
         ));
         for _ in 0..7 {
-            let (_, result) = realm.automation(AutomationRequest {
-                owner: 1,
-                operation: Operation::GetOwnProperties { object: parent },
-                edits: vec![],
-            });
+            let (_, result) =
+                realm.automation(request(1, Operation::GetOwnProperties { object: parent }));
             assert!(matches!(result, AutomationResult::Properties(_)));
         }
         for _ in 0..6 {
@@ -1892,26 +1738,18 @@ mod tests {
     #[test]
     fn external_text_admission_does_not_restrict_lossless_worker_arguments() {
         let mut realm = loaded("");
-        let (reply, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::CallFunction {
-                source: "function(s,o){return s.length===1 && s.charCodeAt(0)===55296 && Object.keys(o)[0].charCodeAt(0)===56320 && o[Object.keys(o)[0]].charCodeAt(0)===55296}".into(),
-                receiver: None,
-                arguments: vec![
-                    Argument::Value(SerializedValue::String(vec![0xd800])),
-                    Argument::Value(SerializedValue::Object(vec![(
-                        vec![0xdc00],
-                        SerializedValue::String(vec![0xd800]),
-                    )])),
-                ],
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (reply, result) = realm.automation(call_request(
+            1,
+            "function(s,o){return s.length===1 && s.charCodeAt(0)===55296 && Object.keys(o)[0].charCodeAt(0)===56320 && o[Object.keys(o)[0]].charCodeAt(0)===55296}",
+            None,
+            vec![
+                Argument::Value(SerializedValue::String(vec![0xd800])),
+                Argument::Value(SerializedValue::Object(vec![(
+                    vec![0xdc00],
+                    SerializedValue::String(vec![0xd800]),
+                )])),
+            ],
+        ));
         assert_eq!(reply.state, RealmState::Ready);
         assert!(reply.errors.is_empty());
         assert_eq!(result, AutomationResult::Value(RemoteValue::Boolean(true)));
@@ -1930,11 +1768,8 @@ mod tests {
             let mut realm = loaded("globalThis.hits=0");
             let id = object(eval(&mut realm, source, false));
             assert_eq!(id, 1);
-            let (reply, result) = realm.automation(AutomationRequest {
-                owner: 1,
-                operation: Operation::GetOwnProperties { object: id },
-                edits: vec![],
-            });
+            let (reply, result) =
+                realm.automation(request(1, Operation::GetOwnProperties { object: id }));
             assert_eq!(reply.state, RealmState::Ready);
             assert!(reply.errors.is_empty());
             assert!(
@@ -1978,18 +1813,11 @@ mod tests {
     #[test]
     fn thrown_lone_surrogate_remains_a_caught_exception_with_real_effects() {
         let mut realm = loaded("globalThis.errors=0;window.onerror=()=>{errors++}");
-        let (reply, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::Evaluate {
-                source: "document.title='before checkpoint';Promise.resolve().then(()=>{document.title='after checkpoint'});throw '\\uD800'".into(),
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (reply, result) = realm.automation(eval_request(
+            1,
+            "document.title='before checkpoint';Promise.resolve().then(()=>{document.title='after checkpoint'});throw '\\uD800'",
+            None,
+        ));
         assert_eq!(reply.state, RealmState::Ready);
         assert!(reply.errors.is_empty());
         assert!(
@@ -2023,11 +1851,7 @@ mod tests {
             "Object.defineProperty({},'x',{get:new Proxy(function(){return 21},{ownKeys(){traps+=100;return []},apply(target,receiver,args){traps++;return Reflect.apply(target,receiver,args)}})})",
             false,
         ));
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::GetOwnProperties { object: id },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(request(1, Operation::GetOwnProperties { object: id }));
         let AutomationResult::Properties(properties) = result else {
             panic!("real descriptor required")
         };
@@ -2042,30 +1866,19 @@ mod tests {
         else {
             panic!("native callable metadata required")
         };
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::GetOwnProperties { object: getter },
-            edits: vec![],
-        });
+        let (_, result) =
+            realm.automation(request(1, Operation::GetOwnProperties { object: getter }));
         assert!(matches!(result, AutomationResult::Rejected { .. }));
         assert_eq!(
             eval(&mut realm, "traps", false),
             AutomationResult::Value(RemoteValue::Number(Number::Finite(0.0)))
         );
-        let (_, result) = realm.automation(AutomationRequest {
-            owner: 1,
-            operation: Operation::CallFunction {
-                source: "function(){return this()}".into(),
-                receiver: Some(getter),
-                arguments: vec![],
-                return_by_value: false,
-                group: None,
-                world: None,
-                await_promise: false,
-                user_gesture: false,
-            },
-            edits: vec![],
-        });
+        let (_, result) = realm.automation(call_request(
+            1,
+            "function(){return this()}",
+            Some(getter),
+            vec![],
+        ));
         assert_eq!(
             result,
             AutomationResult::Value(RemoteValue::Number(Number::Finite(21.0)))

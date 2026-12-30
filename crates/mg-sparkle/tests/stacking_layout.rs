@@ -1,9 +1,8 @@
 //! Numeric positioned-context fixtures, not full CSS stacking or live evidence.
-use mg_sparkle::{
-    document::parse,
-    paint::Fonts,
-    render::{Action, Controls, Frame, Viewport, render_scaled},
-};
+pub mod common;
+
+use common::{hit, pixel};
+use mg_sparkle::{document::parse, render::Frame};
 
 fn frame(body: &str, scale: f32) -> Frame {
     let doc = parse(
@@ -12,25 +11,7 @@ fn frame(body: &str, scale: f32) -> Frame {
         ),
         "https://fixture.example/",
     );
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    render_scaled(
-        &doc,
-        &mut fonts,
-        Viewport {
-            width: 320,
-            height: 200,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    )
+    common::render_at(&doc, 320, 200, 0, scale)
 }
 
 fn styled(frame: &Frame) {
@@ -43,23 +24,6 @@ fn styled(frame: &Frame) {
         "{:?}",
         frame.diagnostics
     );
-}
-
-fn pixel(frame: &Frame, x: i32, y: i32) -> u32 {
-    let x = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let y = frame.canvas.physical_edge(i64::from(y)) as usize;
-    frame.canvas.pixels[y * frame.canvas.width as usize + x]
-}
-
-fn hit(frame: &Frame, x: i32, y: i32) -> Option<&str> {
-    frame.hits.iter().rev().find_map(|hit| {
-        if x >= hit.x && y >= hit.y && x < hit.x + hit.w as i32 && y < hit.y + hit.h as i32 {
-            if let Action::Link { href, .. } = &hit.action {
-                return Some(href.as_str());
-            }
-        }
-        None
-    })
 }
 
 #[test]

@@ -1,72 +1,30 @@
 //! Generic layout boundary regressions, not website-specific acceptance.
+pub mod common;
+
+use common::{geometry, layout_document as document, rect};
 use mg_sparkle::{
-    document::{Document, ResourceData, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render_scaled},
+    document::{Document, ResourceData},
+    render::{Action, Frame},
 };
 
-fn document(body: &str) -> Document {
-    parse(
-        &format!(
-            "<html><head><style>html,body{{margin:0}} *{{margin:0;padding:0;border:0;font-size:12px;line-height:20px}} table{{border-spacing:0}} a{{text-decoration:none}}</style></head><body>{body}</body></html>"
-        ),
-        "https://fixture.example/",
-    )
-}
-
 fn frame(document: &Document, scale: f32) -> Frame {
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let frame = render_scaled(
-        document,
-        &mut fonts,
-        Viewport {
-            width: 320,
-            height: 200,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
+    common::styled_frame(document, 320, 200, 0, scale)
+}
+
+#[test]
+fn link_probe_checks_half_open_bounds_without_signed_overflow() {
+    let mut f = frame(
+        &document("<a href=/edge style='display:block;width:4px;height:2px'></a>"),
+        1.,
     );
-    assert!(
-        !frame.diagnostics.entries.iter().any(|diagnostic| matches!(
-            diagnostic.kind,
-            "css-parse" | "style-fallback" | "layout-fallback"
-        )),
-        "regression must exercise styled layout: {:?}",
-        frame.diagnostics
+    let link = &mut f.hits[0];
+    link.x = i32::MAX - 2;
+    link.y = i32::MIN;
+    assert_eq!(
+        common::hit(&f, i32::MAX, i32::MIN + 1),
+        Some("https://fixture.example/edge")
     );
-    frame
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = document.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|r| r.node == id).unwrap()
-}
-
-fn geometry(r: &LayoutBox) -> (i32, i32, u32, u32) {
-    (r.x, r.y, r.width, r.height)
-}
-
-fn link_at(frame: &Frame, x: i32, y: i32) -> Option<&str> {
-    frame.hits.iter().rev().find_map(|hit| {
-        if x >= hit.x
-            && y >= hit.y
-            && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
-            && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
-        {
-            if let Action::Link { href, .. } = &hit.action {
-                return Some(href.as_str());
-            }
-        }
-        None
-    })
+    assert_eq!(common::hit(&f, i32::MAX, i32::MIN + 2), None);
 }
 
 #[test]
@@ -97,9 +55,12 @@ fn flex_and_grid_scroll_containers_clip_initial_pixels_and_hits_with_diagnostic(
                     assert_eq!(geometry(rect(&doc, &f, "#wide")), (0, 0, 80, 30));
                     assert_eq!(rect(&doc, &f, "#after").x, 80);
                     assert_eq!(f.content_height, 30);
-                    assert_eq!(link_at(&f, 10, 10), Some("https://fixture.example/wide"));
-                    assert_eq!(link_at(&f, 81, 10), None);
-                    assert_eq!(link_at(&f, 10, 31), None);
+                    assert_eq!(
+                        common::hit(&f, 10, 10),
+                        Some("https://fixture.example/wide")
+                    );
+                    assert_eq!(common::hit(&f, 81, 10), None);
+                    assert_eq!(common::hit(&f, 10, 31), None);
                     let pixel = |x, y| {
                         let x = f.canvas.physical_edge(x) as usize;
                         let y = f.canvas.physical_edge(y) as usize;
@@ -196,7 +157,7 @@ fn fractional_clip_edges_agree_for_pixels_inspector_and_link_hits() {
         );
         for x in 0..25 {
             assert_eq!(
-                link_at(&frame, x, 5),
+                common::hit(&frame, x, 5),
                 (11..16)
                     .contains(&x)
                     .then_some("https://fixture.example/edge"),
@@ -235,7 +196,7 @@ fn positioned_child_uses_full_table_cell_border_after_vertical_alignment() {
             "{alignment}"
         );
         assert_eq!(
-            link_at(&frame, 5, 95),
+            common::hit(&frame, 5, 95),
             Some("https://fixture.example/bottom")
         );
         assert_eq!(frame.content_height, 100);
@@ -251,7 +212,7 @@ fn relative_offset_moves_visuals_without_moving_following_flow() {
     assert_eq!(geometry(rect(&doc, &frame, "#moved")), (7, 13, 30, 20));
     assert_eq!(rect(&doc, &frame, "#next").y, 20);
     assert_eq!(
-        link_at(&frame, 8, 14),
+        common::hit(&frame, 8, 14),
         Some("https://fixture.example/moved")
     );
     assert_eq!(frame.content_height, 33);

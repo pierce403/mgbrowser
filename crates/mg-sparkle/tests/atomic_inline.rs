@@ -1,31 +1,16 @@
 //! Independent authored controls for docs/ATOMIC_INLINE.md, frozen before execution.
 //! The A-E rectangles/probes are literal box arithmetic, not candidate output or
 //! upstream fixtures. These render-only tests do not exercise link activation.
-use mg_sparkle::{
-    document::{Document, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, Hit, LayoutBox, Viewport, render_scaled},
-};
+pub mod common;
 
-type Rect = (i32, i32, u32, u32);
-type Probe = (i32, i32, u32, Option<&'static str>);
+use common::{Probe, Rect, fonts};
+use mg_sparkle::document::{Document, parse};
 
 const RED: u32 = 0xaa0000;
 const GREEN: u32 = 0x00aa00;
 const BLUE: u32 = 0x0000aa;
 const BLACK: u32 = 0x000000;
 const WHITE: u32 = 0xffffff;
-
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
-}
 
 fn document(width: u32, container_css: &str, body: &str) -> Document {
     // The nearest containing width is deliberately different from the wider,
@@ -66,97 +51,8 @@ fn sequence(
     document(width, container_css, &format!("{p}{a}{n}"))
 }
 
-fn render(document: &Document, scale: f32) -> Frame {
-    let frame = render_scaled(
-        document,
-        &mut fonts(),
-        Viewport {
-            width: 400,
-            height: 160,
-            scroll: 0,
-        },
-        &Controls::default(),
-        scale,
-    );
-    assert_eq!(frame.diagnostics.omitted, 0);
-    assert!(
-        frame.diagnostics.entries.is_empty(),
-        "authored sizing requires diagnostic-free styled layout: {:?}",
-        frame.diagnostics
-    );
-    assert_eq!(frame.canvas.width, (400.0 * scale) as u32);
-    assert_eq!(frame.canvas.height, (160.0 * scale) as u32);
-    frame
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let node = document.query_selector(0, selector).unwrap().unwrap();
-    frame
-        .boxes
-        .iter()
-        .rev()
-        .find(|item| item.node == node)
-        .unwrap_or_else(|| panic!("missing box for {selector}"))
-}
-
-fn geometry(rect: &LayoutBox) -> Rect {
-    (rect.x, rect.y, rect.width, rect.height)
-}
-
-fn contains(hit: &Hit, x: i32, y: i32) -> bool {
-    x >= hit.x
-        && y >= hit.y
-        && i64::from(x) < i64::from(hit.x) + i64::from(hit.w)
-        && i64::from(y) < i64::from(hit.y) + i64::from(hit.h)
-}
-
-fn assert_probe(document: &Document, frame: &Frame, probe: Probe) {
-    let (x, y, color, path) = probe;
-    assert!(x >= 0 && y >= 0);
-    let px = frame.canvas.physical_edge(i64::from(x)) as usize;
-    let py = frame.canvas.physical_edge(i64::from(y)) as usize;
-    assert!(px < frame.canvas.width as usize && py < frame.canvas.height as usize);
-    assert_eq!(
-        frame.canvas.pixels[py * frame.canvas.width as usize + px],
-        color,
-        "pixel ({x}, {y}) at scale {}",
-        frame.canvas.scale()
-    );
-    let hit = frame.hits.iter().rev().find(|hit| contains(hit, x, y));
-    if let Some(path) = path {
-        let hit = hit.unwrap_or_else(|| panic!("no topmost link at ({x}, {y})"));
-        let expected_node = document
-            .query_selector(0, &format!("#{}", path.trim_start_matches('/')))
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(&hit.action, Action::Link { node, href }
-                if *node == expected_node && href == &format!("https://fixture.example{path}")),
-            "wrong topmost hit at ({x}, {y}): {:?}",
-            hit.action
-        );
-    } else {
-        assert!(
-            hit.is_none(),
-            "unexpected topmost hit at ({x}, {y}): {hit:?}"
-        );
-    }
-}
-
 fn check(document: &Document, expected: &[(&str, Rect)], probes: &[Probe]) {
-    for scale in [1.0, 2.0] {
-        let frame = render(document, scale);
-        for (selector, expected) in expected {
-            assert_eq!(
-                geometry(rect(document, &frame, selector)),
-                *expected,
-                "{selector} at scale {scale}"
-            );
-        }
-        for probe in probes {
-            assert_probe(document, &frame, *probe);
-        }
-    }
+    common::check_inline(document, (400, 160), "atomic inline", expected, probes);
 }
 
 macro_rules! case {
@@ -368,7 +264,7 @@ fn b1_b4_percentages_keep_the_nearest_content_width_with_and_without_prefix() {
         let text = doc.nodes[a].children[0];
         assert_eq!(doc.nodes[text].text, "A");
         for scale in [1.0, 2.0] {
-            let frame = render(&doc, scale);
+            let frame = common::inline_frame(&doc, 400, 160, scale);
             let starts: Vec<_> = frame
                 .boxes
                 .iter()
@@ -887,7 +783,7 @@ fn e_definite_width_auto_height_text_measures_and_emits_the_same_three_lines() {
         let text = doc.nodes[a].children[0];
         assert_eq!(doc.nodes[text].text, "MMMM MMMM MMMM");
         for scale in [1.0, 2.0] {
-            let frame = render(&doc, scale);
+            let frame = common::inline_frame(&doc, 400, 160, scale);
             let positions: Vec<_> = frame
                 .boxes
                 .iter()

@@ -8,7 +8,10 @@ use crate::{
     document::{Document, Item},
     paint::{Canvas, Fonts},
     render::{Action, Controls, Frame, Hit, LayoutBox, Viewport},
-    style::{Color, ComputedStyle, Display, Length, TextAlign, VerticalAlign, WhiteSpace},
+    style::{
+        BoxSizing, Color, ComputedStyle, Display, FlexDirection, FlexWrap, IntrinsicSize, Length,
+        TextAlign, VerticalAlign, WhiteSpace,
+    },
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,21 +39,16 @@ pub(crate) struct LayoutFailure {
 // Unlike percentage margins and padding, vertical sizes use the containing
 // block's definite content height. An auto-height ancestor breaks this chain.
 fn height_length(length: Length, containing_height: Option<f32>) -> Option<f32> {
-    match length {
-        Length::Auto => None,
-        Length::Px(value) => Some(value),
-        Length::Percent(value) => containing_height.map(|height| value * height),
-        Length::Calc { .. } => containing_height.and_then(|height| length.resolve(height)),
-    }
-    .map(|height| height.clamp(0.0, MAX_EXTENT))
+    height_length_signed(length, containing_height).map(|h| h.max(0.))
 }
 
 fn height_length_signed(length: Length, containing_height: Option<f32>) -> Option<f32> {
     match length {
         Length::Auto => None,
         Length::Px(value) => Some(value),
-        Length::Percent(value) => containing_height.map(|height| value * height),
-        Length::Calc { .. } => containing_height.and_then(|height| length.resolve(height)),
+        Length::Percent(_) | Length::Calc { .. } => {
+            containing_height.and_then(|height| length.resolve(height))
+        }
     }
     .map(|value| value.clamp(-MAX_EXTENT, MAX_EXTENT))
 }
@@ -68,6 +66,130 @@ struct Rect {
     y: f32,
     w: f32,
     h: f32,
+}
+
+// A group of adjoining vertical margins contributes its largest
+// positive and most negative value. Block layout already counted each
+// margin, so return only the correction to its signed advance.
+#[derive(Clone, Copy, Default)]
+struct AdjoiningMargins {
+    positive: f32,
+    negative: f32,
+}
+
+impl AdjoiningMargins {
+    fn value(self) -> f32 {
+        self.positive + self.negative
+    }
+
+    fn join(&mut self, other: Self) -> f32 {
+        self.add(other.positive) + self.add(other.negative)
+    }
+
+    fn add(&mut self, value: f32) -> f32 {
+        let old = self.value();
+        self.positive = self.positive.max(value);
+        self.negative = self.negative.min(value);
+        self.value() - old - value
+    }
+}
+
+fn wraps_columns(s: &ComputedStyle) -> bool {
+    matches!(s.display, Display::Flex | Display::InlineFlex)
+        && matches!(
+            s.layout.flex_direction,
+            FlexDirection::Column | FlexDirection::ColumnReverse
+        )
+        && s.layout.flex_wrap != FlexWrap::NoWrap
+}
+
+// A maximum can limit wrapping, but cannot resolve percentages inside
+// an auto-height flexbox. Keep it separate from the definite content size.
+#[derive(Clone, Copy, Default)]
+struct ContentHeight {
+    definite: Option<f32>,
+    maximum: Option<f32>,
+}
+
+// A flex container uses height limits for final placement
+// (Flexbox §9.4 and §9.7), never to measure a flex base or an intrinsic minimum.
+#[derive(Default)]
+struct FormatHeight {
+    content: ContentHeight,
+    minimum: Option<f32>,
+    maximum: Option<f32>,
+}
+
+impl<T: Into<ContentHeight>> From<T> for FormatHeight {
+    fn from(value: T) -> Self {
+        Self {
+            content: value.into(),
+            ..Self::default()
+        }
+    }
+}
+
+impl ContentHeight {
+    fn flex_bounds(
+        self,
+        s: &ComputedStyle,
+        resolve: impl Fn(Length) -> Option<f32>,
+    ) -> FormatHeight {
+        if self.definite.is_none() && matches!(s.display, Display::Flex | Display::InlineFlex) {
+            FormatHeight {
+                content: self,
+                minimum: resolve(s.min_height),
+                maximum: resolve(s.max_height),
+            }
+        } else {
+            self.into()
+        }
+    }
+
+    // A parent already resolved an item's limits, including percentages of
+    // its grid area. That allocation need not be a definite percentage basis.
+    fn allocated(self, s: &ComputedStyle, height: f32) -> FormatHeight {
+        self.flex_bounds(s, |v| (v != Length::Auto).then_some(height))
+    }
+
+    fn resolve(
+        s: &ComputedStyle,
+        padding: [f32; 4],
+        parent: Option<f32>,
+        preferred: Length,
+    ) -> Self {
+        let content = |length| {
+            let height = constrain_height(s, height_length(length, parent)?, parent);
+            Some(if s.layout.box_sizing == BoxSizing::BorderBox {
+                (height - padding[0] - padding[2]).max(0.)
+            } else {
+                height
+            })
+        };
+        let definite = content(preferred);
+        let maximum = if definite.is_none() && wraps_columns(s) {
+            content(s.max_height)
+        } else {
+            None
+        };
+        Self { definite, maximum }
+    }
+
+    fn key(self) -> [Option<u32>; 2] {
+        [
+            self.definite.map(f32::to_bits),
+            self.maximum.map(f32::to_bits),
+        ]
+    }
+}
+
+impl From<Option<f32>> for ContentHeight {
+    fn from(definite: Option<f32>) -> Self {
+        Self {
+            definite,
+            maximum: None,
+        }
+    }
 }
 
 fn background_box(
@@ -241,8 +363,44 @@ fn rounded_background_box(
 }
 
 impl Rect {
+    fn insets_to(self, content: Rect) -> [f32; 4] {
+        [
+            content.y - self.y,
+            (self.x + self.w - content.x - content.w).max(0.0),
+            (self.y + self.h - content.y - content.h).max(0.0),
+            content.x - self.x,
+        ]
+    }
+
+    fn border_edges(self, b: [f32; 4]) -> [Self; 4] {
+        [
+            Rect { h: b[0], ..self },
+            Rect {
+                x: self.x + self.w - b[1],
+                w: b[1],
+                ..self
+            },
+            Rect {
+                y: self.y + self.h - b[2],
+                h: b[2],
+                ..self
+            },
+            Rect { w: b[3], ..self },
+        ]
+    }
+
+    // Round the two absolute edges independently, as in Taffy. Keep
+    // fractional dimensions for measuring and laying out descendants.
+    fn pixel_aligned(self) -> Self {
+        let (x, y) = (self.x.round(), self.y.round());
+        Self {
+            x,
+            y,
+            w: (self.x + self.w).round() - x,
+            h: (self.y + self.h).round() - y,
+        }
+    }
     /// Match software paint's logical-edge contract for explicit clip paths.
-    /// Keep the historical unclipped layout/hit rounding otherwise unchanged.
     fn paint_edges(self) -> Self {
         Self {
             x: self.x.round(),
@@ -300,6 +458,30 @@ struct Scene {
 }
 
 impl Scene {
+    fn for_styles(styles: &[ComputedStyle]) -> Self {
+        let mut scene = Self::default();
+        if styles.iter().any(|s| s.transform.is_some()) {
+            scene.node_scales = vec![(1.0, 1.0); styles.len()];
+        }
+        scene
+    }
+
+    // Explicit block heights can be smaller than their visible contents. Keep
+    // that laid-out overflow reachable even when html/body has height:100%.
+    fn scroll_height(&self, height: f32) -> f32 {
+        self.boxes
+            .iter()
+            .zip(&self.box_scroll)
+            .fold(height, |height, (rect, contributes)| {
+                if *contributes && rect.width != 0 && rect.height != 0 {
+                    height.max(rect.y as f32 + rect.height as f32)
+                } else {
+                    height
+                }
+            })
+            .clamp(0.0, MAX_EXTENT)
+    }
+
     fn mark(&self) -> (usize, usize, usize, usize) {
         (
             self.paints.len(),
@@ -371,7 +553,7 @@ impl Scene {
         }
     }
     fn clip(&mut self, start: (usize, usize, usize, usize), clip: Rect) {
-        self.clip_range(start, self.mark(), clip);
+        self.clip_range(start, self.mark(), clip, None);
     }
     fn clip_rounded(&mut self, start: (usize, usize, usize, usize), rr: crate::paint::RoundedRect) {
         let end = self.mark();
@@ -384,12 +566,20 @@ impl Scene {
         start: (usize, usize, usize, usize),
         end: (usize, usize, usize, usize),
         clip: Rect,
+        exclude: Option<usize>,
     ) {
         let clip = clip.paint_edges();
-        for current in &mut self.clips[start.0..end.0] {
+        for p in start.0..end.0 {
+            if Some(self.paint_nodes[p]) == exclude {
+                continue;
+            }
+            let current = &mut self.clips[p];
             *current = Some(current.map_or(clip, |r| r.intersect(clip)));
         }
         for b in &mut self.boxes[start.1..end.1] {
+            if Some(b.node) == exclude {
+                continue;
+            }
             let r = Rect {
                 x: b.x as f32,
                 y: b.y as f32,
@@ -402,7 +592,11 @@ impl Scene {
             b.width = r.w.ceil().max(0.0) as u32;
             b.height = r.h.ceil().max(0.0) as u32;
         }
-        for (r, _) in &mut self.hits[start.2..end.2] {
+        for i in start.2..end.2 {
+            if Some(self.hit_nodes[i]) == exclude {
+                continue;
+            }
+            let r = &mut self.hits[i].0;
             if r.x < clip.x
                 || r.y < clip.y
                 || r.x + r.w > clip.x + clip.w
@@ -419,10 +613,90 @@ impl Scene {
     }
 }
 
+struct LineMetrics {
+    height: f32,
+    ascent: f32,
+    baseline: f32,
+    leading: f32,
+    edge_shift: f32,
+    physical: bool,
+    shared: bool,
+    has_text: bool,
+}
+
+fn line_leading(ascent: f32, height: f32) -> f32 {
+    (height - ascent).max(0.) * 0.1
+}
+
+// In a reversed row the first item in flex order may be on the
+// opposite end of the physical line. Preserve the existing fallback.
+fn flex_item_metrics(s: &ComputedStyle) -> bool {
+    s.display == Display::InlineFlex
+        && s.vertical_align == VerticalAlign::Baseline
+        && s.layout.overflow == [crate::style::Overflow::Visible; 2]
+        && match s.layout.flex_direction {
+            FlexDirection::Row => s.layout.flex_wrap != FlexWrap::NoWrap,
+            FlexDirection::RowReverse => false,
+            FlexDirection::Column | FlexDirection::ColumnReverse => true,
+        }
+}
+
+fn on_line_edge(s: &ComputedStyle) -> bool {
+    matches!(s.vertical_align, VerticalAlign::Top | VerticalAlign::Bottom)
+}
+
+fn text_advance(fonts: &mut Fonts, s: &ComputedStyle, text: &str) -> f32 {
+    fonts
+        .select_family(&s.font_families)
+        .width_weight(text, s.font_size, s.font_weight >= 600)
+}
+
+struct BlockSizing {
+    width: f32,
+    margin: [f32; 4],
+    padding: [f32; 4],
+    constraints: ContentHeight,
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 struct Intrinsic {
     min: f32,
     max: f32,
+    // A space at either edge of a text run may become an interior
+    // separator, even across inline descendants. Do not size it yet.
+    start_space: f32,
+    end_space: f32,
+    // Empty padded inlines pass spaces through, even with nonzero advance.
+    // Atomic boxes separate runs of spaces, even with zero advance.
+    has_content: bool,
+}
+
+impl Intrinsic {
+    fn add_inline(&mut self, current: &mut f32, pending: &mut f32, child: Self) {
+        self.min = self.min.max(child.min);
+        if *pending == 0. {
+            *pending = child.start_space;
+        }
+        if !self.has_content && self.max == 0. && self.start_space == 0. {
+            self.start_space = *pending;
+        }
+        if child.has_content {
+            if self.has_content {
+                *current += *pending;
+            }
+            self.has_content = true;
+            *pending = child.end_space;
+        }
+        *current += child.max;
+    }
+
+    fn width(self, keyword: IntrinsicSize, stretch: f32) -> f32 {
+        match keyword {
+            IntrinsicSize::MinContent => self.min,
+            IntrinsicSize::MaxContent => self.max,
+            IntrinsicSize::FitContent => self.max.min(self.min.max(stretch)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -432,6 +706,14 @@ struct PlacedFloat {
     y: f32,
     w: f32,
     h: f32,
+}
+
+// A closing inline edge stays on the same line as its last fragment.
+// Empty inline boxes start a fragment. Collapsed spaces alone do not.
+enum InlineEnd {
+    Transparent,
+    Fragment,
+    ForcedBreak,
 }
 
 #[derive(Clone)]
@@ -451,6 +733,7 @@ enum Token {
     Float(usize),
     StaticPos(usize),
     Break(usize),
+    Strut(usize),
 }
 
 #[derive(Clone)]
@@ -460,6 +743,7 @@ struct Cell {
     span: usize,
 }
 struct Table {
+    captions: Vec<usize>,
     rows: Vec<(Option<usize>, bool, Vec<Cell>)>,
     collapsed_cols: Vec<bool>,
     columns: usize,
@@ -588,36 +872,14 @@ pub(crate) fn compute_boxes(
         None => (document, styles),
     };
     let controls = Controls::default();
-    let viewport_overflow = viewport_overflow_node(document, &styles);
-    let mut layout = Layout {
+    let mut layout = Layout::new(
         document,
         fonts,
-        controls: &controls,
+        &controls,
+        Scene::for_styles(&styles),
         styles,
         viewport,
-        viewport_overflow,
-        scene: Scene::default(),
-        intrinsic: HashMap::new(),
-        content_intrinsic_cache: HashMap::new(),
-        content_height_cache: HashMap::new(),
-        natural_images: HashMap::new(),
-        natural_svg: HashMap::new(),
-        inline_svg: HashMap::new(),
-        inline_svg_bytes: 0,
-        inline_svg_limit_reported: false,
-        diagnostics: Default::default(),
-        table_cache: HashMap::new(),
-        format_scratch: 0,
-        replaced_nodes: Vec::new(),
-        anonymous_tables: Vec::new(),
-        floats: Vec::new(),
-        last_float_top: 0.0,
-        budget: 2_000_000,
-        exhausted: false,
-        failure: None,
-    };
-    layout.prepare_replaced_nodes();
-    anonymous_table::prepare(&mut layout);
+    );
     let height = layout
         .block(
             0,
@@ -700,7 +962,6 @@ pub(crate) fn render_scaled_profiled(
         Some((doc, st)) => (doc, Arc::clone(st)),
         None => (document, styles),
     };
-    let viewport_overflow = viewport_overflow_node(document, &styles);
     fonts.clear_families();
     for sheet in &document.stylesheets {
         for (family, reference) in
@@ -716,35 +977,14 @@ pub(crate) fn render_scaled_profiled(
             }
         }
     }
-    let mut layout = Layout {
+    let mut layout = Layout::new(
         document,
         fonts,
         controls,
+        Scene::for_styles(&styles),
         styles,
         viewport,
-        viewport_overflow,
-        scene: Scene::default(),
-        intrinsic: HashMap::new(),
-        content_intrinsic_cache: HashMap::new(),
-        content_height_cache: HashMap::new(),
-        natural_images: HashMap::new(),
-        natural_svg: HashMap::new(),
-        inline_svg: HashMap::new(),
-        inline_svg_bytes: 0,
-        inline_svg_limit_reported: false,
-        diagnostics: Default::default(),
-        table_cache: HashMap::new(),
-        format_scratch: 0,
-        replaced_nodes: Vec::new(),
-        anonymous_tables: Vec::new(),
-        floats: Vec::new(),
-        last_float_top: 0.0,
-        budget: 2_000_000,
-        exhausted: false,
-        failure: None,
-    };
-    layout.prepare_replaced_nodes();
-    anonymous_table::prepare(&mut layout);
+    );
     let background = document
         .nodes
         .iter()
@@ -767,19 +1007,7 @@ pub(crate) fn render_scaled_profiled(
             0,
         )
         .1;
-    let pre_sticky_scroll_height = layout
-        .scene
-        .boxes
-        .iter()
-        .zip(&layout.scene.box_scroll)
-        .fold(height, |acc, (rect, contributes)| {
-            if *contributes && rect.width != 0 && rect.height != 0 {
-                acc.max(rect.y as f32 + rect.height as f32)
-            } else {
-                acc
-            }
-        })
-        .clamp(0.0, MAX_EXTENT);
+    let pre_sticky_scroll_height = layout.scene.scroll_height(height);
     layout.apply_sticky_offsets(pre_sticky_scroll_height);
     positioned::run(&mut layout);
     layout.apply_transforms();
@@ -797,21 +1025,7 @@ pub(crate) fn render_scaled_profiled(
             reason,
         });
     }
-    // Explicit block heights can be smaller than their visible contents. Keep
-    // that laid-out overflow reachable even when html/body has height:100%.
-    let height = layout
-        .scene
-        .boxes
-        .iter()
-        .zip(&layout.scene.box_scroll)
-        .fold(height, |height, (rect, contributes)| {
-            if *contributes && rect.width != 0 && rect.height != 0 {
-                height.max(rect.y as f32 + rect.height as f32)
-            } else {
-                height
-            }
-        })
-        .clamp(0.0, MAX_EXTENT);
+    let height = layout.scene.scroll_height(height);
     let layout_ms = layout_started.elapsed().as_secs_f64() * 1000.0;
     let paint_ops = layout.scene.paints.len();
     let paint_started = std::time::Instant::now();
@@ -1254,7 +1468,10 @@ pub(crate) fn render_scaled_profiled(
                             0xffffff,
                         );
                         if *checked {
-                            let pad = if is_radio { 4 } else { 3 };
+                            // Preserve a visible mark even when CSS makes the
+                            // control smaller than twice its usual inset.
+                            let inset = if is_radio { 4 } else { 3 };
+                            let pad = inset.min(rw.min(rh).saturating_sub(1) / 2);
                             let iw = rw.saturating_sub(pad * 2);
                             let ih = rh.saturating_sub(pad * 2);
                             if iw > 0 && ih > 0 {
@@ -1790,6 +2007,13 @@ fn paint_rect(canvas: &mut Canvas, r: Rect, color: Color, scroll: i32) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum NodeClass {
+    Ordinary,
+    Replaced,
+    Whitespace,
+}
+
 struct Layout<'a, 'c> {
     document: &'a Document,
     fonts: &'a mut Fonts,
@@ -1798,12 +2022,12 @@ struct Layout<'a, 'c> {
     viewport: Viewport,
     viewport_overflow: Option<usize>,
     scene: Scene,
-    intrinsic: HashMap<usize, Intrinsic>,
+    intrinsic: HashMap<(usize, Option<u32>, bool), Intrinsic>,
     // Pass-local, at most8192 entries each (under2MiB of conservative table
     // storage including spare capacity). Depth stays in the key so a shallower
     // measurement cannot bypass the recursive admission at a deeper call site.
-    content_intrinsic_cache: HashMap<(usize, usize), Intrinsic>,
-    content_height_cache: HashMap<(usize, u32, Option<u32>, usize), f32>,
+    content_intrinsic_cache: HashMap<(usize, usize, [Option<u32>; 2], bool), Intrinsic>,
+    content_height_cache: HashMap<(usize, u32, [Option<u32>; 2], usize, bool), f32>,
     natural_images: HashMap<String, (f32, f32)>,
     natural_svg: HashMap<usize, (f32, f32)>,
     inline_svg: HashMap<usize, Option<Vec<u8>>>,
@@ -1814,13 +2038,19 @@ struct Layout<'a, 'c> {
     /// Conservatively charged live formatting-context scratch, including
     /// contexts suspended while measuring descendants. Released with each pass.
     format_scratch: usize,
-    /// Shared discriminator for every measurement/paint path. Classify once so
-    /// repeated callbacks never rescan arbitrarily many button children.
-    replaced_nodes: Vec<bool>,
+    // Classify once so margin and measurement callbacks do not
+    // rescan long whitespace runs or structured button children.
+    classes: Vec<NodeClass>,
     /// Pure orphan-cell containers admitted once per pass, without DOM changes.
     anonymous_tables: Vec<bool>,
     floats: Vec<PlacedFloat>,
     last_float_top: f32,
+    // Only the current inline-block's own lines can supply its baseline.
+    // Nested boxes save and restore this slot around their normal layout.
+    inline_baseline: Option<(usize, Option<f32>)>,
+    // Baselines exported into middle-aligned lines must use the metrics
+    // of the text supplying the baseline, including through nested blocks.
+    font_baseline: bool,
     budget: usize,
     exhausted: bool,
     failure: Option<(usize, &'static str)>,
@@ -1832,40 +2062,108 @@ struct Layout<'a, 'c> {
 /// viewport after scrolling. Ordinary descendant scroll containers stay clipped.
 fn viewport_overflow_node(document: &Document, styles: &[ComputedStyle]) -> Option<usize> {
     use crate::style::Overflow;
-    let root = document
-        .nodes
-        .first()?
-        .children
-        .iter()
-        .copied()
-        .find(|&id| document.nodes[id].tag == "html")?;
-    if styles[root].layout.overflow == [Overflow::Visible, Overflow::Visible] {
-        if let Some(body) = document.nodes[root]
+    let child = |parent: usize, tag: &str| {
+        document
+            .nodes
+            .get(parent)?
             .children
             .iter()
             .copied()
-            .find(|&id| document.nodes[id].tag == "body")
-            .filter(|&id| !matches!(styles[id].display, Display::None | Display::Contents))
-        {
-            return Some(body);
-        }
+            .find(|&id| document.nodes[id].tag == tag)
+    };
+    // Without an authored html tag the parser attaches body to #document.
+    let root = child(0, "html");
+    if root.is_none_or(|id| styles[id].layout.overflow == [Overflow::Visible; 2])
+        && let Some(body) = child(root.unwrap_or(0), "body")
+        && !matches!(styles[body].display, Display::None | Display::Contents)
+    {
+        return Some(body);
     }
-    Some(root)
+    root
 }
 
-impl Layout<'_, '_> {
-    fn prepare_replaced_nodes(&mut self) {
-        self.replaced_nodes.resize(self.document.nodes.len(), false);
+impl<'a, 'c> Layout<'a, 'c> {
+    fn new(
+        document: &'a Document,
+        fonts: &'a mut Fonts,
+        controls: &'a Controls<'c>,
+        scene: Scene,
+        styles: Arc<[ComputedStyle]>,
+        viewport: Viewport,
+    ) -> Self {
+        let mut layout = Self {
+            document,
+            fonts,
+            controls,
+            scene,
+            viewport_overflow: viewport_overflow_node(document, &styles),
+            styles,
+            viewport,
+            intrinsic: HashMap::new(),
+            content_intrinsic_cache: HashMap::new(),
+            content_height_cache: HashMap::new(),
+            natural_images: HashMap::new(),
+            natural_svg: HashMap::new(),
+            inline_svg: HashMap::new(),
+            inline_svg_bytes: 0,
+            inline_svg_limit_reported: false,
+            diagnostics: Default::default(),
+            table_cache: HashMap::new(),
+            format_scratch: 0,
+            classes: Vec::new(),
+            anonymous_tables: Vec::new(),
+            floats: Vec::new(),
+            last_float_top: 0.0,
+            inline_baseline: None,
+            font_baseline: false,
+            budget: 2_000_000,
+            exhausted: false,
+            failure: None,
+        };
+        layout.classify_nodes();
+        anonymous_table::prepare(&mut layout);
+        layout
+    }
+
+    // Structural border boxes retain fractions for layout and transforms.
+    // An ancestor scale can enlarge even a subpixel box into visible content.
+    fn visual_rect(&self, mut id: usize, r: Rect) -> Rect {
+        if [r.x, r.y, r.w, r.h].iter().all(|v| v.fract() == 0.0) {
+            return r;
+        }
+        if self.scene.node_scales.is_empty() {
+            return r.pixel_aligned();
+        }
+        for _ in 0..=MAX_DEPTH {
+            if self.styles[id].has_transform {
+                break;
+            }
+            if id == 0 {
+                return r.pixel_aligned();
+            }
+            id = self.document.nodes[id].parent;
+        }
+        r
+    }
+
+    fn classify_nodes(&mut self) {
+        self.classes
+            .resize(self.document.nodes.len(), NodeClass::Ordinary);
         for id in 0..self.document.nodes.len() {
             if !self.spend(0) {
                 self.fail(id, "replaced-content classification work budget exhausted");
                 return;
             }
             let tag = self.document.nodes[id].tag.as_str();
-            self.replaced_nodes[id] = matches!(
-                tag,
-                "img" | "svg" | "canvas" | "input" | "textarea" | "button" | "select"
-            );
+            self.classes[id] = match tag {
+                "img" | "svg" | "canvas" | "input" | "textarea" | "button" | "select" => {
+                    NodeClass::Replaced
+                }
+                "#text" if self.document.nodes[id].text.chars().all(is_css_space) => {
+                    NodeClass::Whitespace
+                }
+                _ => continue,
+            };
             if tag == "button" {
                 for index in 0..self.document.nodes[id].children.len() {
                     if !self.spend(0) {
@@ -1874,7 +2172,7 @@ impl Layout<'_, '_> {
                     }
                     let child = self.document.nodes[id].children[index];
                     if self.document.nodes[child].tag != "#text" {
-                        self.replaced_nodes[id] = false;
+                        self.classes[id] = NodeClass::Ordinary;
                         break;
                     }
                 }
@@ -1883,7 +2181,7 @@ impl Layout<'_, '_> {
     }
 
     fn is_replaced(&self, id: usize) -> bool {
-        self.replaced_nodes[id]
+        self.classes[id] == NodeClass::Replaced
     }
 
     fn is_structured_button(&self, id: usize) -> bool {
@@ -1968,6 +2266,23 @@ impl Layout<'_, '_> {
         self.failure.get_or_insert((node, reason));
         self.exhausted = true;
     }
+    fn scaled_border(&self, id: usize) -> ((f32, f32), [f32; 4]) {
+        let s = &self.styles[id];
+        let (sx, sy) = self
+            .scene
+            .node_scales
+            .get(id)
+            .copied()
+            .unwrap_or((1.0, 1.0));
+        let b = [
+            s.border_width[0] * sy,
+            s.border_width[1] * sx,
+            s.border_width[2] * sy,
+            s.border_width[3] * sx,
+        ];
+        ((sx, sy), b)
+    }
+
     /// Overflow clips descendants at the padding edge. An unconstrained axis
     /// remains unbounded within this renderer's finite coordinate envelope.
     fn clip_for(&self, id: usize, r: Rect) -> Option<Rect> {
@@ -1981,18 +2296,7 @@ impl Layout<'_, '_> {
         if !x && !y {
             return None;
         }
-        let (sx, sy) = self
-            .scene
-            .node_scales
-            .get(id)
-            .copied()
-            .unwrap_or((1.0, 1.0));
-        let b = [
-            s.border_width[0] * sy,
-            s.border_width[1] * sx,
-            s.border_width[2] * sy,
-            s.border_width[3] * sx,
-        ];
+        let (_, b) = self.scaled_border(id);
         Some(Rect {
             x: if x { r.x + b[3] } else { -MAX_EXTENT },
             y: if y { r.y + b[0] } else { -MAX_EXTENT },
@@ -2020,18 +2324,7 @@ impl Layout<'_, '_> {
         if !x || !y {
             return None;
         }
-        let (sx, sy) = self
-            .scene
-            .node_scales
-            .get(id)
-            .copied()
-            .unwrap_or((1.0, 1.0));
-        let b = [
-            s.border_width[0] * sy,
-            s.border_width[1] * sx,
-            s.border_width[2] * sy,
-            s.border_width[3] * sx,
-        ];
+        let ((sx, sy), b) = self.scaled_border(id);
         Some(resolve_rounded_rect_scaled(s, r, (sx, sy)).inset(b))
     }
 
@@ -2041,19 +2334,14 @@ impl Layout<'_, '_> {
         r: Rect,
     ) -> (Option<Rect>, Option<crate::paint::RoundedRect>) {
         let s = &self.styles[id];
-        let (sx, sy) = self
-            .scene
-            .node_scales
-            .get(id)
-            .copied()
-            .unwrap_or((1.0, 1.0));
+        if s.clip_rect.is_none() && s.clip_path_inset.is_none() {
+            return (None, None);
+        }
+        let ((sx, sy), _) = self.scaled_border(id);
         let mut clip: Option<Rect> = None;
         let mut rounded: Option<crate::paint::RoundedRect> = None;
         if let Some([top, right, bottom, left]) = s.clip_rect
-            && matches!(
-                s.layout.position,
-                crate::style::Position::Absolute | crate::style::Position::Fixed
-            )
+            && self.absolutely_positioned(id)
         {
             let cx0 = r.x + left.unwrap_or(0.0) * sx;
             let cy0 = r.y + top.unwrap_or(0.0) * sy;
@@ -2126,16 +2414,28 @@ impl Layout<'_, '_> {
     /// budget. None means the entire pass must be discarded, not a zero-sized
     /// leaf to cache. These entry points do not allocate or write a Scene.
     fn measure_content_intrinsic(&mut self, id: usize, depth: usize) -> Option<Intrinsic> {
+        self.measure_intrinsic_at(id, depth, self.intrinsic_height(id, 0., None))
+    }
+
+    // Only the max-content width of a wrapping column uses the resolved
+    // main size. Min-content remains a single-column contribution.
+    fn measure_intrinsic_at(
+        &mut self,
+        id: usize,
+        depth: usize,
+        height: ContentHeight,
+    ) -> Option<Intrinsic> {
         if self.exhausted || !self.spend(depth) {
             return None;
         }
-        if let Some(size) = self.content_intrinsic_cache.get(&(id, depth)) {
+        let key = (id, depth, height.key(), self.font_baseline);
+        if let Some(size) = self.content_intrinsic_cache.get(&key) {
             return Some(*size);
         }
         let size = if self.styles[id].display == Display::None {
             Intrinsic::default()
         } else {
-            self.content_intrinsic(id, depth, true, &self.styles[id].clone())
+            self.content_intrinsic(id, depth, true, &self.styles[id].clone(), height, None)
         };
         if self.exhausted {
             return None;
@@ -2143,11 +2443,20 @@ impl Layout<'_, '_> {
         let size = Intrinsic {
             min: size.min.clamp(0.0, MAX_EXTENT),
             max: size.max.clamp(0.0, MAX_EXTENT),
+            ..size
         };
         if self.content_intrinsic_cache.len() < MAX_MEASURE_CACHE {
-            self.content_intrinsic_cache.insert((id, depth), size);
+            self.content_intrinsic_cache.insert(key, size);
         }
         Some(size)
+    }
+
+    fn intrinsic_height(&self, id: usize, basis: f32, parent: Option<f32>) -> ContentHeight {
+        let s = &self.styles[id];
+        if s.height == Length::Auto && !wraps_columns(s) {
+            return ContentHeight::default();
+        }
+        ContentHeight::resolve(s, self.edges(id, basis).1, parent, s.height)
     }
 
     // Fit-content's inline contribution preserves a replaced element's
@@ -2160,7 +2469,11 @@ impl Layout<'_, '_> {
         containing_height: Option<f32>,
         depth: usize,
     ) -> Option<Intrinsic> {
-        let measured = self.measure_content_intrinsic(id, depth)?;
+        let measured = self.measure_intrinsic_at(
+            id,
+            depth,
+            self.intrinsic_height(id, basis, containing_height),
+        )?;
         if !matches!(
             self.document.nodes[id].tag.as_str(),
             "img" | "svg" | "canvas"
@@ -2172,6 +2485,7 @@ impl Layout<'_, '_> {
         Some(Intrinsic {
             min: width,
             max: width,
+            ..Intrinsic::default()
         })
     }
 
@@ -2212,9 +2526,11 @@ impl Layout<'_, '_> {
         &mut self,
         id: usize,
         content_width: f32,
-        definite_content_height: Option<f32>,
+        constraint: impl Into<ContentHeight>,
         depth: usize,
     ) -> Option<f32> {
+        let constraint = constraint.into();
+        let definite_content_height = constraint.definite;
         if self.exhausted
             || !measurement_dimension(content_width)
             || definite_content_height.is_some_and(|height| !measurement_dimension(height))
@@ -2225,8 +2541,9 @@ impl Layout<'_, '_> {
         let key = (
             id,
             content_width.to_bits(),
-            definite_content_height.map(f32::to_bits),
+            constraint.key(),
             depth,
+            self.font_baseline,
         );
         if let Some(height) = self.content_height_cache.get(&key) {
             return Some(*height);
@@ -2240,16 +2557,13 @@ impl Layout<'_, '_> {
                 0.0,
                 0.0,
                 taffy::AvailableSpace::Definite(content_width),
-                definite_content_height,
+                constraint,
                 depth + 1,
             )?
             .height
         } else if self.is_replaced(id) {
             return None;
-        } else if matches!(
-            self.styles[id].display,
-            Display::Table | Display::InlineTable
-        ) {
+        } else if is_table(self.styles[id].display) {
             self.layout_table::<false>(
                 id,
                 0.0,
@@ -2363,6 +2677,24 @@ impl Layout<'_, '_> {
         self.last_float_top = saved_floats.1;
         (!self.exhausted).then_some((w, h.max(0.0)))
     }
+    // The line advances by the authored height. Positive leading belongs
+    // outside the text fragment and splits evenly above and below it.
+    fn text_fragment(&self, node: usize, height: f32, physical: bool) -> (f32, f32, f32) {
+        let s = &self.styles[node];
+        if s.font_size > 0. && (physical || (s.line_height.is_some() && height > s.font_size)) {
+            let face = self.fonts.select_family_ref(&s.font_families);
+            let (ascent, natural) = face.css_line_metrics(s.font_size, s.font_weight >= 600);
+            if natural > 0. && (physical || height > natural) {
+                return (
+                    ((height - natural) * 0.5).floor(),
+                    natural,
+                    s.font_size - ascent,
+                );
+            }
+        }
+        (line_leading(s.font_size, height), height, 0.)
+    }
+
     fn line_height(&self, node: usize) -> f32 {
         let s = &self.styles[node];
         s.line_height
@@ -2373,9 +2705,89 @@ impl Layout<'_, '_> {
             })
             .clamp(0.0, 1024.0)
     }
+    // Fold the outer margin of a definite, non-empty first or last
+    // block into its auto-height parent. Keep both signs for the
+    // adjoining group when it reaches the next sibling.
+    fn adjoining_edge(&self, id: usize, edge: usize, target: usize) -> Option<AdjoiningMargins> {
+        use crate::style::Overflow;
+        let node = &self.document.nodes[id];
+        let s = &self.styles[id];
+        if s.display != Display::Block
+            || s.layout.block_fallback
+            || s.layout.unsupported
+            || s.height != Length::Auto
+            || s.padding[edge] != Length::Px(0.)
+            || s.border_width[edge] != 0.
+            || edge == 2 && s.min_height != Length::Auto && s.min_height != Length::Px(0.)
+            || s.max_height != Length::Auto
+            || s.layout.aspect_ratio.is_some()
+            || self.styles[node.parent].display != Display::Block
+        {
+            return None;
+        }
+        // Clipping alone does not end a longer adjoining group.
+        let owner = &self.styles[node.parent];
+        if owner.border_width[edge] == 0.
+            && !matches!(owner.padding[edge], Length::Px(v) if v > 0.)
+            && (owner.layout.overflow.contains(&Overflow::Clip)
+                || !self.establishes_bfc(node.parent))
+        {
+            return None;
+        }
+        let mut children = node.children.iter().copied();
+        let mut next = || {
+            if edge == 0 {
+                children.next()
+            } else {
+                children.next_back()
+            }
+        };
+        let mut child = next()?;
+        if self.classes[child] == NodeClass::Whitespace
+            && matches!(s.white_space, WhiteSpace::Normal | WhiteSpace::NoWrap)
+        {
+            child = next()?;
+        }
+        if target != id && target != child {
+            return None;
+        }
+        let c = &self.styles[child];
+        let (Length::Px(a), Length::Px(b)) = (s.margin[edge], c.margin[edge]) else {
+            return None;
+        };
+        if b == 0.
+            || c.display != Display::Block
+            || !matches!(c.height, Length::Px(h) if h > 0.)
+            || c.max_height != Length::Auto
+            || self.establishes_bfc(id)
+            || self.absolutely_positioned(child)
+            || c.layout.float != crate::style::FloatSide::None
+            || c.layout.clear != crate::style::ClearSide::None
+            || matches!(
+                node.tag.as_str(),
+                "body" | "html" | "fieldset" | "details" | "summary"
+            )
+            || self.is_replaced(id)
+            || self.is_structured_button(id)
+            || self.document.nodes[child].tag == "#text"
+        {
+            return None;
+        }
+        let mut group = AdjoiningMargins::default();
+        if target == id {
+            group.add(a.clamp(-1024., MAX_EXTENT));
+            group.add(b.clamp(-1024., MAX_EXTENT));
+        }
+        Some(group)
+    }
     fn edges(&self, node: usize, basis: f32) -> ([f32; 4], [f32; 4]) {
+        let (m, p, _) = self.block_edges(node, basis);
+        (m, p)
+    }
+
+    fn block_edges(&self, node: usize, basis: f32) -> ([f32; 4], [f32; 4], [AdjoiningMargins; 2]) {
         let s = &self.styles[node];
-        let m = s
+        let mut m = s
             .margin
             .map(|v| v.resolve(basis).unwrap_or(0.0).clamp(-1024.0, MAX_EXTENT));
         let mut p = s
@@ -2384,7 +2796,24 @@ impl Layout<'_, '_> {
         for (i, p) in p.iter_mut().enumerate() {
             *p += s.border_width[i].clamp(0.0, 1024.0);
         }
-        (m, p)
+        let parent = if s.height == Length::Auto {
+            node
+        } else {
+            self.document.nodes[node].parent
+        };
+        let groups = [0, 2].map(|edge| {
+            if s.display == Display::Block
+                && let Some(group) = self.adjoining_edge(parent, edge, node)
+            {
+                m[edge] = group.value();
+                group
+            } else {
+                let mut group = AdjoiningMargins::default();
+                group.add(m[edge]);
+                group
+            }
+        });
+        (m, p, groups)
     }
     fn action(&self, mut id: usize) -> Option<Action> {
         for _ in 0..MAX_DEPTH {
@@ -2449,7 +2878,11 @@ impl Layout<'_, '_> {
             && self.styles[id].pointer_events
             && let Some(action) = self.action(id)
         {
-            if let Action::Link { node, .. } = &action {
+            // Only descendants need to add coverage to a link. The link's
+            // own box already exists and transforms from its raw border.
+            if let Action::Link { node, .. } = &action
+                && *node != id
+            {
                 self.scene.box_for(*node, r);
             }
             self.scene.hit(id, r, action);
@@ -2543,21 +2976,7 @@ impl Layout<'_, '_> {
                 .paint(id, Paint::RoundedDecoration(r, id, padding));
         } else {
             self.scene.paint(id, Paint::Background(r, id, padding));
-            let b = s.border_width;
-            let edges = [
-                Rect { h: b[0], ..r },
-                Rect {
-                    x: r.x + r.w - b[1],
-                    w: b[1],
-                    ..r
-                },
-                Rect {
-                    y: r.y + r.h - b[2],
-                    h: b[2],
-                    ..r
-                },
-                Rect { w: b[3], ..r },
-            ];
+            let edges = r.border_edges(s.border_width);
             for (i, edge) in edges.into_iter().enumerate() {
                 self.scene.paint(id, Paint::Rect(edge, s.border_color[i]));
             }
@@ -3034,15 +3453,21 @@ impl Layout<'_, '_> {
         }
     }
     fn intrinsic(&mut self, id: usize, depth: usize) -> Intrinsic {
-        if let Some(size) = self.intrinsic.get(&id) {
+        self.intrinsic_with_parent(id, depth, None)
+    }
+
+    fn intrinsic_with_parent(&mut self, id: usize, depth: usize, parent: Option<f32>) -> Intrinsic {
+        let key = (id, parent.map(f32::to_bits), self.font_baseline);
+        if let Some(size) = self.intrinsic.get(&key) {
             return *size;
         }
         if !self.spend(depth) || self.styles[id].display == Display::None {
             return Intrinsic::default();
         }
         let s = self.styles[id].clone();
-        let mut result = self.content_intrinsic(id, depth, false, &s);
-        let (margin, padding) = self.edges(id, 0.0);
+        let (margin, padding) = self.edges(id, 0.);
+        let height = ContentHeight::resolve(&s, padding, parent, s.height);
+        let mut result = self.content_intrinsic(id, depth, false, &s, height, parent);
         let edges = margin[1] + margin[3] + padding[1] + padding[3];
         let sizing_edges = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
             padding[1] + padding[3]
@@ -3067,10 +3492,33 @@ impl Layout<'_, '_> {
         if s.layout.max_width_intrinsic == Some(crate::style::IntrinsicSize::MinContent) {
             result.max = result.max.min(result.min);
         }
+        let flex = matches!(s.display, Display::Flex | Display::InlineFlex)
+            && !self.is_replaced(id)
+            && s.layout.max_width_intrinsic.is_none()
+            && !s.layout.max_width_fit_content;
         if let Length::Px(width) = s.width {
             let width = (width - sizing_edges).max(0.0);
-            result.min = result.min.max(width);
-            result.max = result.max.max(width);
+            if flex {
+                // The parent measures this box, including a definite zero.
+                // Overflowing flex items still paint beyond that width.
+                result = Intrinsic {
+                    min: width,
+                    max: width,
+                    ..Intrinsic::default()
+                };
+            } else {
+                // A cell's width contributes to its preferred column size.
+                // Only the contents and min-width constrain its minimum.
+                if s.display != Display::TableCell {
+                    result.min = result.min.max(width);
+                }
+                result.max = result.max.max(width);
+            }
+        }
+        if flex && let Length::Px(maximum) = s.max_width {
+            let maximum = (maximum - sizing_edges).max(0.);
+            result.min = result.min.min(maximum);
+            result.max = result.max.min(maximum);
         }
         if let Length::Px(width) = s.min_width {
             let width = (width - sizing_edges).max(0.0);
@@ -3079,7 +3527,12 @@ impl Layout<'_, '_> {
         }
         result.min = (result.min + edges).clamp(0.0, MAX_EXTENT);
         result.max = (result.max + edges).max(result.min).min(MAX_EXTENT);
-        self.intrinsic.insert(id, result);
+        if !matches!(s.display, Display::Inline | Display::Contents) || self.is_replaced(id) {
+            result.has_content = true;
+        }
+        if self.intrinsic.len() < MAX_MEASURE_CACHE {
+            self.intrinsic.insert(key, result);
+        }
         result
     }
     // The caller spends the current node. Descendant intrinsic contributions
@@ -3090,30 +3543,33 @@ impl Layout<'_, '_> {
         depth: usize,
         natural_replaced: bool,
         s: &ComputedStyle,
+        height: ContentHeight,
+        parent_height: Option<f32>,
     ) -> Intrinsic {
         if self.document.nodes[id].tag != "#text" && is_format(s.display) {
-            let min = formatting::run::<false>(
-                self,
-                id,
-                0.0,
-                0.0,
-                taffy::AvailableSpace::MinContent,
-                None,
-                depth + 1,
-            );
-            let max = formatting::run::<false>(
-                self,
-                id,
-                0.0,
-                0.0,
-                taffy::AvailableSpace::MaxContent,
-                None,
-                depth + 1,
-            );
+            // The cross size of a single flex line is definite even under
+            // a min-content query. Keep columns on their one-column minimum.
+            let flex = matches!(s.display, Display::Flex | Display::InlineFlex);
+            let row =
+                flex && matches!(
+                    s.layout.flex_direction,
+                    FlexDirection::Row | FlexDirection::RowReverse
+                ) && s.layout.flex_wrap == FlexWrap::NoWrap;
+            let mut measure = |space, use_height: bool| {
+                let constraint = if use_height {
+                    height
+                } else {
+                    ContentHeight::default()
+                };
+                formatting::run::<false>(self, id, 0., 0., space, constraint, depth + 1)
+            };
+            let min = measure(taffy::AvailableSpace::MinContent, row);
+            let max = measure(taffy::AvailableSpace::MaxContent, flex);
             return match (min, max) {
                 (Some(min), Some(max)) => Intrinsic {
                     min: min.width,
                     max: max.width,
+                    ..Intrinsic::default()
                 },
                 _ => {
                     self.exhausted = true;
@@ -3124,41 +3580,61 @@ impl Layout<'_, '_> {
         let node = &self.document.nodes[id];
         if node.tag == "#text" {
             let text = collapse(material_icon_ligature(&node.text, &s.font_families));
-            let max = self.fonts.select_family(&s.font_families).width_weight(
-                &text,
-                s.font_size,
-                s.font_weight >= 600,
-            );
+            let trim = matches!(s.white_space, WhiteSpace::Normal | WhiteSpace::NoWrap);
+            let start = trim && text.starts_with(' ');
+            let end = trim && text.ends_with(' ');
+            let space = if start || end {
+                text_advance(self.fonts, s, " ")
+            } else {
+                0.
+            };
+            let text = if trim { text.trim_matches(' ') } else { &text };
+            let max = text_advance(self.fonts, s, text);
             let min = if matches!(s.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
                 max
             } else {
                 text.split(is_css_space)
-                    .map(|word| {
-                        self.fonts.select_family(&s.font_families).width_weight(
-                            word,
-                            s.font_size,
-                            s.font_weight >= 600,
-                        )
-                    })
+                    .map(|word| text_advance(self.fonts, s, word))
                     .fold(0.0, f32::max)
             };
-            Intrinsic { min, max }
+            Intrinsic {
+                min,
+                max,
+                start_space: if start { space } else { 0. },
+                end_space: if end { space } else { 0. },
+                has_content: !text.is_empty(),
+            }
         } else if self.is_replaced(id) {
             let (w, _) = if natural_replaced {
                 self.natural_replaced_size(id, true)
             } else {
-                self.replaced_size(id, 0.0, None)
+                self.replaced_size(id, 0.0, parent_height)
             };
-            Intrinsic { min: w, max: w }
-        } else if matches!(s.display, Display::Table | Display::InlineTable)
+            Intrinsic {
+                min: w,
+                max: w,
+                ..Intrinsic::default()
+            }
+        } else if (is_table(s.display) && !self.table(id).rows.is_empty())
             || anonymous_table::contains(self, id)
         {
             let (mins, maxs) = self.table_columns(id, depth + 1);
             let spacing = self.table_spacing(id)[0] * (mins.len() + 1) as f32;
-            Intrinsic {
+            let mut size = Intrinsic {
                 min: mins.iter().sum::<f32>() + spacing,
                 max: maxs.iter().sum::<f32>() + spacing,
+                ..Intrinsic::default()
+            };
+            // A caption spans the table border box, so do not add grid
+            // insets to its intrinsic contribution a second time.
+            let p = self.edges(id, 0.).1;
+            let inset = if is_table(s.display) { p[1] + p[3] } else { 0. };
+            for caption in self.table(id).captions.clone() {
+                let cap = self.intrinsic(caption, depth + 1);
+                size.min = size.min.max(cap.min - inset);
+                size.max = size.max.max(cap.max - inset);
             }
+            size
         } else {
             let children = node.children.clone();
             let mut current = 0.0f32;
@@ -3166,12 +3642,28 @@ impl Layout<'_, '_> {
             let mut float_right_w = 0.0f32;
             let mut pending_space = 0.0;
             let mut result = Intrinsic::default();
+            let inline = matches!(s.display, Display::Inline | Display::Contents);
             for child in children {
-                if matches!(
-                    self.styles[child].layout.position,
-                    crate::style::Position::Absolute | crate::style::Position::Fixed
-                ) || self.styles[child].display == Display::None
-                {
+                // Text snapshots carry the parent's full style for painting.
+                // Inline text contributes its glyph advances, without another
+                // copy of the parent's box, positioning or float properties.
+                let child_node = &self.document.nodes[child];
+                if child_node.tag == "#text" {
+                    let space = s.white_space != WhiteSpace::Pre
+                        && self.classes[child] == NodeClass::Whitespace;
+                    if !space || result.has_content || inline {
+                        let text = self
+                            .measure_content_intrinsic(child, depth + 1)
+                            .unwrap_or_default();
+                        if space && text.max > 0. {
+                            pending_space = text.max;
+                        } else {
+                            result.add_inline(&mut current, &mut pending_space, text);
+                        }
+                    }
+                    continue;
+                }
+                if self.hidden_or_out_of_flow(child) {
                     continue;
                 }
                 if self.document.nodes[child].tag == "br" {
@@ -3179,6 +3671,7 @@ impl Layout<'_, '_> {
                     result.max = result.max.max(float_left_w + float_right_w + current);
                     current = 0.0;
                     pending_space = 0.0;
+                    result.has_content = false;
                     match br_clear {
                         crate::style::ClearSide::Left => float_left_w = 0.0,
                         crate::style::ClearSide::Right => float_right_w = 0.0,
@@ -3187,21 +3680,6 @@ impl Layout<'_, '_> {
                             float_right_w = 0.0;
                         }
                         crate::style::ClearSide::None => {}
-                    }
-                    continue;
-                }
-                if self.document.nodes[child].tag == "#text"
-                    && !matches!(s.white_space, WhiteSpace::Pre)
-                    && self.document.nodes[child].text.chars().all(is_css_space)
-                {
-                    if current > 0.0 {
-                        let v = if natural_replaced {
-                            self.measure_content_intrinsic(child, depth + 1)
-                                .unwrap_or_default()
-                        } else {
-                            self.intrinsic(child, depth + 1)
-                        };
-                        pending_space = v.max;
                     }
                     continue;
                 }
@@ -3218,16 +3696,7 @@ impl Layout<'_, '_> {
                         crate::style::ClearSide::None => {}
                     }
                 }
-                // A content-only text measurement inherits typography, not an
-                // element box. The legacy snapshot keeps parent box fields on
-                // text nodes for other paths: do not count those edges twice.
-                // Keep the historical outer/table intrinsic path unchanged.
-                let v = if natural_replaced && self.document.nodes[child].tag == "#text" {
-                    self.measure_content_intrinsic(child, depth + 1)
-                        .unwrap_or_default()
-                } else {
-                    self.intrinsic(child, depth + 1)
-                };
+                let v = self.intrinsic_with_parent(child, depth + 1, height.definite);
                 result.min = result.min.max(v.min);
                 match self.styles[child].layout.float {
                     crate::style::FloatSide::Left => {
@@ -3246,14 +3715,19 @@ impl Layout<'_, '_> {
                                 .max(float_left_w + float_right_w + v.max);
                             current = 0.0;
                             pending_space = 0.0;
-                        } else if v.max > 0.0 {
-                            current += pending_space + v.max;
-                            pending_space = 0.0;
+                            result.has_content = false;
+                        } else {
+                            result.add_inline(&mut current, &mut pending_space, v);
                         }
                     }
                 }
             }
             result.max = result.max.max(float_left_w + float_right_w + current);
+            if inline {
+                result.end_space = pending_space;
+            } else {
+                result.start_space = 0.;
+            }
             if matches!(s.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
                 result.min = result.max;
             }
@@ -3263,6 +3737,7 @@ impl Layout<'_, '_> {
     fn table(&mut self, id: usize) -> &Table {
         if !self.table_cache.contains_key(&id) {
             let mut rows = Vec::new();
+            let mut captions = Vec::new();
             let mut collapsed_cols = Vec::new();
             let mut todo: Vec<(usize, bool)> = self.document.nodes[id]
                 .children
@@ -3275,48 +3750,29 @@ impl Layout<'_, '_> {
                 if self.styles[child].display == Display::None {
                     continue;
                 }
-                let own_collapsed =
-                    self.styles[child].visibility == crate::style::Visibility::Collapse;
+                let collapsed = grp_collapsed
+                    || self.styles[child].visibility == crate::style::Visibility::Collapse;
+                let node = &self.document.nodes[child];
                 match self.styles[child].display {
-                    Display::TableColumnGroup => {
-                        let col_grp_collapsed = grp_collapsed || own_collapsed;
-                        let has_col_children = self.document.nodes[child]
+                    Display::TableCaption if !self.hidden_or_out_of_flow(child) => {
+                        captions.push(child)
+                    }
+                    Display::TableColumnGroup
+                        if node
                             .children
                             .iter()
-                            .any(|&c| self.styles[c].display == Display::TableColumn);
-                        if has_col_children {
-                            todo.extend(
-                                self.document.nodes[child]
-                                    .children
-                                    .iter()
-                                    .rev()
-                                    .map(|&c| (c, col_grp_collapsed)),
-                            );
-                        } else {
-                            let span = self.document.nodes[child]
-                                .attr("span")
-                                .and_then(|n| n.parse::<usize>().ok())
-                                .unwrap_or(1)
-                                .clamp(1, MAX_COLUMNS);
-                            for _ in 0..span {
-                                if collapsed_cols.len() < MAX_COLUMNS {
-                                    collapsed_cols.push(col_grp_collapsed);
-                                }
-                            }
-                        }
+                            .any(|&c| self.styles[c].display == Display::TableColumn) =>
+                    {
+                        todo.extend(node.children.iter().rev().map(|&c| (c, collapsed)));
                     }
-                    Display::TableColumn => {
-                        let col_collapsed = grp_collapsed || own_collapsed;
-                        let span = self.document.nodes[child]
+                    Display::TableColumnGroup | Display::TableColumn => {
+                        let span = node
                             .attr("span")
                             .and_then(|n| n.parse::<usize>().ok())
                             .unwrap_or(1)
                             .clamp(1, MAX_COLUMNS);
-                        for _ in 0..span {
-                            if collapsed_cols.len() < MAX_COLUMNS {
-                                collapsed_cols.push(col_collapsed);
-                            }
-                        }
+                        collapsed_cols
+                            .resize((collapsed_cols.len() + span).min(MAX_COLUMNS), collapsed);
                     }
                     Display::TableRow => {
                         let mut column = 0;
@@ -3340,19 +3796,12 @@ impl Layout<'_, '_> {
                             column += span;
                         }
                         count = count.max(column);
-                        rows.push((Some(child), grp_collapsed || own_collapsed, cells));
+                        rows.push((Some(child), collapsed, cells));
                     }
                     Display::TableRowGroup
                     | Display::TableHeaderGroup
                     | Display::TableFooterGroup => {
-                        let next_collapsed = grp_collapsed || own_collapsed;
-                        todo.extend(
-                            self.document.nodes[child]
-                                .children
-                                .iter()
-                                .rev()
-                                .map(|&c| (c, next_collapsed)),
-                        );
+                        todo.extend(node.children.iter().rev().map(|&c| (c, collapsed)));
                     }
                     _ => {}
                 }
@@ -3360,6 +3809,7 @@ impl Layout<'_, '_> {
             self.table_cache.insert(
                 id,
                 Table {
+                    captions,
                     rows,
                     collapsed_cols,
                     columns: count,
@@ -3451,6 +3901,84 @@ impl Layout<'_, '_> {
         )
     }
 
+    // Admission and layout share the same sizing calculation. This step
+    // only measures intrinsic content and never lays out an extra line.
+    fn block_sizing(
+        &mut self,
+        id: usize,
+        s: &ComputedStyle,
+        available: f32,
+        containing_height: Option<f32>,
+        forced: Option<f32>,
+        intrinsic_depth: usize,
+        shrink_to_fit: bool,
+    ) -> Option<BlockSizing> {
+        let (margin, padding) = self.edges(id, available);
+        let is_table = is_table(s.display);
+        let horizontal = padding[1] + padding[3];
+        let sizing_edges = if is_table || s.layout.box_sizing == crate::style::BoxSizing::BorderBox
+        {
+            0.0
+        } else {
+            horizontal
+        };
+        let constraints = ContentHeight::resolve(s, padding, containing_height, s.height);
+        // Intrinsic width keywords always size the content box. Apply the
+        // outer edges once, independently of numeric box-sizing.
+        let stretch = (available - margin[1] - margin[3] - horizontal).max(0.);
+        let intrinsic_width = |layout: &mut Self, keyword| {
+            layout
+                .measure_intrinsic_at(id, intrinsic_depth, constraints)
+                .map(|size| size.width(keyword, stretch) + horizontal)
+        };
+        let mut width = if let Some(f) = forced {
+            f
+        } else if let Some(w) = s.width.resolve(available) {
+            w + sizing_edges
+        } else if let Some(kw) = s.layout.width_intrinsic {
+            intrinsic_width(self, kw)?
+        } else if is_table {
+            let i = self.intrinsic(id, intrinsic_depth);
+            i.max.min(available).max(i.min)
+        } else if let Some(ar) = s.layout.aspect_ratio
+            && let Some(def_h) = height_length(s.height, containing_height)
+        {
+            let used_border_h = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
+                constrain_height(s, def_h, containing_height).max(padding[0] + padding[2])
+            } else {
+                constrain_height(s, def_h, containing_height) + padding[0] + padding[2]
+            };
+            if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
+                (used_border_h * ar).max(horizontal)
+            } else {
+                (used_border_h - padding[0] - padding[2]).max(0.0) * ar + horizontal
+            }
+        } else if shrink_to_fit || s.layout.float != crate::style::FloatSide::None {
+            // Automatic floats and atomic inlines use the space between
+            // the resolved edges (CSS 2 §10.3.5 and §10.3.9).
+            intrinsic_width(self, IntrinsicSize::FitContent)?
+        } else {
+            (available - margin[1] - margin[3]).max(horizontal)
+        };
+        if let Some(max) = s.max_width.resolve(available) {
+            width = width.min(max + sizing_edges);
+        }
+        if let Some(kw) = s.layout.max_width_intrinsic {
+            width = width.min(intrinsic_width(self, kw)?);
+        }
+        width = width.max(s.min_width.resolve(available).unwrap_or(0.0) + sizing_edges);
+        if let Some(kw) = s.layout.min_width_intrinsic {
+            width = width.max(intrinsic_width(self, kw)?);
+        }
+        width = width.max(horizontal).clamp(0.0, MAX_EXTENT);
+        Some(BlockSizing {
+            width,
+            margin,
+            padding,
+            constraints,
+        })
+    }
+
     fn block_layout_context<const EMIT: bool>(
         &mut self,
         id: usize,
@@ -3460,102 +3988,40 @@ impl Layout<'_, '_> {
         containing_height: Option<f32>,
         forced: Option<f32>,
         depth: usize,
-        inline_auto_margins: bool,
+        shrink_to_fit: bool,
     ) -> (f32, f32) {
         if !self.spend(depth) || self.styles[id].display == Display::None {
             return (0.0, 0.0);
         }
         if self.is_replaced(id) {
-            return self.replaced::<EMIT>(id, x, y, available, containing_height);
+            return self.replaced::<EMIT>(id, x, y, available, containing_height, None);
         }
-        let s = self.styles[id].clone();
-        let (mut margin, padding) = self.edges(id, available);
-        let is_table = matches!(s.display, Display::Table | Display::InlineTable);
+        let styles = Arc::clone(&self.styles);
+        let s = &styles[id];
+        let Some(BlockSizing {
+            width,
+            mut margin,
+            padding,
+            constraints,
+        }) = self.block_sizing(
+            id,
+            s,
+            available,
+            containing_height,
+            forced,
+            depth + 1,
+            shrink_to_fit,
+        )
+        else {
+            return (0., 0.);
+        };
+        let is_table = is_table(s.display);
         let horizontal = padding[1] + padding[3];
-        let sizing_edges = if is_table || s.layout.box_sizing == crate::style::BoxSizing::BorderBox
-        {
-            0.0
-        } else {
-            horizontal
-        };
-        let mut width = if let Some(f) = forced {
-            f
-        } else if let Some(w) = s.width.resolve(available) {
-            w + sizing_edges
-        } else if let Some(kw) = s.layout.width_intrinsic {
-            let Some(i) = self.measure_content_intrinsic(id, depth + 1) else {
-                return (0.0, 0.0);
-            };
-            let stretch = (available - margin[1] - margin[3] - horizontal).max(0.0);
-            // Intrinsic width keywords describe the content box,
-            // independently of box-sizing. Numeric min/max below
-            // still use the declared sizing box exactly once.
-            match kw {
-                crate::style::IntrinsicSize::MinContent => i.min + horizontal,
-                crate::style::IntrinsicSize::MaxContent => i.max + horizontal,
-                crate::style::IntrinsicSize::FitContent => {
-                    i.max.min(i.min.max(stretch)) + horizontal
-                }
-            }
-        } else if is_table {
-            let i = self.intrinsic(id, depth + 1);
-            i.max.min(available).max(i.min)
-        } else if let Some(ar) = s.layout.aspect_ratio
-            && let Some(def_h) = height_length(s.height, containing_height)
-        {
-            let used_border_h = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-                constrain_height(&s, def_h, containing_height).max(padding[0] + padding[2])
-            } else {
-                constrain_height(&s, def_h, containing_height) + padding[0] + padding[2]
-            };
-            if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-                (used_border_h * ar).max(horizontal)
-            } else {
-                (used_border_h - padding[0] - padding[2]).max(0.0) * ar + horizontal
-            }
-        } else {
-            (available - margin[1] - margin[3]).max(horizontal)
-        };
-        if let Some(max) = s.max_width.resolve(available) {
-            width = width.min(max + sizing_edges);
-        }
-        if let Some(kw) = s.layout.max_width_intrinsic {
-            let Some(intrinsic) = self.measure_content_intrinsic(id, depth + 1) else {
-                return (0.0, 0.0);
-            };
-            let stretch = (available - margin[1] - margin[3] - horizontal).max(0.0);
-            let cap = match kw {
-                crate::style::IntrinsicSize::MinContent => intrinsic.min,
-                crate::style::IntrinsicSize::MaxContent => intrinsic.max,
-                crate::style::IntrinsicSize::FitContent => {
-                    intrinsic.max.min(intrinsic.min.max(stretch))
-                }
-            };
-            width = width.min(cap + horizontal);
-        }
-        width = width.max(s.min_width.resolve(available).unwrap_or(0.0) + sizing_edges);
-        if let Some(intrinsic) = s.layout.min_width_intrinsic {
-            let measured = self
-                .measure_content_intrinsic(id, depth + 1)
-                .unwrap_or_default();
-            let minimum = match intrinsic {
-                crate::style::IntrinsicSize::MinContent => measured.min,
-                crate::style::IntrinsicSize::MaxContent => measured.max,
-                crate::style::IntrinsicSize::FitContent => measured.max.min(
-                    measured
-                        .min
-                        .max((available - margin[1] - margin[3] - horizontal).max(0.0)),
-                ),
-            };
-            width = width.max(minimum + horizontal);
-        }
-        width = width.max(horizontal).clamp(0.0, MAX_EXTENT);
+        let specified_height = constraints.definite;
         let extra = (available - width - margin[1] - margin[3]).max(0.0);
-        // In normal-flow atomic inline layout, auto horizontal margins are
-        // zero, not block free-space distribution. Other callers retain their
-        // existing block context even when the node's display is InlineBlock.
+        // Atomic inlines and floats use zero for auto horizontal margins.
         match (s.margin[3], s.margin[1]) {
-            _ if inline_auto_margins => {}
+            _ if shrink_to_fit => {}
             (Length::Auto, Length::Auto) => {
                 margin[3] = extra / 2.0;
                 margin[1] = extra / 2.0;
@@ -3637,15 +4103,6 @@ impl Layout<'_, '_> {
         let content_x = bx + padding[3];
         let content_y = by + padding[0];
         let content_w = (width - horizontal).max(0.0);
-        let specified_height = height_length(s.height, containing_height)
-            .map(|height| constrain_height(&s, height, containing_height))
-            .map(|height| {
-                if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-                    (height - padding[0] - padding[2]).max(0.0)
-                } else {
-                    height
-                }
-            });
         let ar_content_height = if specified_height.is_none()
             && s.layout.height_intrinsic.is_none()
             && !is_table
@@ -3658,12 +4115,12 @@ impl Layout<'_, '_> {
                     content_w / ar
                 };
                 if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-                    (constrain_height(&s, raw + padding[0] + padding[2], containing_height)
+                    (constrain_height(s, raw + padding[0] + padding[2], containing_height)
                         - padding[0]
                         - padding[2])
                         .max(0.0)
                 } else {
-                    constrain_height(&s, raw, containing_height)
+                    constrain_height(s, raw, containing_height)
                 }
             })
         } else {
@@ -3689,7 +4146,17 @@ impl Layout<'_, '_> {
                 content_x,
                 content_y,
                 taffy::AvailableSpace::Definite(content_w),
-                child_height,
+                ContentHeight {
+                    definite: child_height,
+                    ..constraints
+                }
+                .flex_bounds(s, |v| {
+                    // The intrinsic minimum is taken from the unclamped content.
+                    if s.layout.min_height_intrinsic.is_some() {
+                        return None;
+                    }
+                    ContentHeight::resolve(s, padding, containing_height, v).definite
+                }),
                 depth + 1,
             )
             .map_or_else(|| 0.0, |size| size.height)
@@ -3705,12 +4172,15 @@ impl Layout<'_, '_> {
                 child_height,
                 depth + 1,
             )
-        } else if self.is_replaced(id) {
-            self.replaced::<EMIT>(id, content_x, content_y, content_w, containing_height)
-                .1
         } else {
             self.flow::<EMIT>(id, content_x, content_y, content_w, child_height, depth + 1)
         };
+        if let Some((owner, Some(offset))) = &mut self.inline_baseline
+            && *owner == id
+        {
+            // Keep the top margin and padding, excluding relative positioning.
+            *offset -= y + dy;
+        }
         if let Some((prev_floats, prev_top)) = saved_floats {
             let float_bottom = self
                 .floats
@@ -3750,10 +4220,10 @@ impl Layout<'_, '_> {
             content_h
         };
         let mut h = if s.layout.box_sizing == crate::style::BoxSizing::BorderBox {
-            constrain_height(&s, used_height + padding[0] + padding[2], containing_height)
+            constrain_height(s, used_height + padding[0] + padding[2], containing_height)
                 .max(padding[0] + padding[2])
         } else {
-            constrain_height(&s, used_height, containing_height) + padding[0] + padding[2]
+            constrain_height(s, used_height, containing_height) + padding[0] + padding[2]
         };
         let intrinsic_border_h = content_h + padding[0] + padding[2];
         if s.layout.max_height_intrinsic.is_some() {
@@ -3781,32 +4251,40 @@ impl Layout<'_, '_> {
                     h: (h - padding[0] - padding[2]).max(0.0),
                 },
             );
+            let visual = self.visual_rect(id, rect);
             if s.display != Display::TableCell {
-                if let Some(clip) = self.clip_for(id, rect) {
+                if let Some(clip) = self.clip_for(id, visual) {
                     self.scene.clip(children_start, clip);
                 }
-                if let Some(rr) = self.rounded_clip_for(id, rect) {
+                if let Some(rr) = self.rounded_clip_for(id, visual) {
                     self.scene.clip_rounded(children_start, rr);
                 }
             }
-            self.finish_decoration(start, id, rect, padding);
+            self.finish_decoration(start, id, visual, padding);
             self.scene.border_for(id, rect);
-            self.scene.box_for(id, rect);
-            self.hit(id, rect);
-            let (sc, sr) = self.self_clip_for(id, rect);
-            if let Some(c) = sc {
-                self.scene.clip(self_start_mark, c);
+            if s.display != Display::TableCell || forced.is_none() {
+                // Ordinary flow exposes the full measured extent, including
+                // fractional text advances. Only paint and hits use visual edges.
+                self.scene.box_for(id, rect);
+                self.hit(id, visual);
             }
-            if let Some(rr) = sr {
-                self.scene.clip_rounded(self_start_mark, rr);
-            }
-            if s.layout.position == crate::style::Position::Sticky {
-                self.scene
-                    .sticky_ranges
-                    .push((id, self_start_mark, self.scene.mark(), rect));
-            }
+            self.finish_box(id, rect, self_start_mark);
         }
         (width + margin[1] + margin[3], h + margin[0] + margin[2])
+    }
+    fn finish_box(&mut self, id: usize, r: Rect, start: (usize, usize, usize, usize)) {
+        let (clip, rounded) = self.self_clip_for(id, self.visual_rect(id, r));
+        if let Some(c) = clip {
+            self.scene.clip(start, c);
+        }
+        if let Some(rr) = rounded {
+            self.scene.clip_rounded(start, rr);
+        }
+        if self.styles[id].layout.position == crate::style::Position::Sticky {
+            self.scene
+                .sticky_ranges
+                .push((id, start, self.scene.mark(), r));
+        }
     }
     fn finish_decoration(&mut self, start: usize, id: usize, r: Rect, padding: [f32; 4]) {
         if !self.styles[id].visible {
@@ -3835,23 +4313,8 @@ impl Layout<'_, '_> {
             }
             cursor += 1;
         } else {
-            let b = s.border_width;
-            let rects = [
-                r,
-                Rect { h: b[0], ..r },
-                Rect {
-                    x: r.x + r.w - b[1],
-                    w: b[1],
-                    ..r
-                },
-                Rect {
-                    y: r.y + r.h - b[2],
-                    h: b[2],
-                    ..r
-                },
-                Rect { w: b[3], ..r },
-            ];
-            for (i, rect) in rects.into_iter().enumerate() {
+            let rects = std::iter::once(r).chain(r.border_edges(s.border_width));
+            for (i, rect) in rects.enumerate() {
                 if let Some(Paint::Rect(old, _) | Paint::Background(old, ..)) =
                     self.scene.paints.get_mut(cursor + i)
                 {
@@ -3901,6 +4364,25 @@ impl Layout<'_, '_> {
             }
         }
     }
+    // The advance includes signed margins. Clamp the combined box, not
+    // a negative margin that overlaps the grid.
+    fn layout_captions<const EMIT: bool>(
+        &mut self,
+        id: usize,
+        mut r: Rect,
+        bottom: bool,
+        depth: usize,
+    ) -> f32 {
+        let y = r.y;
+        for c in self.table(id).captions.clone() {
+            if self.styles[c].caption_bottom == bottom {
+                r.y += self
+                    .block_layout::<EMIT>(c, r.x, r.y, r.w, None, None, depth + 1)
+                    .1;
+            }
+        }
+        r.y - y
+    }
     fn layout_table<const EMIT: bool>(
         &mut self,
         id: usize,
@@ -3910,29 +4392,52 @@ impl Layout<'_, '_> {
         containing_height: Option<f32>,
         depth: usize,
     ) -> f32 {
+        if self.table(id).captions.is_empty() {
+            return self.table_grid::<EMIT>(id, x, y, width, containing_height, 0., depth);
+        }
+        let p = self.edges(id, width).1;
+        let mut outer = Rect {
+            x: x - p[3],
+            y,
+            w: width + p[1] + p[3],
+            h: 0.,
+        };
+        let top = self.layout_captions::<EMIT>(id, outer, false, depth);
+        let grid = self
+            .table_grid::<EMIT>(id, x, y + top, width, containing_height, 0., depth)
+            .max(containing_height.unwrap_or_default());
+        outer.y += top + grid;
+        (top + grid + self.layout_captions::<EMIT>(id, outer, true, depth)).max(0.)
+    }
+    fn table_grid<const EMIT: bool>(
+        &mut self,
+        id: usize,
+        x: f32,
+        y: f32,
+        width: f32,
+        grid: Option<f32>,
+        minimum: f32,
+        depth: usize,
+    ) -> f32 {
+        // Without internal table boxes the ordinary children form the
+        // contents of one anonymous cell. Preserve their flow and hit targets.
+        if self.table(id).rows.is_empty() {
+            return self.flow::<EMIT>(id, x, y, width, grid, depth + 1);
+        }
         let (mut min, mut max) = self.table_columns(id, depth + 1);
         let collapsed_cols = self.table(id).collapsed_cols.clone();
         let rows = self.table(id).rows.clone();
         let spacing = self.table_spacing(id);
-        let visible_cols = (0..min.len())
-            .filter(|&c| collapsed_cols.get(c) != Some(&true))
-            .count();
-        let space = spacing[0] * (visible_cols + 1) as f32;
-        let mut fixed = vec![false; min.len()];
-        for (c, &is_col_collapsed) in collapsed_cols.iter().enumerate() {
-            if is_col_collapsed && c < min.len() {
-                min[c] = 0.0;
-                max[c] = 0.0;
-                fixed[c] = true;
-            }
-        }
+        let mut fixed: Vec<_> = (0..min.len())
+            .map(|c| collapsed_cols.get(c) == Some(&true))
+            .collect();
+        let space = spacing[0] * (fixed.iter().filter(|&&v| !v).count() + 1) as f32;
         for (_, _, cells) in &rows {
             for cell in cells {
                 if cell.span == 1 && collapsed_cols.get(cell.column) != Some(&true) {
                     let style = &self.styles[cell.node];
                     if let Some(w) = style.width.resolve(width) {
-                        min[cell.column] = min[cell.column].max(w);
-                        max[cell.column] = max[cell.column].max(min[cell.column]);
+                        max[cell.column] = max[cell.column].max(w);
                         fixed[cell.column] = true;
                     }
                 }
@@ -3964,11 +4469,31 @@ impl Layout<'_, '_> {
                 })
                 .collect()
         } else {
+            // Honor constrained columns before growing auto columns.
+            let preferred: f32 = (0..min.len())
+                .map(|i| if fixed[i] { max[i] } else { min[i] })
+                .sum();
+            for i in 0..min.len() {
+                if available >= preferred && fixed[i] {
+                    min[i] = max[i];
+                } else if available < preferred && !fixed[i] {
+                    max[i] = min[i];
+                }
+            }
             allocate_columns(&min, &max, available)
         };
         let is_rtl = self.styles[id].direction == crate::style::TextDirection::Rtl;
         let total_table_w = (widths.iter().sum::<f32>() + space).max(width);
-        let mut top = y + spacing[1];
+        let mut top = y;
+        // The extra space can stretch an auto row without giving its
+        // percentage children a definite height.
+        let grid_h = grid
+            .filter(|_| is_table(self.styles[id].display))
+            .unwrap_or_default()
+            .max(minimum);
+        let grid_end = top + grid_h;
+        let single = rows.len() == 1;
+        top += spacing[1];
         for (row, row_collapsed, cells) in rows {
             if row_collapsed {
                 continue;
@@ -3989,18 +4514,15 @@ impl Layout<'_, '_> {
             } else {
                 0
             };
-            let row_height = row.and_then(|row| {
-                height_length(self.styles[row].height, containing_height)
-                    .map(|height| constrain_height(&self.styles[row], height, containing_height))
-            });
-            let mut height = row.map_or(0.0, |row| {
-                constrain_height(
-                    &self.styles[row],
-                    row_height.unwrap_or(0.0),
-                    containing_height,
-                )
-            });
+            let row_style = row.map(|r| &self.styles[r]);
+            let specified = row_style.and_then(|s| height_length(s.height, grid));
+            let mut height =
+                row_style.map_or(0., |s| constrain_height(s, specified.unwrap_or(0.), grid));
+            let row_height = specified.map(|_| height);
             let mut ranges = Vec::new();
+            if single && row_height.is_none() {
+                height = height.max(grid_h - 2. * spacing[1]);
+            }
             for cell in cells {
                 let active_cols = (cell.column..cell.column + cell.span)
                     .filter(|&c| collapsed_cols.get(c) != Some(&true))
@@ -4060,43 +4582,26 @@ impl Layout<'_, '_> {
                 let (_, cell_padding) = self.edges(cell, cw);
                 // The cell background/border spans the complete row, not only its content.
                 self.scene.border_for(cell, cell_rect);
+                let mark = self.scene.mark();
+                // Preserve the measured box of a cell sized against a definite row.
+                let bounds = if row_height.is_some() && self.styles[cell].height != Length::Auto {
+                    Rect {
+                        y: top + dy,
+                        h,
+                        ..cell_rect
+                    }
+                } else {
+                    cell_rect
+                };
+                self.scene.box_for(cell, bounds);
+                let cell_rect = self.visual_rect(cell, cell_rect);
+                self.hit(cell, cell_rect);
+                if let Some(clip) = self.self_clip_for(cell, cell_rect).0 {
+                    self.scene.clip(mark, clip);
+                }
                 self.finish_decoration(start.0, cell, cell_rect, cell_padding);
                 if let Some(clip) = self.clip_for(cell, cell_rect) {
-                    let clip = clip.paint_edges();
-                    for p in start.0..end.0 {
-                        if self.scene.paint_nodes[p] != cell {
-                            let cur = &mut self.scene.clips[p];
-                            *cur = Some(cur.map_or(clip, |r| r.intersect(clip)));
-                        }
-                    }
-                    for b_idx in start.1..end.1 {
-                        if self.scene.boxes[b_idx].node != cell {
-                            let b = &mut self.scene.boxes[b_idx];
-                            let r = Rect {
-                                x: b.x as f32,
-                                y: b.y as f32,
-                                w: b.width as f32,
-                                h: b.height as f32,
-                            }
-                            .intersect(clip);
-                            b.x = r.x.round() as i32;
-                            b.y = r.y.round() as i32;
-                            b.width = r.w.ceil().max(0.0) as u32;
-                            b.height = r.h.ceil().max(0.0) as u32;
-                        }
-                    }
-                    for hi in start.2..end.2 {
-                        if self.scene.hit_nodes[hi] != cell {
-                            let r = &mut self.scene.hits[hi].0;
-                            if r.x < clip.x
-                                || r.y < clip.y
-                                || r.x + r.w > clip.x + clip.w
-                                || r.y + r.h > clip.y + clip.h
-                            {
-                                *r = r.paint_edges().intersect(clip);
-                            }
-                        }
-                    }
+                    self.scene.clip_range(start, end, clip, Some(cell));
                 }
                 if let Some(rr) = self.rounded_clip_for(cell, cell_rect) {
                     for p in start.0..end.0 {
@@ -4114,25 +4619,31 @@ impl Layout<'_, '_> {
                     h: height,
                 };
                 self.scene.border_for(row, row_rect);
-                self.finish_decoration(row_start, row, row_rect, self.styles[row].border_width);
+                self.finish_decoration(
+                    row_start,
+                    row,
+                    self.visual_rect(row, row_rect),
+                    self.styles[row].border_width,
+                );
                 self.scene.box_for(row, row_rect);
             }
             top = (top + height + spacing[1]).min(MAX_EXTENT);
         }
-        top - y
+        top.max(grid_end) - y
     }
-    fn tokens(&mut self, id: usize, out: &mut Vec<Token>, depth: usize) {
-        if matches!(
-            self.styles[id].layout.position,
-            crate::style::Position::Absolute | crate::style::Position::Fixed
-        ) {
+    fn tokens(&mut self, id: usize, out: &mut Vec<Token>, depth: usize) -> InlineEnd {
+        use InlineEnd::*;
+        if self.absolutely_positioned(id) {
             if out.len() < MAX_OPS {
                 out.push(Token::StaticPos(id));
+                if self.styles[id].display != Display::None {
+                    return Fragment;
+                }
             }
-            return;
+            return Transparent;
         }
         if !self.spend(depth) || out.len() >= MAX_OPS || self.styles[id].display == Display::None {
-            return;
+            return Transparent;
         }
         let node = &self.document.nodes[id];
         let s = self.styles[id].clone();
@@ -4149,14 +4660,10 @@ impl Layout<'_, '_> {
                 ];
                 if parts.iter().flatten().count() > MAX_OPS.saturating_sub(out.len()) {
                     self.exhausted = true;
-                    return;
+                    return Transparent;
                 }
                 for part in parts.into_iter().flatten() {
-                    let width = self.fonts.select_family(&s.font_families).width_weight(
-                        part,
-                        s.font_size,
-                        s.font_weight >= 600,
-                    );
+                    let width = text_advance(self.fonts, &s, part);
                     if part == " " {
                         if !matches!(out.last(), Some(Token::Space { .. })) {
                             out.push(Token::Space { node: id, width });
@@ -4169,8 +4676,13 @@ impl Layout<'_, '_> {
                         });
                     }
                 }
-                return;
+                return if word.is_empty() {
+                    Transparent
+                } else {
+                    Fragment
+                };
             }
+            let start = out.len();
             let mut word = String::new();
             for ch in material_icon_ligature(&node.text, &s.font_families).chars() {
                 if out.len() >= MAX_OPS {
@@ -4179,11 +4691,7 @@ impl Layout<'_, '_> {
                 }
                 if is_css_space(ch) {
                     if !word.is_empty() {
-                        let width = self.fonts.select_family(&s.font_families).width_weight(
-                            &word,
-                            s.font_size,
-                            s.font_weight >= 600,
-                        );
+                        let width = text_advance(self.fonts, &s, &word);
                         out.push(Token::Word {
                             node: id,
                             text: std::mem::take(&mut word),
@@ -4193,11 +4701,7 @@ impl Layout<'_, '_> {
                     if !matches!(out.last(), Some(Token::Space { .. })) {
                         out.push(Token::Space {
                             node: id,
-                            width: self.fonts.select_family(&s.font_families).width_weight(
-                                " ",
-                                s.font_size,
-                                s.font_weight >= 600,
-                            ),
+                            width: text_advance(self.fonts, &s, " "),
                         });
                     }
                 } else {
@@ -4205,25 +4709,22 @@ impl Layout<'_, '_> {
                 }
             }
             if !word.is_empty() {
-                let width = self.fonts.select_family(&s.font_families).width_weight(
-                    &word,
-                    s.font_size,
-                    s.font_weight >= 600,
-                );
+                let width = text_advance(self.fonts, &s, &word);
                 out.push(Token::Word {
                     node: id,
                     text: word,
                     width,
                 });
             }
+            if matches!(&out[start..], [] | [Token::Space { .. }]) {
+                return Transparent;
+            }
         } else if node.tag == "br" {
             out.push(Token::Break(id));
+            return ForcedBreak;
         } else if s.layout.float != crate::style::FloatSide::None {
             out.push(Token::Float(id));
-        } else if matches!(node.tag.as_str(), "svg" | "canvas") && is_block(s.display) {
-            // SVG and canvas are newly admitted replaced elements, and an authored
-            // block display must start a block instead of getting an inline baseline.
-            // Keep existing image/native-control inline geometry unchanged.
+        } else if self.is_replaced(id) && is_block(s.display) {
             out.push(Token::Block(id));
         } else if self.is_replaced(id)
             || matches!(
@@ -4247,13 +4748,23 @@ impl Layout<'_, '_> {
             if start_gap != 0.0 {
                 out.push(Token::Gap(start_gap));
             }
+            let mut end = if s.display == Display::Contents {
+                Transparent
+            } else {
+                Fragment
+            };
             for child in node.children.clone() {
-                self.tokens(child, out, depth + 1);
+                match self.tokens(child, out, depth + 1) {
+                    Transparent => {}
+                    next => end = next,
+                }
             }
-            if end_gap != 0.0 {
+            if end_gap != 0.0 && !matches!(end, ForcedBreak) {
                 out.push(Token::Gap(end_gap));
             }
+            return end;
         }
+        Fragment
     }
     fn establishes_bfc(&self, id: usize) -> bool {
         if id == 0 {
@@ -4261,14 +4772,12 @@ impl Layout<'_, '_> {
         }
         let s = &self.styles[id];
         if s.layout.float != crate::style::FloatSide::None
-            || matches!(
-                s.layout.position,
-                crate::style::Position::Absolute | crate::style::Position::Fixed
-            )
+            || self.absolutely_positioned(id)
             || matches!(
                 s.display,
                 Display::InlineBlock
                     | Display::TableCell
+                    | Display::TableCaption
                     | Display::Table
                     | Display::InlineTable
                     | Display::Flex
@@ -4334,34 +4843,60 @@ impl Layout<'_, '_> {
         depth: usize,
     ) -> (f32, f32) {
         if self.is_replaced(child) {
-            return self.replaced::<EMIT>(child, x, y, containing_w, containing_h);
+            return self.replaced::<EMIT>(child, x, y, containing_w, containing_h, None);
         }
         if self.is_structured_button(child) {
             return self.inline_button::<EMIT>(child, x, y, containing_w, containing_h, depth);
         }
-        let s = &self.styles[child];
-        let has_explicit_w = s.width != Length::Auto
-            || s.layout.width_intrinsic.is_some()
-            || (s.layout.aspect_ratio.is_some() && height_length(s.height, containing_h).is_some())
-            || matches!(s.display, Display::Table | Display::InlineTable);
-        let forced = if has_explicit_w {
-            None
-        } else {
-            let intr = self.intrinsic(child, depth);
-            let (m, _) = self.edges(child, containing_w);
-            let shrink_outer = intr.max.min(intr.min.max(containing_w));
-            Some((shrink_outer - m[1] - m[3]).max(0.0))
-        };
         self.block_layout_context::<EMIT>(
             child,
             x,
             y,
             containing_w,
             containing_h,
-            forced,
+            None,
             depth,
             true,
         )
+    }
+
+    fn absolutely_positioned(&self, id: usize) -> bool {
+        use crate::style::Position;
+        matches!(
+            self.styles[id].layout.position,
+            Position::Absolute | Position::Fixed
+        )
+    }
+
+    fn hidden_or_out_of_flow(&self, id: usize) -> bool {
+        self.styles[id].display == Display::None || self.absolutely_positioned(id)
+    }
+
+    // A zero-height box can still contain a line. Carry margins through
+    // only if no in-flow content or formatting boundary intervenes.
+    fn end_margins(
+        &self,
+        margins: &mut AdjoiningMargins,
+        id: usize,
+        groups: [AdjoiningMargins; 2],
+        outer: f32,
+    ) -> f32 {
+        let through = outer == groups[0].value() + groups[1].value()
+            && self.styles[id].display == Display::Block
+            && !self.establishes_bfc(id)
+            && !self.is_replaced(id)
+            && self.document.nodes[id].children.iter().all(|&child| {
+                self.hidden_or_out_of_flow(child)
+                    || (self.classes[child] == NodeClass::Whitespace
+                        && matches!(
+                            self.styles[id].white_space,
+                            WhiteSpace::Normal | WhiteSpace::NoWrap
+                        ))
+            });
+        if !through {
+            *margins = AdjoiningMargins::default();
+        }
+        margins.join(groups[1])
     }
 
     fn flow<const EMIT: bool>(
@@ -4374,68 +4909,57 @@ impl Layout<'_, '_> {
         depth: usize,
     ) -> f32 {
         let mut tokens = Vec::new();
-        let tag = self.document.nodes[id].tag.as_str();
-        if tag == "summary" && id != 0 {
-            let parent = self.document.nodes[id].parent;
-            if self.document.nodes[parent].tag == "details" {
-                let first_summary = self.document.nodes[parent]
-                    .children
-                    .iter()
-                    .copied()
-                    .find(|&c| self.document.nodes[c].tag == "summary");
-                if Some(id) == first_summary {
-                    let s = self.styles[id].clone();
-                    let marker = if self.document.nodes[parent].has("open") {
-                        "▾"
-                    } else {
-                        "▸"
-                    };
-                    let font = self.fonts.select_family(&s.font_families);
-                    let mw = font.width_weight(marker, s.font_size, s.font_weight >= 600);
-                    let sw = font.width_weight(" ", s.font_size, s.font_weight >= 600);
-                    tokens.push(Token::Word {
-                        node: id,
-                        text: marker.to_owned(),
-                        width: mw,
-                    });
-                    tokens.push(Token::Space {
-                        node: id,
-                        width: sw,
-                    });
-                }
-            }
-        } else if tag == "details"
-            && !self.document.nodes[id]
+        let node = &self.document.nodes[id];
+        let first_summary = |owner: usize| {
+            self.document.nodes[owner]
                 .children
                 .iter()
-                .any(|&c| self.document.nodes[c].tag == "summary")
-        {
-            let s = self.styles[id].clone();
-            let marker = if self.document.nodes[id].has("open") {
+                .copied()
+                .find(|&child| self.document.nodes[child].tag == "summary")
+        };
+        let disclosure = match node.tag.as_str() {
+            "summary"
+                if self.document.nodes[node.parent].tag == "details"
+                    && first_summary(node.parent) == Some(id) =>
+            {
+                Some(node.parent)
+            }
+            "details" if first_summary(id).is_none() => Some(id),
+            _ => None,
+        };
+        if let Some(owner) = disclosure {
+            let s = &self.styles[id];
+            let marker = if self.document.nodes[owner].has("open") {
                 "▾"
             } else {
                 "▸"
             };
             let font = self.fonts.select_family(&s.font_families);
-            let mw = font.width_weight(marker, s.font_size, s.font_weight >= 600);
-            let sw = font.width_weight(" ", s.font_size, s.font_weight >= 600);
-            let dw = font.width_weight("Details", s.font_size, s.font_weight >= 600);
+            let mut width = |text: &str| font.width_weight(text, s.font_size, s.font_weight >= 600);
             tokens.push(Token::Word {
                 node: id,
-                text: marker.to_owned(),
-                width: mw,
+                text: marker.into(),
+                width: width(marker),
             });
             tokens.push(Token::Space {
                 node: id,
-                width: sw,
+                width: width(" "),
             });
-            tokens.push(Token::Word {
-                node: id,
-                text: "Details".to_owned(),
-                width: dw,
-            });
+            if owner == id {
+                tokens.push(Token::Word {
+                    node: id,
+                    text: "Details".into(),
+                    width: width("Details"),
+                });
+            }
         }
         for child in self.document.nodes[id].children.clone() {
+            if is_table(self.styles[id].display)
+                && self.styles[child].display == Display::TableCaption
+                && !self.hidden_or_out_of_flow(child)
+            {
+                continue;
+            }
             self.tokens(child, &mut tokens, depth + 1);
         }
         self.flow_tokens::<EMIT>(id, x, y, width, containing_height, tokens, depth)
@@ -4450,11 +4974,32 @@ impl Layout<'_, '_> {
         tokens: Vec<Token>,
         depth: usize,
     ) -> f32 {
+        let finish_line = |layout: &mut Self, top, line: &[Token], used| {
+            let (left, right, _) = layout.float_band(x, width, top, layout.line_height(id).max(1.));
+            layout.line::<EMIT>(
+                id,
+                left,
+                top,
+                (right - left).max(0.),
+                containing_height,
+                line,
+                used,
+                depth + 1,
+            )
+        };
+        let mut margins = AdjoiningMargins::default();
         let mut top = y;
         let mut line = Vec::new();
         let mut used = 0.0;
         let mut pending_space = None;
-        for token in tokens {
+        let mut tokens = tokens.into_iter();
+        while let Some(token) = tokens.next() {
+            if !matches!(
+                token,
+                Token::Space { .. } | Token::StaticPos(_) | Token::Block(_)
+            ) {
+                margins = AdjoiningMargins::default();
+            }
             match token {
                 Token::Space { node, width } => {
                     if !line.is_empty() {
@@ -4566,44 +5111,40 @@ impl Layout<'_, '_> {
                 }
                 Token::Block(child) => {
                     if !line.is_empty() {
-                        let (bl, br) = if self.floats.is_empty() {
-                            (x, x + width)
-                        } else {
-                            let (bl, br, _) =
-                                self.float_band(x, width, top, self.line_height(id).max(1.0));
-                            (bl, br)
-                        };
-                        top += self.line::<EMIT>(
-                            id,
-                            bl,
-                            top,
-                            (br - bl).max(0.0),
-                            containing_height,
-                            &line,
-                            used,
-                            depth + 1,
-                        );
+                        top += finish_line(self, top, &line, used);
                         line.clear();
                     }
                     used = 0.0;
                     pending_space = None;
+                    let (m, p, groups) = self.block_edges(child, width);
+                    let replaced = self.is_replaced(child);
+                    let avoids_floats =
+                        !replaced && !self.floats.is_empty() && self.establishes_bfc(child);
+                    // Compute the adjoining margins before testing whether the
+                    // resulting border edge actually needs clearance.
+                    if !avoids_floats {
+                        top += margins.join(groups[0]);
+                    }
                     let child_clear = self.styles[child].layout.clear;
                     if child_clear != crate::style::ClearSide::None && !self.floats.is_empty() {
                         let cy_clear = self.clear_y(child_clear);
                         if cy_clear.is_finite() {
-                            let (m, _) = self.edges(child, width);
-                            top = top.max(cy_clear - m[0]);
+                            if top + m[0] < cy_clear {
+                                // Only actual clearance separates an empty
+                                // block's margins from the preceding sibling.
+                                top = cy_clear - m[0];
+                                margins = AdjoiningMargins::default();
+                                margins.join(groups[0]);
+                            }
                             self.last_float_top = self.last_float_top.max(top + m[0]);
                         }
                     }
-                    if !self.floats.is_empty() && self.establishes_bfc(child) {
-                        let (m, p) = self.edges(child, width);
+                    if avoids_floats {
                         let cs = self.styles[child].clone();
-                        let is_tbl = matches!(cs.display, Display::Table | Display::InlineTable);
+                        let is_tbl = is_table(cs.display);
                         let is_auto_w = cs.width == Length::Auto
                             && cs.layout.width_intrinsic.is_none()
                             && !is_tbl
-                            && !self.is_replaced(child)
                             && !(cs.layout.aspect_ratio.is_some()
                                 && height_length(cs.height, containing_height).is_some());
                         let mut cy = top;
@@ -4681,9 +5222,26 @@ impl Layout<'_, '_> {
                             cy = nb - m[0];
                         };
                         top = cy + used_outer_h;
+                        margins = AdjoiningMargins::default();
                     } else {
-                        top += self
-                            .block_layout::<EMIT>(
+                        // Follow the last real in-flow line through ordinary blocks.
+                        // Empty and positioned siblings must not erase an earlier line.
+                        let parent = self.inline_baseline.filter(|(owner, _)| {
+                            *owner == id
+                                && !is_format(self.styles[child].display)
+                                && !is_table(self.styles[child].display)
+                                && self.floats.is_empty()
+                        });
+                        if parent.is_some() {
+                            self.inline_baseline = Some((child, None));
+                        }
+                        let (_, outer) = if replaced {
+                            if !self.spend(depth + 1) {
+                                break;
+                            }
+                            self.replaced::<EMIT>(child, x, top, width, containing_height, Some(id))
+                        } else {
+                            self.block_layout::<EMIT>(
                                 child,
                                 x,
                                 top,
@@ -4692,11 +5250,41 @@ impl Layout<'_, '_> {
                                 None,
                                 depth + 1,
                             )
-                            .1;
+                        };
+                        if let Some((_, earlier)) = parent {
+                            let last = self.inline_baseline.and_then(|(_, offset)| offset);
+                            self.inline_baseline = Some((id, last.map(|b| top + b).or(earlier)));
+                        }
+                        top += outer;
+                        top += self.end_margins(&mut margins, child, groups, outer);
                     }
                 }
                 Token::Break(br_id) => {
                     let br_clear = self.styles[br_id].layout.clear;
+                    if br_clear == crate::style::ClearSide::None || self.floats.is_empty() {
+                        // Inline boxes around a break contribute to the line,
+                        // even if they contain no glyphs or horizontal edges.
+                        let mut node = self.document.nodes[br_id].parent;
+                        let mut tallest = id;
+                        while node != id && node != 0 && self.spend(depth) {
+                            match self.styles[node].display {
+                                Display::Inline => {
+                                    if self.line_height(node) > self.line_height(tallest) {
+                                        tallest = node;
+                                    }
+                                }
+                                Display::Contents => {}
+                                _ => break,
+                            }
+                            node = self.document.nodes[node].parent;
+                        }
+                        // A blank line still owns a baseline. Include the
+                        // block's strut when there is no other text to measure.
+                        let blank = line.iter().all(|t| matches!(t, Token::Gap(_)));
+                        if tallest != id || blank {
+                            line.push(Token::Strut(tallest));
+                        }
+                    }
                     if line.is_empty() {
                         if br_clear != crate::style::ClearSide::None && !self.floats.is_empty() {
                             let cy_clear = self.clear_y(br_clear);
@@ -4710,23 +5298,7 @@ impl Layout<'_, '_> {
                             top += self.line_height(id);
                         }
                     } else {
-                        let (bl, br) = if self.floats.is_empty() {
-                            (x, x + width)
-                        } else {
-                            let (bl, br, _) =
-                                self.float_band(x, width, top, self.line_height(id).max(1.0));
-                            (bl, br)
-                        };
-                        top += self.line::<EMIT>(
-                            id,
-                            bl,
-                            top,
-                            (br - bl).max(0.0),
-                            containing_height,
-                            &line,
-                            used,
-                            depth + 1,
-                        );
+                        top += finish_line(self, top, &line, used);
                         if br_clear != crate::style::ClearSide::None && !self.floats.is_empty() {
                             let cy_clear = self.clear_y(br_clear);
                             if cy_clear > top {
@@ -4753,49 +5325,48 @@ impl Layout<'_, '_> {
                         self.styles[id].white_space,
                         WhiteSpace::NoWrap | WhiteSpace::Pre
                     );
-                    if self.floats.is_empty() {
-                        if !nowrap && !line.is_empty() && used + sw + tw > width {
-                            top += self.line::<EMIT>(
-                                id,
-                                x,
-                                top,
-                                width,
-                                containing_height,
-                                &line,
-                                used,
-                                depth + 1,
-                            );
+                    // An inline edge or a change of style within a word
+                    // does not provide a soft wrap opportunity. Look ahead
+                    // once per sequence, including closing padding.
+                    let atomic = matches!(token, Token::Box(_));
+                    let can_break = line.is_empty()
+                        || pending_space.is_some()
+                        || atomic
+                        || matches!(line.last(), Some(Token::Box(_)));
+                    if !nowrap && can_break {
+                        let mut advance = tw;
+                        if !atomic {
+                            for next in tokens.as_slice() {
+                                match next {
+                                    Token::Word { width, .. } | Token::Gap(width) => {
+                                        advance += width
+                                    }
+                                    Token::StaticPos(_) => {}
+                                    _ => break,
+                                }
+                            }
+                        }
+                        let lh = self.line_height(id).max(1.);
+                        let available = if self.floats.is_empty() {
+                            width
+                        } else {
+                            let (left, right, _) = self.float_band(x, width, top, lh);
+                            (right - left).max(0.)
+                        };
+                        if !line.is_empty() && used + sw + advance > available {
+                            top += finish_line(self, top, &line, used);
                             line.clear();
                             used = 0.0;
                             pending_space = None;
                         }
-                    } else {
-                        let lh_probe = self.line_height(id).max(1.0);
-                        let (bl, br, _) = self.float_band(x, width, top, lh_probe);
-                        let avail_line = (br - bl).max(0.0);
-                        if !nowrap && !line.is_empty() && used + sw + tw > avail_line {
-                            top += self.line::<EMIT>(
-                                id,
-                                bl,
-                                top,
-                                avail_line,
-                                containing_height,
-                                &line,
-                                used,
-                                depth + 1,
-                            );
-                            line.clear();
-                            used = 0.0;
-                            pending_space = None;
-                        }
-                        if !nowrap && line.is_empty() {
-                            while let (bl2, br2, Some(nb)) =
-                                self.float_band(x, width, top, lh_probe)
+                        if line.is_empty() && !self.floats.is_empty() {
+                            while let (left, right, Some(bottom)) =
+                                self.float_band(x, width, top, lh)
                             {
-                                if tw <= (br2 - bl2) + 0.01 || nb <= top {
+                                if advance <= (right - left) + 0.01 || bottom <= top {
                                     break;
                                 }
-                                top = nb;
+                                top = bottom;
                             }
                         }
                     }
@@ -4812,22 +5383,7 @@ impl Layout<'_, '_> {
             }
         }
         if !line.is_empty() {
-            let (bl, br) = if self.floats.is_empty() {
-                (x, x + width)
-            } else {
-                let (bl, br, _) = self.float_band(x, width, top, self.line_height(id).max(1.0));
-                (bl, br)
-            };
-            top += self.line::<EMIT>(
-                id,
-                bl,
-                top,
-                (br - bl).max(0.0),
-                containing_height,
-                &line,
-                used,
-                depth + 1,
-            );
+            top += finish_line(self, top, &line, used);
         }
         (top - y).max(0.0)
     }
@@ -4854,8 +5410,12 @@ impl Layout<'_, '_> {
             self.inline_button::<false>(id, 0.0, 0.0, width, containing_height, depth)
                 .0
         } else if self.is_definite_atomic_inline(id, width, containing_height) {
-            self.definite_atomic_inline::<false>(id, 0.0, 0.0, width, containing_height, depth)
+            self.allocate_atomic_inline::<false>(id, 0.0, 0.0, width, containing_height, depth)
                 .0
+        } else if self.is_auto_atomic_inline(id) && self.has_horizontal_edges(id, width) {
+            let styles = Arc::clone(&self.styles);
+            self.block_sizing(id, &styles[id], width, containing_height, None, depth, true)
+                .map_or(0.0, |b| b.width + b.margin[1] + b.margin[3])
         } else if matches!(
             self.document.nodes[id].tag.as_str(),
             "img" | "svg" | "canvas"
@@ -4871,53 +5431,42 @@ impl Layout<'_, '_> {
         }
     }
 
+    fn is_atomic_inline(&self, id: usize) -> bool {
+        matches!(
+            self.styles[id].display,
+            Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
+        ) && !self.is_replaced(id)
+            && !self.is_structured_button(id)
+    }
+
     fn is_definite_atomic_inline(
         &self,
         id: usize,
         width: f32,
         containing_height: Option<f32>,
     ) -> bool {
-        matches!(
-            self.styles[id].display,
-            Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
-        ) && (self.styles[id].width.resolve(width).is_some()
-            || (self.styles[id].layout.aspect_ratio.is_some()
-                && height_length(self.styles[id].height, containing_height).is_some()))
-            && !self.is_replaced(id)
-            && !self.is_structured_button(id)
+        let s = &self.styles[id];
+        self.is_atomic_inline(id)
+            && (s.width.resolve(width).is_some()
+                || (s.layout.aspect_ratio.is_some()
+                    && height_length(s.height, containing_height).is_some()))
     }
 
     fn is_auto_atomic_inline(&self, id: usize) -> bool {
-        matches!(
-            self.styles[id].display,
-            Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
-        ) && self.styles[id].width == Length::Auto
+        self.is_atomic_inline(id)
+            && self.styles[id].width == Length::Auto
             && self.styles[id].layout.width_intrinsic.is_none()
-            && !self.is_replaced(id)
-            && !self.is_structured_button(id)
     }
 
-    // Preserve the existing auto-width emission allocation, including its
-    // chosen-width percentage basis. Only the height measurement is new;
-    // inline_box_width still owns wrapping admission. Depth is the line's
-    // depth, so both intrinsic and block layout retain their old L+1 calls.
-    fn auto_atomic_inline<const EMIT: bool>(
-        &mut self,
-        id: usize,
-        x: f32,
-        y: f32,
-        width: f32,
-        containing_height: Option<f32>,
-        depth: usize,
-    ) -> (f32, f32) {
-        let w = self.intrinsic(id, depth + 1).max.min(width);
-        self.block_layout::<EMIT>(id, x, y, w, containing_height, Some(w), depth + 1)
+    fn has_horizontal_edges(&self, id: usize, width: f32) -> bool {
+        let (m, p) = self.edges(id, width);
+        m[1] != 0.0 || m[3] != 0.0 || p[1] != 0.0 || p[3] != 0.0
     }
 
-    // Admission, line height and painting share the same definite-width box
+    // Admission, line height and painting share the same border-box
     // allocation. Keep the real containing content width as the percentage
     // basis; an intrinsic outer advance is never a forced border-box width.
-    fn definite_atomic_inline<const EMIT: bool>(
+    fn allocate_atomic_inline<const EMIT: bool>(
         &mut self,
         id: usize,
         x: f32,
@@ -4958,6 +5507,64 @@ impl Layout<'_, '_> {
         self.block_layout::<EMIT>(id, x, y, width, containing_height, forced, depth + 1)
     }
 
+    // Share allocation and baseline collection. Measurement preserves the
+    // existing fallback for replaced, inline table and keyword-size controls.
+    fn layout_inline_box<const EMIT: bool>(
+        &mut self,
+        id: usize,
+        x: f32,
+        y: f32,
+        width: f32,
+        containing_height: Option<f32>,
+        depth: usize,
+        physical: bool,
+    ) -> (f32, f32, Option<f32>) {
+        let s = &self.styles[id];
+        let collect = matches!(s.display, Display::InlineBlock | Display::InlineFlex)
+            && s.vertical_align == VerticalAlign::Baseline
+            && s.layout.overflow == [crate::style::Overflow::Visible; 2]
+            && !self.is_replaced(id)
+            && !self.is_structured_button(id);
+        let saved = std::mem::replace(&mut self.inline_baseline, collect.then_some((id, None)));
+        let font_baseline = std::mem::replace(&mut self.font_baseline, physical && collect);
+        let (w, h) = if self.is_replaced(id) {
+            self.replaced::<EMIT>(id, x, y, width, containing_height, None)
+        } else if matches!(
+            s.layout.width_intrinsic,
+            Some(IntrinsicSize::MinContent | IntrinsicSize::MaxContent)
+        ) {
+            self.block_layout::<EMIT>(id, x, y, width, containing_height, None, depth + 1)
+        } else if self.is_structured_button(id) {
+            self.inline_button::<EMIT>(id, x, y, width, containing_height, depth + 1)
+        } else if self.is_definite_atomic_inline(id, width, containing_height) {
+            self.allocate_atomic_inline::<EMIT>(id, x, y, width, containing_height, depth + 1)
+        } else if self.is_auto_atomic_inline(id) && self.has_horizontal_edges(id, width) {
+            self.allocate_atomic_inline::<EMIT>(id, x, y, width, containing_height, depth)
+        } else if EMIT || self.is_auto_atomic_inline(id) {
+            // Without horizontal edges, keep the chosen width as the basis
+            // for vertical percentages (AUTO_INLINE_HEIGHT.md).
+            let w = self.intrinsic(id, depth + 1).max.min(width);
+            self.block_layout::<EMIT>(id, x, y, w, containing_height, Some(w), depth + 1)
+        } else {
+            let (_, h) = self.replaced_size(id, width, containing_height);
+            let (m, p) = self.edges(id, width);
+            (0., h + m[0] + m[2] + p[0] + p[2])
+        };
+        let baseline = std::mem::replace(&mut self.inline_baseline, saved).and_then(|(_, b)| b);
+        self.font_baseline = font_baseline;
+        let h = h.max(0.);
+        let offset = if self.styles[id].vertical_align == VerticalAlign::Middle {
+            // Midpoint of the margin box, half the parent's x-height above its baseline.
+            let parent = &self.styles[self.document.nodes[id].parent];
+            let face = self.fonts.select_family_ref(&parent.font_families);
+            Some((h + face.x_height(parent.font_size, parent.font_weight >= 600)) * 0.5)
+        } else {
+            baseline
+        };
+        (w, h, offset)
+    }
+
+    #[cfg(test)]
     fn line_metrics(
         &mut self,
         id: usize,
@@ -4966,79 +5573,187 @@ impl Layout<'_, '_> {
         tokens: &[Token],
         depth: usize,
     ) -> (f32, f32) {
-        // Normal line boxes are driven by their participating inline content.
-        // An explicit containing line-height still contributes a minimum strut.
-        let mut height = self.styles[id].line_height.unwrap_or(0.0);
-        let mut ascent = if height > 0.0 {
-            self.styles[id].font_size
-        } else {
-            0.0
-        };
+        let m = self.measure_line(id, width, containing_height, tokens, depth);
+        (m.height, m.ascent)
+    }
+
+    fn use_font_baselines(&mut self, id: usize, tokens: &[Token], depth: usize) -> bool {
+        if self.font_baseline {
+            return true;
+        }
+        let height = self.styles[id].line_height;
+        let mut words = false;
+        let mut flex = false;
         for token in tokens {
             match token {
-                Token::Word { node, .. } | Token::Space { node, .. } => {
-                    height = height.max(self.line_height(*node));
-                    ascent = ascent.max(self.styles[*node].font_size);
+                Token::Word { node, .. } => {
+                    let s = &self.styles[*node];
+                    words |= s.display != Display::Inline || !on_line_edge(s);
+                }
+                Token::Box(n) => {
+                    let s = &self.styles[*n];
+                    if s.vertical_align == VerticalAlign::Middle {
+                        return true;
+                    }
+                    flex |= flex_item_metrics(s);
+                }
+                _ => {}
+            }
+        }
+        if !flex || height == Some(0.) || (words && height.is_none()) {
+            return false;
+        }
+        // With surrounding text, keep the existing normal line height.
+        // A wrapping item can also need a strut on a line without words.
+        tokens.iter().any(|token| {
+            let Token::Box(n) = token else {
+                return false;
+            };
+            let s = &self.styles[*n];
+            flex_item_metrics(s)
+                && self.is_atomic_inline(*n)
+                && (words || s.layout.flex_wrap != FlexWrap::NoWrap)
+                && formatting::has_baseline_item(self, *n, depth + 1)
+        })
+    }
+
+    fn measure_line(
+        &mut self,
+        id: usize,
+        width: f32,
+        containing_height: Option<f32>,
+        tokens: &[Token],
+        depth: usize,
+    ) -> LineMetrics {
+        let physical = self.use_font_baselines(id, tokens, depth);
+        let mut text_height = if physical && self.styles[id].font_size > 0. {
+            self.line_height(id)
+        } else {
+            self.styles[id].line_height.unwrap_or(0.)
+        };
+        let mut ascent = if text_height > 0. {
+            self.styles[id].font_size
+        } else {
+            0.
+        };
+        let mut text_above = if physical { f32::NEG_INFINITY } else { 0. };
+        let mut ink_above = text_above;
+        let mut text_below = text_above;
+        let mut padded = false;
+        let mut add_text = |font_size: f32, h: f32, (leading, ink, shift): (f32, f32, f32)| {
+            let top = font_size + leading - if physical { shift } else { 0. };
+            padded |= ink < h;
+            text_above = text_above.max(top);
+            ink_above = ink_above.max(top - shift);
+            text_below = text_below.max(h - top);
+        };
+        if text_height > 0. {
+            add_text(
+                ascent,
+                text_height,
+                self.text_fragment(id, text_height, physical),
+            );
+        }
+        let mut height = 0f32;
+        let mut edge_height = 0f32;
+        let mut bottom = f32::NEG_INFINITY;
+        // An overflowing text line may put the baseline outside its margin box.
+        let mut above = f32::NEG_INFINITY;
+        let mut below = f32::NEG_INFINITY;
+        let mut shared = false;
+        let mut has_text = false;
+        for token in tokens {
+            match token {
+                Token::Word { node, .. } | Token::Space { node, .. } | Token::Strut(node) => {
+                    let h = self.line_height(*node);
+                    has_text |= h > 0.;
+                    let s = &self.styles[*node];
+                    // Only inline text participates directly. An atomic box's
+                    // own vertical alignment does not apply to its contents.
+                    if s.display == Display::Inline && on_line_edge(s) {
+                        edge_height = edge_height.max(h);
+                    } else {
+                        add_text(s.font_size, h, self.text_fragment(*node, h, physical));
+                        text_height = text_height.max(h);
+                        ascent = ascent.max(s.font_size);
+                    }
                 }
                 Token::Box(child) => {
+                    let (_, h, offset) = self.layout_inline_box::<false>(
+                        *child,
+                        0.,
+                        0.,
+                        width,
+                        containing_height,
+                        depth,
+                        physical,
+                    );
+                    if on_line_edge(&self.styles[*child]) {
+                        edge_height = edge_height.max(h);
+                        continue;
+                    }
+                    height = height.max(h);
                     if matches!(
-                        self.styles[*child].layout.width_intrinsic,
-                        Some(
-                            crate::style::IntrinsicSize::MinContent
-                                | crate::style::IntrinsicSize::MaxContent
-                        )
-                    ) && !self.is_replaced(*child)
-                    {
-                        let (_, h) = self.block_layout::<false>(
-                            *child,
-                            0.0,
-                            0.0,
-                            width,
-                            containing_height,
-                            None,
-                            depth + 1,
-                        );
-                        height = height.max(h);
-                    } else if self.is_structured_button(*child) {
-                        let (_, h) = self.inline_button::<false>(
-                            *child,
-                            0.0,
-                            0.0,
-                            width,
-                            containing_height,
-                            depth + 1,
-                        );
-                        height = height.max(h);
-                    } else if self.is_definite_atomic_inline(*child, width, containing_height) {
-                        let (_, h) = self.definite_atomic_inline::<false>(
-                            *child,
-                            0.0,
-                            0.0,
-                            width,
-                            containing_height,
-                            depth + 1,
-                        );
-                        height = height.max(h);
-                    } else if self.is_auto_atomic_inline(*child) {
-                        let (_, h) = self.auto_atomic_inline::<false>(
-                            *child,
-                            0.0,
-                            0.0,
-                            width,
-                            containing_height,
-                            depth,
-                        );
-                        height = height.max(h.max(0.0));
-                    } else {
-                        let (_, h) = self.replaced_size(*child, width, containing_height);
-                        let (m, p) = self.edges(*child, width);
-                        height = height.max(h + m[0] + m[2] + p[0] + p[2]);
+                        self.styles[*child].vertical_align,
+                        VerticalAlign::Baseline | VerticalAlign::Middle
+                    ) {
+                        if let Some(b) = offset {
+                            shared = true;
+                            above = above.max(b);
+                            below = below.max(h - b);
+                        } else {
+                            bottom = bottom.max(h);
+                        }
                     }
                 }
                 _ => {}
             }
         }
-        (height, ascent)
+        let mut edge_shift = 0.;
+        let padded = (physical && text_above.is_finite()) || (padded && has_text);
+        if padded {
+            text_height = text_above + text_below;
+            if !physical {
+                edge_shift = text_above - ink_above;
+            }
+            shared |= bottom.is_finite();
+        }
+        if bottom.is_finite() {
+            above = above.max(bottom + edge_shift);
+            below = below.max(-edge_shift);
+        }
+        height = height.max(text_height);
+        let text_leading = if padded {
+            text_above - ascent
+        } else {
+            line_leading(ascent, text_height)
+        };
+        let leading = if padded || height == text_height {
+            text_leading
+        } else {
+            line_leading(ascent, height)
+        };
+        let baseline = if shared {
+            if text_height > 0. {
+                let b = ascent + text_leading;
+                above = above.max(b);
+                below = below.max(text_height - b);
+            }
+            height = height.max(above + below);
+            above
+        } else {
+            ascent + leading
+        };
+        LineMetrics {
+            height: height.max(edge_height),
+            ascent,
+            baseline,
+            leading,
+            edge_shift,
+            physical,
+            shared,
+            has_text,
+        }
     }
     fn ellipsize_line_tokens(
         &mut self,
@@ -5048,11 +5763,7 @@ impl Layout<'_, '_> {
         tokens: &[Token],
         depth: usize,
     ) -> (Vec<Token>, f32) {
-        let block_s = self.styles[id].clone();
-        let ellipsis_w = self
-            .fonts
-            .select_family(&block_s.font_families)
-            .width_weight("\u{2026}", block_s.font_size, block_s.font_weight >= 600);
+        let ellipsis_w = text_advance(self.fonts, &self.styles[id], "\u{2026}");
         if ellipsis_w >= avail_w {
             return (
                 vec![Token::Word {
@@ -5079,18 +5790,13 @@ impl Layout<'_, '_> {
                         out.push(token.clone());
                         acc += *tw;
                     } else {
-                        let ws = self.styles[*node].clone();
-                        let bold = ws.font_weight >= 600;
+                        let ws = &self.styles[*node];
                         let mut best = String::new();
                         let mut best_w = 0.0;
                         let mut cand = String::new();
                         for ch in text.chars() {
                             cand.push(ch);
-                            let cw = self.fonts.select_family(&ws.font_families).width_weight(
-                                &cand,
-                                ws.font_size,
-                                bold,
-                            );
+                            let cw = text_advance(self.fonts, ws, &cand);
                             if acc + cw <= target_w + 0.01 {
                                 best.push(ch);
                                 best_w = cw;
@@ -5156,14 +5862,8 @@ impl Layout<'_, '_> {
         {
             acc = (acc - *ww).max(0.0);
             wt.push('\u{2026}');
-            let ws = &self.styles[*wn];
-            let merged_w = self.fonts.select_family(&ws.font_families).width_weight(
-                wt,
-                ws.font_size,
-                ws.font_weight >= 600,
-            );
-            *ww = merged_w;
-            acc += merged_w;
+            *ww = text_advance(self.fonts, &self.styles[*wn], wt);
+            acc += *ww;
         } else {
             out.push(Token::Word {
                 node: last_node,
@@ -5186,7 +5886,21 @@ impl Layout<'_, '_> {
         used: f32,
         depth: usize,
     ) -> f32 {
-        let (height, ascent) = self.line_metrics(id, width, containing_height, tokens, depth);
+        let LineMetrics {
+            height,
+            ascent,
+            baseline,
+            leading,
+            edge_shift,
+            physical,
+            shared,
+            has_text,
+        } = self.measure_line(id, width, containing_height, tokens, depth);
+        if let Some((owner, last)) = &mut self.inline_baseline
+            && *owner == id
+        {
+            *last = (has_text || shared).then_some(y + baseline);
+        }
         let ellipsized_storage: Vec<Token>;
         let (tokens, used) = if EMIT
             && self.styles[id].text_overflow_ellipsis
@@ -5223,13 +5937,28 @@ impl Layout<'_, '_> {
                 } => {
                     if EMIT {
                         let s = &self.styles[*node];
-                        let ty =
-                            y + (ascent - s.font_size).max(0.0) + (height - ascent).max(0.0) * 0.1;
+                        let h = self.line_height(*node);
+                        let (own_leading, fragment_height, shift) =
+                            self.text_fragment(*node, h, physical);
+                        let ty = if s.display == Display::Inline && on_line_edge(s) {
+                            let dy = if s.vertical_align == VerticalAlign::Top {
+                                0.
+                            } else {
+                                height - h
+                            };
+                            y + dy + own_leading
+                        } else if physical {
+                            y + baseline - s.font_size + shift
+                        } else if shared {
+                            y + baseline - s.font_size
+                        } else {
+                            y + (ascent - s.font_size).max(0.0) + leading
+                        };
                         let r = Rect {
                             x: left,
-                            y: ty,
+                            y: if physical { ty.round() } else { ty },
                             w: *tw,
-                            h: self.line_height(*node),
+                            h: fragment_height,
                         };
                         if s.visible {
                             self.scene.paint(*node, Paint::Text(r, *node, text.clone()));
@@ -5246,66 +5975,32 @@ impl Layout<'_, '_> {
                     } else {
                         (0, 0, 0, 0)
                     };
-                    let (w, h) = if self.is_replaced(*child) {
-                        self.replaced::<EMIT>(*child, left, y, width, containing_height)
-                    } else if matches!(
-                        self.styles[*child].layout.width_intrinsic,
-                        Some(
-                            crate::style::IntrinsicSize::MinContent
-                                | crate::style::IntrinsicSize::MaxContent
-                        )
-                    ) {
-                        self.block_layout::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            width,
-                            containing_height,
-                            None,
-                            depth + 1,
-                        )
-                    } else if self.is_structured_button(*child) {
-                        self.inline_button::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            width,
-                            containing_height,
-                            depth + 1,
-                        )
-                    } else if self.is_definite_atomic_inline(*child, width, containing_height) {
-                        self.definite_atomic_inline::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            width,
-                            containing_height,
-                            depth + 1,
-                        )
-                    } else if self.is_auto_atomic_inline(*child) {
-                        self.auto_atomic_inline::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            width,
-                            containing_height,
-                            depth,
-                        )
-                    } else {
-                        let w = self.intrinsic(*child, depth + 1).max.min(width);
-                        self.block_layout::<EMIT>(
-                            *child,
-                            left,
-                            y,
-                            w,
-                            containing_height,
-                            Some(w),
-                            depth + 1,
-                        )
-                    };
-                    let h = h.max(0.0);
-                    if EMIT && h < height {
-                        self.scene.shift(start, 0.0, height - h);
+                    let (w, h, offset) = self.layout_inline_box::<EMIT>(
+                        *child,
+                        left,
+                        y,
+                        width,
+                        containing_height,
+                        depth,
+                        physical,
+                    );
+                    if EMIT {
+                        let shift = match self.styles[*child].vertical_align {
+                            VerticalAlign::Top => 0.,
+                            VerticalAlign::Baseline | VerticalAlign::Middle if shared => {
+                                baseline - offset.unwrap_or(h + edge_shift)
+                            }
+                            _ => height - h,
+                        };
+                        if shift > 0. {
+                            // Middle alignment often produces a half pixel.
+                            // Move boxes, hits, clips and paint by the same amount.
+                            self.scene.shift(
+                                start,
+                                0.,
+                                if physical { shift.round() } else { shift },
+                            );
+                        }
                     }
                     left += w;
                 }
@@ -5314,6 +6009,59 @@ impl Layout<'_, '_> {
         }
         height
     }
+    // CSS 2 §10.3.4. Size against the full containing block first. Only
+    // the placement of the border box depends on the space beside floats.
+    fn position_replaced_block(
+        &mut self,
+        id: usize,
+        parent: usize,
+        x: f32,
+        basis: f32,
+        margin: [f32; 4],
+        rect: &mut Rect,
+    ) -> bool {
+        let rtl = self.styles[parent].direction == crate::style::TextDirection::Rtl;
+        let specified = self.styles[id].margin;
+        loop {
+            // Retrying at successive float bottoms can require many scans.
+            let Some(remaining) = self.budget.checked_sub(self.floats.len()) else {
+                self.budget = 0;
+                self.exhausted = true;
+                return false;
+            };
+            self.budget = remaining;
+            let (left, right, next) = self.float_band(x, basis, rect.y, rect.h);
+            let mut start = x + margin[3];
+            let mut end = x + basis - margin[1];
+            if left > x {
+                start = start.max(left);
+            }
+            if right < x + basis {
+                end = end.min(right);
+            }
+            let free = end - start - rect.w;
+            rect.x = start
+                + match (specified[3], specified[1]) {
+                    (Length::Auto, Length::Auto) if free >= 0. => free / 2.,
+                    (Length::Auto, _) if free >= 0. => free,
+                    (_, Length::Auto) if free >= 0. => 0.,
+                    _ if rtl => free,
+                    _ => 0.,
+                };
+            let Some(bottom) = next.filter(|&b| b > rect.y) else {
+                break;
+            };
+            if rect.w <= right - left + 0.01
+                && (left <= x || rect.x >= left - 0.01)
+                && (right >= x + basis || rect.x + rect.w <= right + 0.01)
+            {
+                break;
+            }
+            rect.y = bottom;
+        }
+        true
+    }
+
     fn replaced<const EMIT: bool>(
         &mut self,
         id: usize,
@@ -5321,6 +6069,7 @@ impl Layout<'_, '_> {
         y: f32,
         basis: f32,
         containing_height: Option<f32>,
+        block_parent: Option<usize>,
     ) -> (f32, f32) {
         let (w, h) = self.replaced_size(id, basis, containing_height);
         let (m, p) = self.edges(id, basis);
@@ -5338,15 +6087,25 @@ impl Layout<'_, '_> {
         } else {
             (0.0, 0.0)
         };
-        let r = Rect {
-            x: x + m[3] + dx,
-            y: y + m[0] + dy,
+        let mut r = Rect {
+            x: x + m[3],
+            y: y + m[0],
             w: w + p[1] + p[3],
             h: h + p[0] + p[2],
         };
-        if !EMIT {
-            return (r.w + m[1] + m[3], r.h + m[0] + m[2]);
+        let mut advance = (r.w + m[1] + m[3], r.h + m[0] + m[2]);
+        if let Some(parent) = block_parent {
+            let before = r.y;
+            if !self.position_replaced_block(id, parent, x, basis, m, &mut r) {
+                return (0., 0.);
+            }
+            advance.1 += r.y - before;
         }
+        if !EMIT {
+            return advance;
+        }
+        r.x += dx;
+        r.y += dy;
         let self_start_mark = self.scene.mark();
         let content = Rect {
             x: r.x + p[3],
@@ -5355,35 +6114,17 @@ impl Layout<'_, '_> {
             h,
         };
         self.paint_replaced_allocated(id, r, content);
-        let (sc, sr) = self.self_clip_for(id, r);
-        if let Some(c) = sc {
-            self.scene.clip(self_start_mark, c);
-        }
-        if let Some(rr) = sr {
-            self.scene.clip_rounded(self_start_mark, rr);
-        }
-        if self.styles[id].layout.position == crate::style::Position::Sticky {
-            self.scene
-                .sticky_ranges
-                .push((id, self_start_mark, self.scene.mark(), r));
-        }
-        (r.w + m[1] + m[3], r.h + m[0] + m[2])
+        self.finish_box(id, r, self_start_mark);
+        advance
     }
 
     /// Paint an already measured border/content pair. Formatting algorithms own
     /// sizing; this must not resolve CSS dimensions or add margins a second time.
     fn paint_replaced_allocated(&mut self, id: usize, r: Rect, content: Rect) {
         self.scene.border_for(id, r);
-        self.decorate(
-            id,
-            r,
-            [
-                content.y - r.y,
-                (r.x + r.w - content.x - content.w).max(0.0),
-                (r.y + r.h - content.y - content.h).max(0.0),
-                content.x - r.x,
-            ],
-        );
+        let (r, content) = (self.visual_rect(id, r), self.visual_rect(id, content));
+        let insets = r.insets_to(content);
+        self.decorate(id, r, insets);
         if self.document.nodes[id].tag == "svg" {
             self.prepare_inline_svg(id);
         }
@@ -5420,6 +6161,7 @@ impl Layout<'_, '_> {
             }
             self.hit(id, r);
         } else if node.tag == "img" {
+            let start = self.scene.mark();
             if let Some(url) = self.image_url(id)
                 && (self.document.resources.contains_key(&url)
                     || (url.len() >= 5 && url.as_bytes()[..5].eq_ignore_ascii_case(b"data:")))
@@ -5447,6 +6189,12 @@ impl Layout<'_, '_> {
                     self.scene
                         .paint(id, Paint::Text(content, id, alt.to_owned()));
                 }
+            }
+            // Replaced content follows the curved content edge, even with
+            // visible overflow. Leave the border and background outside it.
+            if has_nonzero_border_radius(&self.styles[id]) {
+                let outer = resolve_rounded_rect(&self.styles[id], r);
+                self.scene.clip_rounded(start, outer.inset(insets));
             }
             self.hit(id, r);
         } else {
@@ -5594,15 +6342,30 @@ impl Layout<'_, '_> {
     fn paint_allocated(
         &mut self,
         id: usize,
-        r: Rect,
+        wrapper: Rect,
         padding: [f32; 4],
-        definite_content_height: Option<f32>,
+        constraint: impl Into<ContentHeight>,
         depth: usize,
     ) {
+        let constraint = constraint.into();
+        let mut definite_content_height = constraint.definite;
         if !self.spend(depth) {
             return;
         }
         let self_start_mark = self.scene.mark();
+        // The allocation covers the table wrapper. Only the grid receives
+        // the table border and background. Captions use its outer width.
+        let mut r = wrapper;
+        let captions = is_table(self.styles[id].display)
+            && !self.is_replaced(id)
+            && !self.table(id).captions.is_empty();
+        if captions {
+            let top = self.layout_captions::<true>(id, wrapper, false, depth + 1);
+            let bottom = self.layout_captions::<false>(id, wrapper, true, depth + 1);
+            r.y += top;
+            r.h = (r.h - top - bottom).max(0.);
+            definite_content_height = definite_content_height.map(|h| (h - top - bottom).max(0.));
+        }
         let content = Rect {
             x: r.x + padding[3],
             y: r.y + padding[0],
@@ -5611,22 +6374,12 @@ impl Layout<'_, '_> {
         };
         if self.is_replaced(id) {
             self.paint_replaced_allocated(id, r, content);
-            let (self_clip, self_rr) = self.self_clip_for(id, r);
-            if let Some(sc) = self_clip {
-                self.scene.clip(self_start_mark, sc);
-            }
-            if let Some(sr) = self_rr {
-                self.scene.clip_rounded(self_start_mark, sr);
-            }
-            if self.styles[id].layout.position == crate::style::Position::Sticky {
-                self.scene
-                    .sticky_ranges
-                    .push((id, self_start_mark, self.scene.mark(), r));
-            }
+            self.finish_box(id, r, self_start_mark);
             return;
         }
-        self.scene.border_for(id, r);
-        self.decorate(id, r, padding);
+        self.scene.border_for(id, wrapper);
+        let visual = self.visual_rect(id, r);
+        self.decorate(id, visual, padding);
         let children_start = self.scene.mark();
         let saved_floats = (
             std::mem::take(&mut self.floats),
@@ -5640,17 +6393,18 @@ impl Layout<'_, '_> {
                     content.x,
                     content.y,
                     taffy::AvailableSpace::Definite(content.w),
-                    definite_content_height,
+                    constraint.allocated(&self.styles[id], content.h),
                     depth + 1,
                 );
             }
             Display::Table | Display::InlineTable => {
-                self.layout_table::<true>(
+                self.table_grid::<true>(
                     id,
                     content.x,
                     content.y,
                     content.w,
                     definite_content_height,
+                    if captions { content.h } else { 0.0 },
                     depth + 1,
                 );
             }
@@ -5679,26 +6433,138 @@ impl Layout<'_, '_> {
         self.floats = saved_floats.0;
         self.last_float_top = saved_floats.1;
         formatting::record_abspos_children(self, id, content);
-        if let Some(clip) = self.clip_for(id, r) {
+        if let Some(clip) = self.clip_for(id, visual) {
             self.scene.clip(children_start, clip);
         }
-        if let Some(rr) = self.rounded_clip_for(id, r) {
+        if let Some(rr) = self.rounded_clip_for(id, visual) {
             self.scene.clip_rounded(children_start, rr);
         }
-        self.scene.box_for(id, r);
-        self.hit(id, r);
-        let (self_clip, self_rr) = self.self_clip_for(id, r);
-        if let Some(sc) = self_clip {
-            self.scene.clip(self_start_mark, sc);
+        if captions {
+            self.layout_captions::<true>(
+                id,
+                Rect {
+                    y: r.y + r.h,
+                    ..wrapper
+                },
+                true,
+                depth + 1,
+            );
         }
-        if let Some(sr) = self_rr {
-            self.scene.clip_rounded(self_start_mark, sr);
+        let outer = self.visual_rect(id, wrapper);
+        self.scene.box_for(id, outer);
+        self.hit(id, outer);
+        self.finish_box(id, wrapper, self_start_mark);
+    }
+
+    // Shifted and transformed descendants must reapply the same visual
+    // clips as in-flow children, without rounding containing blocks.
+    fn visual_borders(&self) -> Vec<Option<Rect>> {
+        let mut borders = vec![None; self.document.nodes.len()];
+        for &(node, r) in &self.scene.borders {
+            if let Some(slot) = borders.get_mut(node) {
+                *slot = Some(self.visual_rect(node, r));
+            }
         }
-        if self.styles[id].layout.position == crate::style::Position::Sticky {
-            self.scene
-                .sticky_ranges
-                .push((id, self_start_mark, self.scene.mark(), r));
+        borders
+    }
+
+    fn collect_clips(
+        &self,
+        owner: usize,
+        borders: &[Option<Rect>],
+        viewport_fixed: impl Fn(usize) -> bool,
+    ) -> (Option<Rect>, Vec<crate::paint::RoundedRect>) {
+        let mut clip: Option<Rect> = None;
+        let mut rounded = Vec::new();
+        let mut intersect = |r: Rect| {
+            let r = r.paint_edges();
+            clip = Some(clip.map_or(r, |prev| prev.intersect(r)));
+        };
+        let mut node = owner;
+        loop {
+            if let Some(r) = borders.get(node).copied().flatten() {
+                if node != owner {
+                    if let Some(c) = self.clip_for(node, r) {
+                        intersect(c);
+                    }
+                    rounded.extend(self.rounded_clip_for(node, r));
+                }
+                let (own, mask) = self.self_clip_for(node, r);
+                if let Some(c) = own {
+                    intersect(c);
+                }
+                rounded.extend(mask);
+            }
+            if node == 0 || viewport_fixed(node) {
+                break;
+            }
+            node = self.document.nodes[node].parent;
+            if node == 0 {
+                break;
+            }
         }
+        (clip, rounded)
+    }
+
+    fn update_paint_clip(
+        &mut self,
+        p: usize,
+        borders: &[Option<Rect>],
+        mut clip: Option<Rect>,
+        mut rounded: Vec<crate::paint::RoundedRect>,
+    ) {
+        let owner = self.scene.paint_nodes[p];
+        // Sticky positioning and transforms rebuild clips. Use the actual
+        // mapped content box for both the image and its missing-source fallback.
+        if self.document.nodes[owner].tag == "img"
+            && has_nonzero_border_radius(&self.styles[owner])
+            && let Some(border) = borders[owner]
+            && let Paint::Image(content, _, Some(_))
+            | Paint::Rect(content, _)
+            | Paint::Text(content, ..) = self.scene.paints[p]
+        {
+            let scale = self.scaled_border(owner).0;
+            let outer = resolve_rounded_rect_scaled(&self.styles[owner], border, scale);
+            rounded.push(outer.inset(border.insets_to(content)));
+        }
+        if matches!(
+            self.scene.paints[p],
+            Paint::Image(_, ImageSource::Resource(_), None)
+        ) && let Some(own_r) = borders.get(owner).copied().flatten()
+        {
+            let bg_c = own_r.paint_edges();
+            clip = Some(clip.map_or(bg_c, |prev| prev.intersect(bg_c)));
+            if has_nonzero_border_radius(&self.styles[owner]) {
+                let own_parent_w = if owner == 0 {
+                    own_r.w
+                } else {
+                    borders
+                        .get(self.document.nodes[owner].parent)
+                        .copied()
+                        .flatten()
+                        .map_or(self.viewport.width as f32, |r| r.w)
+                };
+                let (_, own_pad) = self.edges(owner, own_parent_w);
+                let ((osx, osy), scaled_bw) = self.scaled_border(owner);
+                let scaled_pad = [
+                    own_pad[0] * osy,
+                    own_pad[1] * osx,
+                    own_pad[2] * osy,
+                    own_pad[3] * osx,
+                ];
+                let outer = resolve_rounded_rect_scaled(&self.styles[owner], own_r, (osx, osy));
+                if let Some(bg_rr) = rounded_background_box(
+                    outer,
+                    scaled_bw,
+                    scaled_pad,
+                    self.styles[owner].background_clip,
+                ) {
+                    rounded.insert(0, bg_rr);
+                }
+            }
+        }
+        self.scene.clips[p] = clip;
+        self.scene.rounded_clips[p] = rounded;
     }
 
     fn apply_sticky_offsets(&mut self, doc_scroll_height: f32) {
@@ -5881,93 +6747,20 @@ impl Layout<'_, '_> {
             }
             // Recompute clips on shifted paints so ancestor overflow clips stay stationary
             // while sticky/descendant clips move with the sticky subtree.
-            let mut updated_borders = vec![None; self.document.nodes.len()];
-            for &(node, br) in &self.scene.borders {
-                if let Some(slot) = updated_borders.get_mut(node) {
-                    *slot = Some(br);
-                }
-            }
+            let borders = self.visual_borders();
             for p in start.0..end.0 {
                 let owner = self.scene.paint_nodes[p];
-                let mut clip: Option<Rect> = None;
-                let mut rrs: Vec<crate::paint::RoundedRect> = Vec::new();
-                // Preserve own background-image rectangular clip and rounded mask if present.
-                if matches!(
-                    self.scene.paints[p],
-                    Paint::Image(_, ImageSource::Resource(_), None)
-                ) && let Some(own_r) = updated_borders.get(owner).copied().flatten()
-                {
-                    let bg_c = own_r.paint_edges();
-                    clip = Some(clip.map_or(bg_c, |prev| prev.intersect(bg_c)));
-                    if has_nonzero_border_radius(&self.styles[owner]) {
-                        let own_parent_w = if owner == 0 {
-                            own_r.w
-                        } else {
-                            updated_borders
-                                .get(self.document.nodes[owner].parent)
-                                .copied()
-                                .flatten()
-                                .map_or(self.viewport.width as f32, |r| r.w)
-                        };
-                        let (_, own_pad) = self.edges(owner, own_parent_w);
-                        let outer = resolve_rounded_rect(&self.styles[owner], own_r);
-                        if let Some(bg_rr) = rounded_background_box(
-                            outer,
-                            self.styles[owner].border_width,
-                            own_pad,
-                            self.styles[owner].background_clip,
-                        ) {
-                            rrs.push(bg_rr);
-                        }
-                    }
-                }
-                if let Some(own_r) = updated_borders.get(owner).copied().flatten() {
-                    let (sc, sr) = self.self_clip_for(owner, own_r);
-                    if let Some(c) = sc {
-                        let c = c.paint_edges();
-                        clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                    }
-                    if let Some(rr) = sr {
-                        rrs.push(rr);
-                    }
-                }
-                let mut anc = if owner == 0 {
-                    0
-                } else {
-                    self.document.nodes[owner].parent
-                };
-                while anc != 0 {
-                    if let Some(ar) = updated_borders.get(anc).copied().flatten() {
-                        if let Some(c) = self.clip_for(anc, ar) {
-                            let c = c.paint_edges();
-                            clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                        }
-                        if let Some(rr) = self.rounded_clip_for(anc, ar) {
-                            rrs.push(rr);
-                        }
-                        let (sc, sr) = self.self_clip_for(anc, ar);
-                        if let Some(c) = sc {
-                            let c = c.paint_edges();
-                            clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                        }
-                        if let Some(rr) = sr {
-                            rrs.push(rr);
-                        }
-                    }
-                    anc = self.document.nodes[anc].parent;
-                }
-                self.scene.clips[p] = clip;
-                self.scene.rounded_clips[p] = rrs;
+                let (clip, rounded) = self.collect_clips(owner, &borders, |_| false);
+                self.update_paint_clip(p, &borders, clip, rounded);
             }
         }
     }
 
     fn apply_transforms(&mut self) {
-        if self.exhausted || !self.styles.iter().any(|s| s.transform.is_some()) {
+        if self.exhausted || self.scene.node_scales.is_empty() {
             return;
         }
         let n = self.document.nodes.len();
-        self.scene.node_scales = vec![(1.0, 1.0); n];
 
         let mut postorder = Vec::new();
         let mut stack = vec![(0usize, false)];
@@ -6176,13 +6969,7 @@ impl Layout<'_, '_> {
             }
         }
 
-        let mut updated_borders = vec![None; n];
-        for &(node, br) in &self.scene.borders {
-            if let Some(slot) = updated_borders.get_mut(node) {
-                *slot = Some(br);
-            }
-        }
-
+        let updated_borders = self.visual_borders();
         type NodeClipEntry = (Option<Rect>, Vec<crate::paint::RoundedRect>);
         let mut node_clips: Vec<Option<NodeClipEntry>> = vec![None; n];
         {
@@ -6203,47 +6990,8 @@ impl Layout<'_, '_> {
                 if !any_transformed[owner] {
                     continue;
                 }
-                let mut clip: Option<Rect> = None;
-                let mut rrs: Vec<crate::paint::RoundedRect> = Vec::new();
-                if let Some(own_r) = updated_borders.get(owner).copied().flatten() {
-                    let (sc, sr) = self.self_clip_for(owner, own_r);
-                    if let Some(c) = sc {
-                        let c = c.paint_edges();
-                        clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                    }
-                    if let Some(rr) = sr {
-                        rrs.push(rr);
-                    }
-                }
-                let mut anc = if owner == 0 || is_viewport_fixed(owner) {
-                    0
-                } else {
-                    self.document.nodes[owner].parent
-                };
-                while anc != 0 {
-                    if let Some(ar) = updated_borders.get(anc).copied().flatten() {
-                        if let Some(c) = self.clip_for(anc, ar) {
-                            let c = c.paint_edges();
-                            clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                        }
-                        if let Some(rr) = self.rounded_clip_for(anc, ar) {
-                            rrs.push(rr);
-                        }
-                        let (sc, sr) = self.self_clip_for(anc, ar);
-                        if let Some(c) = sc {
-                            let c = c.paint_edges();
-                            clip = Some(clip.map_or(c, |prev| prev.intersect(c)));
-                        }
-                        if let Some(rr) = sr {
-                            rrs.push(rr);
-                        }
-                    }
-                    if is_viewport_fixed(anc) {
-                        break;
-                    }
-                    anc = self.document.nodes[anc].parent;
-                }
-                node_clips[owner] = Some((clip, rrs));
+                node_clips[owner] =
+                    Some(self.collect_clips(owner, &updated_borders, is_viewport_fixed));
             }
         }
 
@@ -6252,53 +7000,7 @@ impl Layout<'_, '_> {
             let Some((clip, base_rrs)) = node_clips.get(owner).and_then(|c| c.as_ref()) else {
                 continue;
             };
-            let mut clip = *clip;
-            let mut rrs = base_rrs.clone();
-            if matches!(
-                self.scene.paints[p],
-                Paint::Image(_, ImageSource::Resource(_), None)
-            ) && let Some(own_r) = updated_borders.get(owner).copied().flatten()
-            {
-                let bg_c = own_r.paint_edges();
-                clip = Some(clip.map_or(bg_c, |prev| prev.intersect(bg_c)));
-                if has_nonzero_border_radius(&self.styles[owner]) {
-                    let own_parent_w = if owner == 0 {
-                        own_r.w
-                    } else {
-                        updated_borders
-                            .get(self.document.nodes[owner].parent)
-                            .copied()
-                            .flatten()
-                            .map_or(self.viewport.width as f32, |r| r.w)
-                    };
-                    let (_, own_pad) = self.edges(owner, own_parent_w);
-                    let (osx, osy) = self
-                        .scene
-                        .node_scales
-                        .get(owner)
-                        .copied()
-                        .unwrap_or((1.0, 1.0));
-                    let bw = self.styles[owner].border_width;
-                    let scaled_bw = [bw[0] * osy, bw[1] * osx, bw[2] * osy, bw[3] * osx];
-                    let scaled_pad = [
-                        own_pad[0] * osy,
-                        own_pad[1] * osx,
-                        own_pad[2] * osy,
-                        own_pad[3] * osx,
-                    ];
-                    let outer = resolve_rounded_rect_scaled(&self.styles[owner], own_r, (osx, osy));
-                    if let Some(bg_rr) = rounded_background_box(
-                        outer,
-                        scaled_bw,
-                        scaled_pad,
-                        self.styles[owner].background_clip,
-                    ) {
-                        rrs.insert(0, bg_rr);
-                    }
-                }
-            }
-            self.scene.clips[p] = clip;
-            self.scene.rounded_clips[p] = rrs;
+            self.update_paint_clip(p, &updated_borders, *clip, base_rrs.clone());
         }
 
         for b in &mut self.scene.boxes {
@@ -6345,15 +7047,14 @@ impl Layout<'_, '_> {
         }
     }
 
-    pub(super) fn first_baseline(&mut self, id: usize, width: f32, depth: usize) -> Option<f32> {
-        if !self.spend(depth)
-            || self.styles[id].display == Display::None
-            || matches!(
-                self.styles[id].layout.position,
-                crate::style::Position::Absolute | crate::style::Position::Fixed
-            )
-            || self.is_replaced(id)
-        {
+    pub(super) fn first_baseline(
+        &mut self,
+        id: usize,
+        width: f32,
+        depth: usize,
+        export: bool,
+    ) -> Option<f32> {
+        if !self.spend(depth) || self.hidden_or_out_of_flow(id) || self.is_replaced(id) {
             return None;
         }
         if self.document.nodes[id].tag == "#text" {
@@ -6362,43 +7063,54 @@ impl Layout<'_, '_> {
             }
             let lh = self.line_height(id);
             let fs = self.styles[id].font_size;
-            return Some(fs + (lh - fs).max(0.0) * 0.1);
+            return (!export || lh > 0.).then(|| {
+                let (leading, _, shift) = self.text_fragment(id, lh, self.font_baseline);
+                fs + leading - if self.font_baseline { shift } else { 0. }
+            });
         }
         let (_, p) = self.edges(id, width);
         let inner_w = (width - p[1] - p[3]).max(0.0);
         let mut y = p[0];
-        let children = self.document.nodes[id].children.clone();
-        for child in children {
-            if self.styles[child].display == Display::None
-                || self.styles[child].layout.float != crate::style::FloatSide::None
-                || matches!(
-                    self.styles[child].layout.position,
-                    crate::style::Position::Absolute | crate::style::Position::Fixed
-                )
+        let mut margins = AdjoiningMargins::default();
+        let display = self.styles[id].display;
+        let collapse = !is_format(display) && self.floats.is_empty();
+        let mut seek_legend = self.document.nodes[id].tag == "fieldset"
+            && matches!(display, Display::Block | Display::InlineBlock);
+        for child in self.document.nodes[id].children.clone() {
+            let style = &self.styles[child];
+            if self.hidden_or_out_of_flow(child)
+                || style.layout.float != crate::style::FloatSide::None
             {
                 continue;
             }
-            if self.document.nodes[child].tag == "#text" {
-                if !self.document.nodes[child].text.trim().is_empty() {
-                    let lh = self.line_height(child);
-                    let fs = self.styles[child].font_size;
-                    return Some(y + fs + (lh - fs).max(0.0) * 0.1);
+            let tag = self.document.nodes[child].tag.as_str();
+            let height = |layout: &mut Self| {
+                layout
+                    .block_layout::<false>(child, 0.0, 0.0, inner_w, None, None, depth + 1)
+                    .1
+            };
+            if tag != "#text" && is_block(style.display) {
+                let (m, _, groups) = self.block_edges(child, inner_w);
+                if collapse {
+                    y += margins.join(groups[0]);
                 }
-            } else if is_block(self.styles[child].display) {
-                let (m, _) = self.edges(child, inner_w);
-                if let Some(b) = self.first_baseline(child, inner_w, depth + 1) {
+                // The rendered legend reserves space before the fieldset's
+                // content box. Only the content can supply its first baseline.
+                if seek_legend && tag == "legend" {
+                    seek_legend = false;
+                } else if let Some(b) = self.first_baseline(child, inner_w, depth + 1, export) {
                     return Some(y + m[0] + b);
                 }
-                let (_, h) =
-                    self.block_layout::<false>(child, 0.0, 0.0, inner_w, None, None, depth + 1);
+                let h = height(self);
                 y += h;
-            } else if self.styles[child].display == Display::InlineBlock
-                && self.styles[child].layout.overflow != [crate::style::Overflow::Visible; 2]
+                if collapse {
+                    y += self.end_margins(&mut margins, child, groups, h);
+                }
+            } else if style.display == Display::InlineBlock
+                && style.layout.overflow != [crate::style::Overflow::Visible; 2]
             {
-                let (_, h) =
-                    self.block_layout::<false>(child, 0.0, 0.0, inner_w, None, None, depth + 1);
-                return Some(y + h.max(0.0));
-            } else if let Some(b) = self.first_baseline(child, inner_w, depth + 1) {
+                return Some(y + height(self).max(0.0));
+            } else if let Some(b) = self.first_baseline(child, inner_w, depth + 1, export) {
                 return Some(y + b);
             }
         }
@@ -6453,6 +7165,10 @@ fn collect_node_text(doc: &Document, root: usize) -> String {
         }
     }
     out
+}
+
+fn is_table(display: Display) -> bool {
+    matches!(display, Display::Table | Display::InlineTable)
 }
 
 fn is_format(display: Display) -> bool {
@@ -6654,46 +7370,24 @@ mod tests {
         frame.boxes.iter().rev().find(|b| b.node == id).unwrap()
     }
 
-    fn measurement_layout<'a, 'c>(
+    pub(super) fn measurement_layout<'a, 'c>(
         document: &'a Document,
         fonts: &'a mut Fonts,
         controls: &'a Controls<'c>,
         styles: Vec<ComputedStyle>,
     ) -> Layout<'a, 'c> {
-        let mut layout = Layout {
+        Layout::new(
             document,
             fonts,
             controls,
-            viewport_overflow: viewport_overflow_node(document, &styles),
-            styles: styles.into(),
-            viewport: Viewport {
+            Scene::default(),
+            styles.into(),
+            Viewport {
                 width: 800,
                 height: 600,
                 scroll: 0,
             },
-            scene: Scene::default(),
-            intrinsic: HashMap::new(),
-            content_intrinsic_cache: HashMap::new(),
-            content_height_cache: HashMap::new(),
-            natural_images: HashMap::new(),
-            natural_svg: HashMap::new(),
-            inline_svg: HashMap::new(),
-            inline_svg_bytes: 0,
-            inline_svg_limit_reported: false,
-            diagnostics: Default::default(),
-            table_cache: HashMap::new(),
-            format_scratch: 0,
-            replaced_nodes: Vec::new(),
-            anonymous_tables: Vec::new(),
-            floats: Vec::new(),
-            last_float_top: 0.0,
-            budget: 2_000_000,
-            exhausted: false,
-            failure: None,
-        };
-        layout.prepare_replaced_nodes();
-        anonymous_table::prepare(&mut layout);
-        layout
+        )
     }
 
     fn assert_no_scene_allocation(layout: &Layout<'_, '_>) {
@@ -6854,7 +7548,7 @@ mod tests {
         assert!(!layout.exhausted);
         assert!(
             layout.content_height_cache.capacity()
-                * (std::mem::size_of::<(usize, u32, Option<u32>, usize)>()
+                * (std::mem::size_of::<(usize, u32, [Option<u32>; 2], usize, bool)>()
                     + std::mem::size_of::<f32>()
                     + 16)
                 < 2 * 1024 * 1024
@@ -6944,6 +7638,37 @@ mod tests {
         );
         assert_eq!(layout.measure_content_height(image, 200.0, None, 0), None);
         assert_no_scene_allocation(&layout);
+    }
+
+    #[test]
+    fn block_image_retries_charge_every_float_scan_before_layout() {
+        let document = crate::document::parse("<div><img></div>", "https://fixture.example/");
+        let id = document.query_selector(0, "img").unwrap().unwrap();
+        let parent = document.nodes[id].parent;
+        let controls = Controls::default();
+        let mut fonts = fonts();
+        let mut style = styles(&document);
+        style[id].width = Length::Px(60.);
+        style[id].height = Length::Px(4.);
+        style[id].margin = [Length::Px(0.); 4];
+        for (budget, exhausted) in [(6, false), (5, true)] {
+            let mut layout = measurement_layout(&document, &mut fonts, &controls, style.clone());
+            for y in [0., 10.] {
+                layout.floats.push(PlacedFloat {
+                    side: crate::style::FloatSide::Left,
+                    x: 0.,
+                    y,
+                    w: 110.,
+                    h: 10.,
+                });
+            }
+            layout.budget = budget;
+            let size = layout.replaced::<false>(id, 0., 0., 160., None, Some(parent));
+            assert_eq!(layout.exhausted, exhausted);
+            assert_eq!(layout.budget, 0);
+            assert_eq!(size, if exhausted { (0., 0.) } else { (60., 24.) });
+            assert_no_scene_allocation(&layout);
+        }
     }
 
     #[test]
@@ -7104,39 +7829,7 @@ mod tests {
         computed[ids[2]].height = Length::Px(0.0);
         let mut fonts = fonts();
         let controls = Controls::default();
-        let mut layout = Layout {
-            document: &doc,
-            fonts: &mut fonts,
-            controls: &controls,
-            viewport_overflow: viewport_overflow_node(&doc, &computed),
-            styles: computed.into(),
-            viewport: Viewport {
-                width: 800,
-                height: 600,
-                scroll: 0,
-            },
-            scene: Scene::default(),
-            intrinsic: HashMap::new(),
-            content_intrinsic_cache: HashMap::new(),
-            content_height_cache: HashMap::new(),
-            natural_images: HashMap::new(),
-            natural_svg: HashMap::new(),
-            inline_svg: HashMap::new(),
-            inline_svg_bytes: 0,
-            inline_svg_limit_reported: false,
-            diagnostics: Default::default(),
-            table_cache: HashMap::new(),
-            format_scratch: 0,
-            replaced_nodes: Vec::new(),
-            anonymous_tables: Vec::new(),
-            floats: Vec::new(),
-            last_float_top: 0.0,
-            budget: 2_000_000,
-            exhausted: false,
-            failure: None,
-        };
-        layout.prepare_replaced_nodes();
-        anonymous_table::prepare(&mut layout);
+        let mut layout = measurement_layout(&doc, &mut fonts, &controls, computed);
         assert_eq!(layout.replaced_size(ids[0], 200.0, None), (18.0, 18.0));
         assert_eq!(layout.replaced_size(ids[1], 200.0, None), (18.0, 18.0));
         assert_eq!(layout.natural_images.len(), 1);
@@ -7330,7 +8023,7 @@ mod tests {
         let data_svg = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='12'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%3E%3Cstop%20offset='0%25'%20stop-color='%23ff0000'/%3E%3Cstop%20offset='100%25'%20stop-color='%23ff0000'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='24'%20height='12'%20fill='url(%23g)'/%3E%3C/svg%3E";
         let doc = crate::document::parse(
             &format!(
-                r#"<style>body {{ margin: 0 }} img {{ display: block }}</style><picture><source type="image/webp" srcset="/bad.webp 1x"><source srcset="{data_svg} 1x"><img id="logo" src="/missing.png"></picture>"#
+                r#"<style>body {{ margin: 0 }} img {{ display: block }}</style><picture><source type="image/avif" srcset="/bad.avif 1x"><source srcset="{data_svg} 1x"><img id="logo" src="/missing.png"></picture>"#
             ),
             "https://example.test/",
         );

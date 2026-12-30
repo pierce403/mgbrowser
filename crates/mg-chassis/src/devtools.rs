@@ -183,6 +183,7 @@ pub(crate) struct NetworkEntry {
 pub(super) struct State {
     pub open: bool,
     pub tab: Tab,
+    pub button_focus: usize,
     pub dock: DockSide,
     pub custom_side_width: Option<u32>,
     pub custom_bottom_height: Option<u32>,
@@ -1079,32 +1080,6 @@ fn parse_css_color_token(val: &str) -> Option<u32> {
     }
 }
 
-fn push_escaped_html(out: &mut String, text: &str, max_bytes: usize) -> bool {
-    for ch in text.chars() {
-        let esc = match ch {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            _ => "",
-        };
-        let need = if esc.is_empty() {
-            ch.len_utf8()
-        } else {
-            esc.len()
-        };
-        if out.len() + need > max_bytes {
-            return true;
-        }
-        if esc.is_empty() {
-            out.push(ch);
-        } else {
-            out.push_str(esc);
-        }
-    }
-    false
-}
-
 fn dfs_node_order(doc: &Document) -> Vec<usize> {
     if doc.nodes.is_empty() {
         return Vec::new();
@@ -1134,7 +1109,9 @@ fn serialize_document_for_console(doc: &Document, max_bytes: usize) -> (String, 
         return ("<!doctype html><html><body></body></html>".into(), false);
     }
     let mut out = String::with_capacity(doc.nodes.len().saturating_mul(24).min(max_bytes));
-    out.push_str("<!doctype html>");
+    if doc.has_html_doctype() {
+        out.push_str("<!doctype html>");
+    }
     let mut stack = vec![SerStep::Open(0, 0)];
     let mut visited = 0usize;
     let mut truncated = false;
@@ -1165,7 +1142,7 @@ fn serialize_document_for_console(doc: &Document, max_bytes: usize) -> (String, 
                     continue;
                 }
                 if node.tag == "#text" {
-                    if push_escaped_html(&mut out, &node.text, max_bytes) {
+                    if push_escaped_bounded(&mut out, &node.text, max_bytes, true) {
                         truncated = true;
                     }
                     continue;
@@ -1203,7 +1180,7 @@ fn serialize_document_for_console(doc: &Document, max_bytes: usize) -> (String, 
                     out.push_str(&key);
                     out.push_str("=\"");
                     let val_cap = out.len().saturating_add(512).min(max_bytes);
-                    let _ = push_escaped_html(&mut out, v, val_cap);
+                    let _ = push_escaped_bounded(&mut out, v, val_cap, true);
                     out.push('"');
                 }
                 out.push('>');
@@ -1517,15 +1494,11 @@ impl Browser {
             return;
         }
         self.cancel_pointer_input();
-        if !self.devtools.open {
+        let picking = !self.devtools.open || !self.devtools.pick_mode;
+        if picking {
             self.open_devtools_tab(Tab::Elements);
-            self.devtools.pick_mode = true;
-        } else {
-            self.devtools.pick_mode = !self.devtools.pick_mode;
-            if self.devtools.pick_mode {
-                self.devtools.tab = Tab::Elements;
-            }
         }
+        self.devtools.pick_mode = picking;
         self.devtools.hovered_inspect_node = None;
         self.hits.clear();
         self.dirty = true;
@@ -1554,7 +1527,7 @@ impl Browser {
         self.devtools.pick_mode = false;
         self.devtools.hovered_inspect_node = None;
         self.devtools.tab = Tab::Elements;
-        self.modal_focus = 0;
+        self.devtools.button_focus = 0;
         self.focus = Focus::DevTools;
         self.hits.clear();
         self.dirty = true;
@@ -1732,10 +1705,7 @@ impl Browser {
     /// Hosts must convert physical input using the current display scale.
     pub fn context_menu_at(&mut self, x: i32, y: i32) {
         if !self.chrome
-            || self.menu_open
-            || self.about_open
-            || self.settings_open
-            || self.bookmarks_open
+            || self.browser_dialog_open()
             || self.devtools.context.is_some()
             || x < 0
             || y < 0
@@ -2011,11 +1981,8 @@ impl Browser {
         self.devtools.context = None;
         self.devtools.context_link = None;
         self.devtools.row = 0;
-        self.menu_open = false;
-        self.about_open = false;
-        self.settings_open = false;
-        self.bookmarks_open = false;
-        self.modal_focus = match tab {
+        self.dismiss_browser_dialogs();
+        self.devtools.button_focus = match tab {
             Tab::Elements => 0,
             Tab::Console => 1,
             Tab::Sources => 2,
@@ -2232,6 +2199,24 @@ impl Browser {
             self.dirty = true;
             return;
         }
+        if let Some(movement) = crate::clipboard::CaretMove::from_keysym(sym) {
+            if movement == crate::clipboard::CaretMove::Right
+                && !shift
+                && let Some(rest) = self.console_completion_suffix()
+            {
+                self.console_insert_text(rest);
+                return;
+            }
+            movement.apply(
+                &self.devtools.console_input,
+                &mut self.devtools.console_cursor,
+                &mut self.devtools.console_anchor,
+                ctrl,
+                shift,
+            );
+            self.dirty = true;
+            return;
+        }
         match sym {
             0xff0d => {
                 if shift {
@@ -2279,92 +2264,6 @@ impl Browser {
                     self.dirty = true;
                 }
             }
-            0xff51 => {
-                let mut cur = self.devtools.console_cursor;
-                let mut anc = self.devtools.console_anchor;
-                let target = if !shift
-                    && let Some((b0, _)) =
-                        crate::clipboard::normalized_range(&self.devtools.console_input, cur, anc)
-                {
-                    b0
-                } else if ctrl {
-                    crate::clipboard::prev_word_boundary(&self.devtools.console_input, cur)
-                } else {
-                    crate::clipboard::prev_char_boundary(&self.devtools.console_input, cur)
-                };
-                crate::clipboard::edit_move_cursor(
-                    &self.devtools.console_input,
-                    &mut cur,
-                    &mut anc,
-                    target,
-                    shift,
-                );
-                self.devtools.console_cursor = cur;
-                self.devtools.console_anchor = anc;
-                self.dirty = true;
-            }
-            0xff53 => {
-                let mut cur = self.devtools.console_cursor;
-                let mut anc = self.devtools.console_anchor;
-                if !shift
-                    && anc.is_none()
-                    && cur >= self.devtools.console_input.len()
-                    && let Some(rest) = self.console_completion_suffix()
-                {
-                    let owned = rest.to_owned();
-                    self.console_insert_text(&owned);
-                    return;
-                }
-                let target = if !shift
-                    && let Some((_, b1)) =
-                        crate::clipboard::normalized_range(&self.devtools.console_input, cur, anc)
-                {
-                    b1
-                } else if ctrl {
-                    crate::clipboard::next_word_boundary(&self.devtools.console_input, cur)
-                } else {
-                    crate::clipboard::next_char_boundary(&self.devtools.console_input, cur)
-                };
-                crate::clipboard::edit_move_cursor(
-                    &self.devtools.console_input,
-                    &mut cur,
-                    &mut anc,
-                    target,
-                    shift,
-                );
-                self.devtools.console_cursor = cur;
-                self.devtools.console_anchor = anc;
-                self.dirty = true;
-            }
-            0xff50 => {
-                let mut cur = self.devtools.console_cursor;
-                let mut anc = self.devtools.console_anchor;
-                crate::clipboard::edit_move_cursor(
-                    &self.devtools.console_input,
-                    &mut cur,
-                    &mut anc,
-                    0,
-                    shift,
-                );
-                self.devtools.console_cursor = cur;
-                self.devtools.console_anchor = anc;
-                self.dirty = true;
-            }
-            0xff57 => {
-                let end = self.devtools.console_input.len();
-                let mut cur = self.devtools.console_cursor;
-                let mut anc = self.devtools.console_anchor;
-                crate::clipboard::edit_move_cursor(
-                    &self.devtools.console_input,
-                    &mut cur,
-                    &mut anc,
-                    end,
-                    shift,
-                );
-                self.devtools.console_cursor = cur;
-                self.devtools.console_anchor = anc;
-                self.dirty = true;
-            }
             0xff52 => {
                 if !self.devtools.console_history.is_empty() {
                     let next_idx = match self.devtools.console_history_idx {
@@ -2401,15 +2300,7 @@ impl Browser {
             0xff56 => self.inspector_scroll(6),
             _ => {
                 if !ctrl && !alt {
-                    let code = if sym & 0xff000000 == 0x01000000 {
-                        sym & 0xffffff
-                    } else {
-                        sym
-                    };
-                    if let Some(ch) = char::from_u32(code)
-                        && !ch.is_control()
-                        && code < 0xff00
-                    {
+                    if let Some(ch) = key_character(sym) {
                         self.console_insert_text(&ch.to_string());
                     }
                 }
@@ -2438,6 +2329,13 @@ impl Browser {
             .field_anchor
             .filter(|(k, _)| *k == kind)
             .map(|(_, a)| a);
+        if let Some(movement) = crate::clipboard::CaretMove::from_keysym(sym) {
+            let (buf, cur, _) = self.field_state_mut(kind);
+            movement.apply(buf, cur, &mut anc, ctrl, shift);
+            self.devtools.field_anchor = anc.map(|a| (kind, a));
+            self.dirty = true;
+            return;
+        }
         match sym {
             0xff0d => {
                 match kind {
@@ -2480,68 +2378,9 @@ impl Browser {
                     self.dirty = true;
                 }
             }
-            0xff51 => {
-                {
-                    let (buf, cur, _) = self.field_state_mut(kind);
-                    let target = if !shift
-                        && let Some((b0, _)) = crate::clipboard::normalized_range(buf, *cur, anc)
-                    {
-                        b0
-                    } else if ctrl {
-                        crate::clipboard::prev_word_boundary(buf, *cur)
-                    } else {
-                        crate::clipboard::prev_char_boundary(buf, *cur)
-                    };
-                    crate::clipboard::edit_move_cursor(buf, cur, &mut anc, target, shift);
-                }
-                self.devtools.field_anchor = anc.map(|a| (kind, a));
-                self.dirty = true;
-            }
-            0xff53 => {
-                {
-                    let (buf, cur, _) = self.field_state_mut(kind);
-                    let target = if !shift
-                        && let Some((_, b1)) = crate::clipboard::normalized_range(buf, *cur, anc)
-                    {
-                        b1
-                    } else if ctrl {
-                        crate::clipboard::next_word_boundary(buf, *cur)
-                    } else {
-                        crate::clipboard::next_char_boundary(buf, *cur)
-                    };
-                    crate::clipboard::edit_move_cursor(buf, cur, &mut anc, target, shift);
-                }
-                self.devtools.field_anchor = anc.map(|a| (kind, a));
-                self.dirty = true;
-            }
-            0xff50 => {
-                {
-                    let (buf, cur, _) = self.field_state_mut(kind);
-                    crate::clipboard::edit_move_cursor(buf, cur, &mut anc, 0, shift);
-                }
-                self.devtools.field_anchor = anc.map(|a| (kind, a));
-                self.dirty = true;
-            }
-            0xff57 => {
-                {
-                    let (buf, cur, _) = self.field_state_mut(kind);
-                    let end = buf.len();
-                    crate::clipboard::edit_move_cursor(buf, cur, &mut anc, end, shift);
-                }
-                self.devtools.field_anchor = anc.map(|a| (kind, a));
-                self.dirty = true;
-            }
             _ => {
                 if !ctrl && !alt {
-                    let code = if sym & 0xff000000 == 0x01000000 {
-                        sym & 0xffffff
-                    } else {
-                        sym
-                    };
-                    if let Some(ch) = char::from_u32(code)
-                        && !ch.is_control()
-                        && code < 0xff00
-                    {
+                    if let Some(ch) = key_character(sym) {
                         self.devtools_field_insert_text(kind, &ch.to_string());
                     }
                 }
@@ -4675,13 +4514,13 @@ impl Browser {
                     (x + 4, y + 4 + idx as i32 * 38, width - 8, 34),
                     label,
                     action,
-                    Some(idx),
+                    self.modal_focus == idx,
                     false,
                 );
             }
             return;
         }
-        if self.devtools.open && !self.devtools_is_docked() {
+        if self.devtools.open && !self.devtools_is_docked() && !self.browser_dialog_open() {
             self.hits.clear();
             self.paint_devtools_panel(canvas, false);
         }
@@ -4689,6 +4528,11 @@ impl Browser {
 
     #[cfg(feature = "chrome")]
     fn paint_devtools_panel(&mut self, canvas: &mut Canvas, docked: bool) {
+        let focus = (self.tools_take_keys()
+            && (self.focus == Focus::DevTools
+                || (!docked
+                    && !matches!(self.focus, Focus::ConsoleInput | Focus::DevToolsField(_)))))
+        .then_some(self.devtools.button_focus);
         self.devtools.field_rects.clear();
         self.devtools.console_log_rect = None;
         self.devtools.console_repl_rect = None;
@@ -4735,44 +4579,37 @@ impl Browser {
             (x + 4, y + 4, 22, 28),
             "↖",
             Action::DevToolsTogglePicker,
-            Some(6),
+            focus == Some(6),
             self.devtools.pick_mode,
         );
         if self.devtools.pick_mode {
             canvas.rect(x + 4, y + 30, 22, 3, palette.accent);
         }
 
-        let tabs_avail = width.saturating_sub(82);
-        let tab_w = (tabs_avail.saturating_sub(10) / 6).clamp(40, 108);
-        let (err_count, warn_count) = self.devtools.console_counts();
-        let elem_lbl = if tab_w >= 64 { "Elements" } else { "Elem" };
-        let cons_lbl = if err_count + warn_count > 0 && tab_w >= 86 {
-            format!("Console ({})", err_count + warn_count)
-        } else if tab_w >= 64 {
-            "Console".into()
-        } else {
-            "Cons".into()
-        };
-        let src_lbl = if tab_w >= 64 { "Sources" } else { "Src" };
-        let net_lbl = if !self.devtools.network.is_empty() && tab_w >= 88 {
-            format!("Network ({})", self.devtools.network.len())
-        } else if tab_w >= 64 {
-            "Network".into()
-        } else {
-            "Net".into()
-        };
-        let perf_lbl = if tab_w >= 84 { "Performance" } else { "Perf" };
-        let app_lbl = if tab_w >= 84 { "Application" } else { "App" };
-
-        let tab_specs = [
-            (elem_lbl, Tab::Elements),
-            (cons_lbl.as_str(), Tab::Console),
-            (src_lbl, Tab::Sources),
-            (net_lbl.as_str(), Tab::Network),
-            (perf_lbl, Tab::Performance),
-            (app_lbl, Tab::Application),
+        // Reserve the picker, both end buttons and all gaps, even
+        // when the right dock is dragged down to 320 logical pixels.
+        let tab_w = (width.saturating_sub(92) / 6).min(108);
+        let (errors, warnings) = self.devtools.console_counts();
+        let tabs = [
+            (Tab::Elements, "Elements", "Elem", 0),
+            (Tab::Console, "Console", "Cons", errors + warnings),
+            (Tab::Sources, "Sources", "Src", 0),
+            (Tab::Network, "Network", "Net", self.devtools.network.len()),
+            (Tab::Performance, "Performance", "Perf", 0),
+            (Tab::Application, "Application", "App", 0),
         ];
-        for (index, (label, tab)) in tab_specs.into_iter().enumerate() {
+        for (index, (tab, name, short, count)) in tabs.into_iter().enumerate() {
+            let room = tab_w.saturating_sub(4) as f32;
+            let counted = (count != 0).then(|| format!("{name} ({count})"));
+            let label = if let Some(value) = &counted
+                && self.fonts.width(value, 13.) <= room
+            {
+                value
+            } else if self.fonts.width(name, 13.) <= room {
+                name
+            } else {
+                short
+            };
             let tx = x + 28 + index as i32 * (tab_w as i32 + 2);
             let active = self.devtools.tab == tab;
             self.inspector_button(
@@ -4780,7 +4617,7 @@ impl Browser {
                 (tx, y + 4, tab_w, 28),
                 label,
                 Action::DevToolsTab(tab),
-                Some(index),
+                focus == Some(index),
                 active,
             );
             if active {
@@ -4794,7 +4631,7 @@ impl Browser {
             (dock_x, y + 4, 20, 28),
             "",
             Action::DevToolsToggleDock,
-            Some(7),
+            focus == Some(7),
             false,
         );
         canvas.rect(dock_x + 4, y + 13, 12, 10, palette.ink);
@@ -4809,7 +4646,7 @@ impl Browser {
             (x + width as i32 - 30, y + 4, 26, 28),
             "×",
             Action::CloseMenu,
-            Some(8),
+            focus == Some(8),
             false,
         );
 
@@ -4823,7 +4660,7 @@ impl Browser {
             1,
             palette.border,
         );
-        self.paint_subtoolbar(canvas, x + 8, sub_y + 2, width.saturating_sub(16), dark);
+        self.paint_subtoolbar(canvas, x + 8, sub_y + 2, width.saturating_sub(16));
 
         // Main panel body
         let body_top = y + 64;
@@ -4874,7 +4711,7 @@ impl Browser {
             (x + 6, footer_y, 50, 24),
             "Prev",
             Action::InspectorScroll(false),
-            Some(9),
+            focus == Some(9),
             false,
         );
         self.inspector_button(
@@ -4882,7 +4719,7 @@ impl Browser {
             (x + 60, footer_y, 50, 24),
             "Next",
             Action::InspectorScroll(true),
-            Some(10),
+            focus == Some(10),
             false,
         );
         let summary = self.footer_summary();
@@ -5150,7 +4987,7 @@ impl Browser {
     }
 
     #[cfg(feature = "chrome")]
-    fn paint_subtoolbar(&mut self, canvas: &mut Canvas, x: i32, y: i32, width: u32, dark: bool) {
+    fn paint_subtoolbar(&mut self, canvas: &mut Canvas, x: i32, y: i32, width: u32) {
         let palette = self.effective_theme().palette();
         match self.devtools.tab {
             Tab::Elements => {
@@ -5226,7 +5063,6 @@ impl Browser {
                         label,
                         Action::DevToolsConsoleFilter(f),
                         self.devtools.console_filter == f,
-                        dark,
                     );
                     cx += pw as i32 + 3;
                 }
@@ -5258,7 +5094,6 @@ impl Browser {
                         pres_lbl,
                         Action::DevToolsConsolePreserve,
                         self.devtools.preserve_log,
-                        dark,
                     );
                 }
                 if copy_w > 0 {
@@ -5273,7 +5108,6 @@ impl Browser {
                             Action::DevToolsConsoleCopyAll
                         },
                         has_sel,
-                        dark,
                     );
                 }
                 if width >= 160 {
@@ -5283,7 +5117,6 @@ impl Browser {
                         "Clear",
                         Action::DevToolsConsoleClear,
                         false,
-                        dark,
                     );
                 }
             }
@@ -5336,7 +5169,6 @@ impl Browser {
                         label,
                         Action::DevToolsNetFilter(f),
                         self.devtools.net_filter == f,
-                        dark,
                     );
                     cx += pw as i32 + 3;
                 }
@@ -5373,7 +5205,6 @@ impl Browser {
                         lbl,
                         Action::DevToolsNetPreserve,
                         self.devtools.net_preserve_log,
-                        dark,
                     );
                 }
                 if nocache_w > 0 {
@@ -5385,7 +5216,6 @@ impl Browser {
                         lbl,
                         Action::DevToolsNetDisableCache,
                         nc,
-                        dark,
                     );
                 }
                 if width >= 160 {
@@ -5395,19 +5225,18 @@ impl Browser {
                         "Clear",
                         Action::DevToolsNetClear,
                         false,
-                        dark,
                     );
                 }
             }
             Tab::Performance => {
-                let rec_w = 108u32.min(width / 2);
+                let reload = "● Reload & Profile";
+                let rec_w = (self.fonts.width(reload, 11.5).ceil() as u32 + 10).min(width / 2);
                 self.pill_button(
                     canvas,
                     (x, y + 1, rec_w, 20),
-                    "● Reload & Profile",
+                    reload,
                     Action::DevToolsPerfReload,
                     false,
-                    dark,
                 );
                 let clear_w = 44u32;
                 self.pill_button(
@@ -5416,7 +5245,6 @@ impl Browser {
                     "Clear",
                     Action::DevToolsPerfClear,
                     false,
-                    dark,
                 );
                 let p = &self.devtools.performance;
                 let load_ms = p.fetch_html_ms
@@ -5442,25 +5270,27 @@ impl Browser {
                 ];
                 let mut cx = x;
                 for (lbl, sec) in secs {
-                    let pw = (self.fonts.width(lbl, 11.5).ceil() as u32 + 14).min(78);
+                    let pw = (self.fonts.width(lbl, 11.5).ceil() as u32 + 6).min(78);
                     self.pill_button(
                         canvas,
                         (cx, y + 1, pw, 20),
                         lbl,
                         Action::DevToolsAppSection(sec),
                         self.devtools.app_section == sec,
-                        dark,
                     );
                     cx += pw as i32 + 4;
                 }
-                if self.devtools.app_section == AppSection::Cookies && width >= 290 {
+                let clear = "Clear Cookies";
+                let cw = (self.fonts.width(clear, 11.5).ceil() as u32 + 6).max(88);
+                if self.devtools.app_section == AppSection::Cookies
+                    && cx + cw as i32 <= x + width as i32
+                {
                     self.pill_button(
                         canvas,
-                        (x + width as i32 - 88, y + 1, 88, 20),
-                        "Clear Cookies",
+                        (x + (width - cw) as i32, y + 1, cw, 20),
+                        clear,
                         Action::DevToolsAppClearCookies,
                         false,
-                        dark,
                     );
                 }
             }
@@ -5567,7 +5397,6 @@ impl Browser {
                 lbl,
                 Action::DevToolsElementsSubTab(sub),
                 self.devtools.elements_subtab == sub,
-                dark,
             );
             sx += sw as i32 + 4;
         }
@@ -6019,14 +5848,13 @@ impl Browser {
                         "Inspect",
                         Action::DevToolsSelectConsoleNode(nid),
                         false,
-                        dark,
                     );
                 }
             }
         }
 
         // Interactive JS REPL prompt bar at bottom of Console body
-        let focused = self.focus == Focus::ConsoleInput;
+        let focused = self.tools_take_keys() && self.focus == Focus::ConsoleInput;
         canvas.rect(
             x,
             repl_y,
@@ -6474,7 +6302,6 @@ impl Browser {
                     lbl,
                     Action::DevToolsNetSubTab(st),
                     self.devtools.net_subtab == st,
-                    dark,
                 );
                 sx += sw as i32 + 3;
             }
@@ -6484,7 +6311,6 @@ impl Browser {
                 "×",
                 Action::DevToolsNetSelect(None),
                 false,
-                dark,
             );
             canvas.rect(x, dy + 23, width, 1, palette.border);
 
@@ -6874,7 +6700,7 @@ impl Browser {
         }
         self.devtools.field_rects.push((kind, area));
         let palette = self.effective_theme().palette();
-        let focused = self.focus == Focus::DevToolsField(kind);
+        let focused = self.tools_take_keys() && self.focus == Focus::DevToolsField(kind);
         canvas.rect(
             x,
             y,
@@ -7044,18 +6870,39 @@ impl Browser {
     }
 
     #[cfg(feature = "chrome")]
+    fn button_label(
+        &mut self,
+        canvas: &mut Canvas,
+        (x, y, w): (i32, i32, u32),
+        label: &str,
+        size: f32,
+    ) {
+        let text_width = self.fonts.width(label, size).ceil() as u32;
+        let pad = (w.saturating_sub(text_width) / 2).clamp(2, 5);
+        self.inspector_text(
+            canvas,
+            x + pad as i32,
+            y,
+            label,
+            w.saturating_sub(2 * pad),
+            size,
+            self.effective_theme().palette().ink,
+        );
+    }
+
+    #[cfg(feature = "chrome")]
     fn inspector_button(
         &mut self,
         canvas: &mut Canvas,
         area: (i32, i32, u32, u32),
         label: &str,
         action: Action,
-        focus_index: Option<usize>,
+        focused: bool,
         active: bool,
     ) {
         let (x, y, width, height) = area;
         let palette = self.effective_theme().palette();
-        if focus_index.is_some_and(|idx| self.modal_focus == idx) {
+        if focused {
             canvas.rect(x - 1, y - 1, width + 2, height + 2, palette.accent);
         }
         canvas.rect(
@@ -7070,15 +6917,7 @@ impl Browser {
             },
         );
         let pad_y = (height.saturating_sub(16) / 2) as i32;
-        self.inspector_text(
-            canvas,
-            x + 6,
-            y + pad_y,
-            label,
-            width.saturating_sub(10),
-            13.,
-            palette.ink,
-        );
+        self.button_label(canvas, (x, y + pad_y, width), label, 13.);
         self.hits.push(Hit {
             x,
             y,
@@ -7096,7 +6935,6 @@ impl Browser {
         label: &str,
         action: Action,
         active: bool,
-        _dark: bool,
     ) {
         let (x, y, width, height) = area;
         let palette = self.effective_theme().palette();
@@ -7114,15 +6952,7 @@ impl Browser {
         if active {
             canvas.rect(x, y + height as i32 - 2, width, 2, palette.accent);
         }
-        self.inspector_text(
-            canvas,
-            x + 6,
-            y + 4,
-            label,
-            width.saturating_sub(10),
-            11.5,
-            palette.ink,
-        );
+        self.button_label(canvas, (x, y + 4, width), label, 11.5);
         self.hits.push(Hit {
             x,
             y,
@@ -7136,6 +6966,18 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serialized_pages_keep_their_layout_mode() {
+        for prefix in ["", "<!doctype html>"] {
+            let doc = document::parse(&format!("{prefix}<p>hello</p>"), "about:blank");
+            for serialize in [serialize_document_for_console, synthesize_automation_html] {
+                let (html, truncated) = serialize(&doc, 4096);
+                assert!(!truncated);
+                assert_eq!(html.starts_with("<!doctype html>"), !prefix.is_empty());
+            }
+        }
+    }
 
     fn fixture() -> Browser {
         let mut app = test_app();
@@ -7457,26 +7299,9 @@ mod tests {
     fn script_errors_worker_failures_and_network_timings_populate_console_and_network_tabs() {
         let mut app = fixture();
         let reply = SessionReply {
-            revision: 0,
-            snapshot: None,
-            outcome: Default::default(),
-            default_action: DefaultAction::None,
-            navigation: None,
             errors: vec!["TypeError: cannot read property of undefined".into()],
             scripts_executed: 1,
-            allocations: None,
-            boa: None,
-            state: RealmState::Closed,
-            acknowledgements: vec![],
-            task_wake: None,
-            lifecycle: None,
-            observer: None,
-            local_storage_ops: vec![],
-            session_storage_ops: vec![],
-            cookie_writes: vec![],
-            history_ops: vec![],
-            fetch_requests: vec![],
-            scroll_request: None,
+            ..crate::test_session_reply(RealmState::Closed)
         };
         app.script_summary(&reply);
         app.block_session("Session expired");
@@ -7546,6 +7371,32 @@ mod tests {
         app.paint();
         app.devtools.new_navigation();
         assert!(app.devtools.console.is_empty() && app.devtools.network.is_empty());
+    }
+
+    #[cfg(feature = "chrome")]
+    #[test]
+    fn narrow_dock_keeps_application_controls_separate() {
+        let mut app = test_app();
+        app.resize(1100, 600);
+        app.toggle_devtools();
+        app.activate(Action::DevToolsTab(Tab::Application));
+        for w in [320, 321, 329, 332, 484] {
+            app.devtools.custom_side_width = Some(w);
+            app.paint();
+            let x = (app.width - w) as i32;
+            for (y, n) in [(TOP + 12, 9), (TOP + 44, 4)] {
+                let row: Vec<_> = app
+                    .hits
+                    .iter()
+                    .filter(|h| h.x >= x && h.contains(h.x, y))
+                    .collect();
+                assert_eq!(row.len(), n);
+                assert!(
+                    row.windows(2).all(|p| p[0].x + p[0].w as i32 <= p[1].x),
+                    "overlap at width {w}"
+                );
+            }
+        }
     }
 
     #[cfg(feature = "chrome")]
@@ -7770,26 +7621,9 @@ mod tests {
             cumulative_limit_bytes: mg_butane::modern::WORKER_CUMULATIVE_LIMIT,
         });
         let reply = SessionReply {
-            revision: 0,
-            snapshot: None,
-            outcome: Default::default(),
-            default_action: DefaultAction::None,
-            navigation: None,
-            errors: vec![],
             scripts_executed: 1,
-            allocations: None,
             boa: Some(report),
-            state: RealmState::Ready,
-            acknowledgements: vec![],
-            task_wake: None,
-            lifecycle: None,
-            observer: None,
-            local_storage_ops: vec![],
-            session_storage_ops: vec![],
-            cookie_writes: vec![],
-            history_ops: vec![],
-            fetch_requests: vec![],
-            scroll_request: None,
+            ..crate::test_session_reply(RealmState::Ready)
         };
         app.script_summary(&reply);
         assert!(app.performance_profile().worker_allocation_recorded);

@@ -1,5 +1,5 @@
 //! CDP application semantics. Transport never mutates window state directly.
-use super::{App, Focus, Item};
+use super::{App, Focus};
 #[cfg(all(test, feature = "chrome"))]
 use super::{TOP, test_app};
 use crate::cdp::{Command, MAX_TARGETS, PageInfo, Server, target_number};
@@ -22,7 +22,7 @@ pub struct DownloadBehaviorConfig {
     pub events_enabled: bool,
 }
 
-/// A validated browser-root mutation for the native owner of the live pages.
+/// A validated mutation for the native owner of the live pages.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TargetAction {
     Create { url: String },
@@ -1247,32 +1247,7 @@ impl BrowserCdp {
         if target_mutation(method) {
             let action =
                 self.validate_target_action(pages, &route, command.browser, method, &params);
-            match action {
-                Err(error) => self.reply(&route, id, Err(error)),
-                Ok(_) if !target_host => self.reply(
-                    &route,
-                    id,
-                    Err(failed(
-                        "Native target mutation host is unavailable in this embedding",
-                    )),
-                ),
-                Ok(_) if self.target_request.is_some() => self.reply(
-                    &route,
-                    id,
-                    Err(failed("Native target mutation is already pending")),
-                ),
-                Ok((action, browser_context_id)) => {
-                    self.target_request = Some(PendingTarget {
-                        action,
-                        ticket: Arc::new(()),
-                        handed: false,
-                        route,
-                        id,
-                        before: pages.iter().map(|(id, _)| (*id).to_owned()).collect(),
-                        browser_context_id,
-                    })
-                }
-            }
+            self.queue_target_request(pages, route, id, target_host, action);
             return;
         }
         if method == "Browser.getVersion" {
@@ -1636,6 +1611,12 @@ impl BrowserCdp {
             self.reply(&route, id, Err(failed("Unknown or closed target")));
             return;
         };
+        if method == "Page.bringToFront" {
+            // The page route, never a caller-supplied targetId, selects the tab.
+            let action = keys(&params, &[]).map(|()| (TargetAction::Activate { target }, None));
+            self.queue_target_request(pages, route, id, target_host, action);
+            return;
+        }
         if runtime::recognizes(method)
             || method == "Page.createIsolatedWorld"
             || method == "DOM.resolveNode"
@@ -1738,6 +1719,10 @@ impl BrowserCdp {
                     }],
                 }
             } else {
+                // Coalesce host resize events until the worker is needed.
+                if matches!(method, "Runtime.evaluate" | "Runtime.callFunctionOn") {
+                    app.sync_device_metrics();
+                }
                 self.runtime
                     .command(&target, *app, &route, id, method, &params)
             };
@@ -1760,7 +1745,9 @@ impl BrowserCdp {
         } else {
             None
         };
+        let before = app.paste_destination();
         let result = self.dispatch_page(app, &target, &route, command.browser, method, &params);
+        app.after_protocol_input(before);
         match result {
             Ok(result) if method == "Page.navigate" => {
                 if result.get("errorText").is_some() || !app.loading {
@@ -1791,6 +1778,42 @@ impl BrowserCdp {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    fn queue_target_request(
+        &mut self,
+        pages: &[(&str, &mut App)],
+        route: Route,
+        id: Value,
+        target_host: bool,
+        action: Result<(TargetAction, Option<String>), (i32, String)>,
+    ) {
+        match action {
+            Err(error) => self.reply(&route, id, Err(error)),
+            Ok(_) if !target_host => self.reply(
+                &route,
+                id,
+                Err(failed(
+                    "Native target mutation host is unavailable in this embedding",
+                )),
+            ),
+            Ok(_) if self.target_request.is_some() => self.reply(
+                &route,
+                id,
+                Err(failed("Native target mutation is already pending")),
+            ),
+            Ok((action, browser_context_id)) => {
+                self.target_request = Some(PendingTarget {
+                    action,
+                    ticket: Arc::new(()),
+                    handed: false,
+                    route,
+                    id,
+                    before: pages.iter().map(|(id, _)| (*id).to_owned()).collect(),
+                    browser_context_id,
+                })
             }
         }
     }
@@ -2111,7 +2134,9 @@ impl BrowserCdp {
             }
             "Page.bringToFront" => {
                 keys(p, &[])?;
-                Ok(json!({}))
+                Err(failed(
+                    "Native target activation host is unavailable in this embedding",
+                ))
             }
             "Page.setBypassCSP" => {
                 keys(p, &["enabled"])?;
@@ -2247,25 +2272,17 @@ impl BrowserCdp {
                     .ok_or_else(|| invalid("params must be an object"))?;
                 Ok(json!({}))
             }
-            "Emulation.setDeviceMetricsOverride" => {
-                p.as_object()
-                    .ok_or_else(|| invalid("params must be an object"))?;
-                if let Some(w) = p.get("width").and_then(Value::as_u64)
-                    && let Some(h) = p.get("height").and_then(Value::as_u64)
-                    && w > 0
-                    && h > 0
-                    && w <= 8192
-                    && h <= 8192
-                {
-                    let extra_h = app.page_top() as u32
-                        + app.page_footer()
-                        + app.devtools_bottom_height().unwrap_or(0);
-                    app.resize(w as u32, (h as u32).saturating_add(extra_h));
+            "Emulation.setDeviceMetricsOverride" | "Emulation.clearDeviceMetricsOverride" => {
+                if method == "Emulation.clearDeviceMetricsOverride" {
+                    keys(p, &[])?;
+                    app.clear_device_metrics();
+                } else {
+                    app.set_device_metrics(p)?;
                 }
+                app.sync_device_metrics();
                 Ok(json!({}))
             }
-            "Emulation.clearDeviceMetricsOverride"
-            | "Emulation.setFocusEmulationEnabled"
+            "Emulation.setFocusEmulationEnabled"
             | "Emulation.setEmulatedMedia"
             | "Emulation.setTouchEmulationEnabled"
             | "Emulation.setEmitTouchEventsForMouse"
@@ -2548,18 +2565,10 @@ impl BrowserCdp {
                     keys(p, &["nodeId"])?;
                 }
                 let node = self.resolve_dom_node_index(app, target, route, p)?;
-                let item = app
-                    .document
-                    .item_nodes
-                    .iter()
-                    .enumerate()
-                    .find(|(i, n)| {
-                        **n == node && matches!(app.document.items[*i], Item::Input { .. })
-                    })
-                    .map(|(i, _)| i);
-                if let Some(item) = item {
-                    app.focus = Focus::Input(app.document.item_nodes[item]);
+                if app.input_item(node).is_some() {
+                    app.focus = Focus::Input(node);
                     app.select_all = false;
+                    app.ensure_input_range_synced(node);
                     app.dirty = true;
                     Ok(json!({}))
                 } else if auto_attached {
@@ -2901,6 +2910,7 @@ fn dispatch_key(app: &mut App, p: &Value, auto_attached: bool) -> Result<(), (i3
         return Ok(());
     }
     let key = p.get("key").and_then(Value::as_str).unwrap_or("");
+    let ctrl = modifiers & 2 != 0;
     let sym = match key {
         "Enter" => 0xff0d,
         "Backspace" => 0xff08,
@@ -2924,32 +2934,28 @@ fn dispatch_key(app: &mut App, p: &Value, auto_attached: bool) -> Result<(), (i3
             _ if auto_attached => return Ok(()),
             _ => return Err(invalid("Provide a supported key or virtual key code")),
         },
-        value if value.chars().count() == 1 => value.chars().next().unwrap() as u32,
+        value if value.chars().count() == 1 => {
+            // A printable scalar can share a number with a named key.
+            if !ctrl {
+                let text = p.get("text").and_then(Value::as_str).unwrap_or(value);
+                return if kind == "rawKeyDown" || text.is_empty() {
+                    Ok(())
+                } else {
+                    app.insert_cdp_text(text)
+                };
+            }
+            value.chars().next().unwrap() as u32
+        }
         _ if auto_attached => return Ok(()),
         _ => return Err(invalid("Unsupported key")),
     };
-    let ctrl = modifiers & 2 != 0;
     if ctrl && !matches!(sym, 65 | 97) {
         if auto_attached {
             return Ok(());
         }
         return Err(invalid("Only Control+A is implemented for page input"));
     }
-    if kind == "rawKeyDown" && !ctrl && sym < 0xff00 {
-        return Ok(());
-    }
-    if !ctrl && sym < 0xff00 && p.get("text").is_some() {
-        let text = string(p, "text")?;
-        if !text.is_empty() {
-            app.insert_cdp_text(text)?;
-        }
-    } else if !ctrl && sym < 0xff00 {
-        app.insert_cdp_text(
-            &char::from_u32(sym)
-                .ok_or_else(|| invalid("Invalid character key"))?
-                .to_string(),
-        )?;
-    } else if sym == 0xff0d {
+    if sym == 0xff0d {
         app.enter_checked().map_err(failed)?;
     } else {
         app.key(sym, ctrl, modifiers & 8 != 0, false);
@@ -2962,16 +2968,8 @@ impl App {
         let Focus::Input(node) = self.focus else {
             return Err(failed("No editable page input has focus"));
         };
-        let Some(i) = self.input_item(node) else {
+        let Some(retained) = self.retained_input_bytes(node) else {
             return Err(failed("Focused input is stale"));
-        };
-        let Item::Input { value, .. } = &self.document.items[i] else {
-            unreachable!()
-        };
-        let retained = if self.select_all {
-            0
-        } else {
-            self.values.get(&node).unwrap_or(value).len()
         };
         if text.chars().any(char::is_control)
             || retained.saturating_add(text.len()) > super::MAX_EDIT_BYTES
@@ -3134,6 +3132,99 @@ impl App {
             }
         }
     }
+    fn sync_device_metrics(&mut self) {
+        if self.cdp_viewport_dirty && self.runtime_automation_idle() {
+            // Clamp scroll before reporting the new dimensions to the worker.
+            self.refresh_layout();
+            self.sync_viewport_to_session();
+            self.cdp_viewport_dirty =
+                self.last_synced_viewport != Some(self.current_viewport_state());
+        }
+    }
+
+    fn set_device_metrics(&mut self, p: &Value) -> Result<(), (i32, String)> {
+        keys(
+            p,
+            &[
+                "width",
+                "height",
+                "mobile",
+                "deviceScaleFactor",
+                "screenWidth",
+                "screenHeight",
+                "screenOrientation",
+                "dontSetVisibleSize",
+            ],
+        )?;
+        // The desktop client sends matching screen dimensions and a
+        // default orientation. Neither an independent screen nor a new
+        // pixel ratio can be simulated by resizing the software surface.
+        if boolean(p, "mobile", false)?
+            || boolean(p, "dontSetVisibleSize", false)?
+            || p.get("screenOrientation")
+                .is_some_and(|v| v != &json!({"angle":0,"type":"landscapePrimary"}))
+            || p.get("deviceScaleFactor").is_some_and(|v| {
+                !v.as_f64().is_some_and(|n| {
+                    n == 0. || (n - f64::from(self.effective_scale())).abs() < 1e-6
+                })
+            })
+        {
+            return Err(invalid(
+                "Only the current desktop scale and orientation are supported",
+            ));
+        }
+        let dimension = |key: &str, screen: &str, limit: u64| {
+            let n = p
+                .get(key)
+                .and_then(Value::as_u64)
+                .filter(|&v| v <= limit)
+                .ok_or_else(|| invalid(format!("{key} must be an integer in 0..={limit}")))?;
+            if let Some(value) = p.get(screen)
+                && value.as_u64() != Some(n)
+            {
+                return Err(invalid(format!("{screen} must match {key}")));
+            }
+            Ok(n as u32)
+        };
+        let w = dimension("width", "screenWidth", 2400)?;
+        let h = dimension("height", "screenHeight", 1800)?;
+        if w == 0 && h == 0 {
+            self.clear_device_metrics();
+            return Ok(());
+        }
+        if self.chrome && self.devtools.open {
+            return Err(failed("Close the inspector before overriding the viewport"));
+        }
+        // Zero restores one axis. Use the original size even after
+        // another client has updated this target's override.
+        let original = self.cdp_original_size.unwrap_or((self.width, self.height));
+        let width = if w == 0 {
+            original.0
+        } else if w >= 360 {
+            w
+        } else {
+            return Err(invalid("A nonzero width must be at least 360"));
+        };
+        let height = if h == 0 {
+            original.1
+        } else {
+            // A shorter surface may hide the bookmarks bar. Resolve
+            // the toolbar for the requested height before mutating.
+            let base = h + self.page_footer();
+            let with_bar = base + self.page_top_at(1800) as u32;
+            let height = base + self.page_top_at(with_bar) as u32;
+            if !(240..=1800).contains(&height) {
+                return Err(invalid(
+                    "Height including browser chrome must be in 240..=1800",
+                ));
+            }
+            height
+        };
+        self.cdp_original_size = Some(original);
+        self.apply_size(width, height);
+        Ok(())
+    }
+
     fn metrics(&self) -> Value {
         let page_width = self.page_viewport_width();
         let layout = json!({"pageX":0,"pageY":self.scroll,"clientWidth":page_width,"clientHeight":self.viewport_height()});
@@ -3338,16 +3429,23 @@ mod tests {
     }
 
     fn wire(cdp: &BrowserCdp, endpoint: &str) -> tungstenite::WebSocket<TcpStream> {
-        let stream = TcpStream::connect(("127.0.0.1", cdp.server.port())).unwrap();
+        test_socket(cdp.server.port(), endpoint, 40)
+    }
+
+    fn test_socket(port: u16, endpoint: &str, poll_ms: u64) -> tungstenite::WebSocket<TcpStream> {
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // The upgrade must finish before the short message polling interval applies.
         stream
-            .set_read_timeout(Some(Duration::from_millis(40)))
+            .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
-        tungstenite::client(
-            format!("ws://127.0.0.1:{}{endpoint}", cdp.server.port()),
-            stream,
-        )
-        .unwrap()
-        .0
+        let socket = tungstenite::client(format!("ws://127.0.0.1:{port}{endpoint}"), stream)
+            .unwrap()
+            .0;
+        socket
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(poll_ms)))
+            .unwrap();
+        socket
     }
 
     fn read_wire(
@@ -3378,6 +3476,9 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let sender = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
+            // Delay the upgrade only after the client has sent its request.
+            assert_eq!(stream.peek(&mut [0]).unwrap(), 1);
+            std::thread::sleep(Duration::from_millis(120));
             let mut socket = tungstenite::accept(stream).unwrap();
             std::thread::sleep(Duration::from_millis(120));
             for text in ["first", "second"] {
@@ -3386,14 +3487,7 @@ mod tests {
                     .unwrap();
             }
         });
-        let stream = TcpStream::connect(address).unwrap();
-        let mut socket = tungstenite::client(format!("ws://{address}/"), stream)
-            .unwrap()
-            .0;
-        socket
-            .get_ref()
-            .set_read_timeout(Some(Duration::from_millis(40)))
-            .unwrap();
+        let mut socket = test_socket(address.port(), "/", 40);
         assert_eq!(
             read_wire(&mut socket).unwrap().into_text().unwrap(),
             "first"
@@ -3518,6 +3612,94 @@ mod tests {
             json!({"id":1,"result":{"targetId":"page-7"}})
         );
         assert_eq!(cdp.live_targets, ["page-1", "page-7"]);
+    }
+
+    #[test]
+    fn target_host_bring_to_front_activates_only_the_routed_page() {
+        let (mut a, mut b) = (fixture(), fixture());
+        let mut pages = [("page-1", &mut a), ("page-7", &mut b)];
+        let mut cdp = BrowserCdp::bind(0).unwrap();
+        cdp.tick_pages(&mut pages).unwrap();
+        let mut root = wire(&cdp, "/devtools/browser/browser-1");
+        let client = cdp.server.client_ids()[0];
+        let method = "Page.bringToFront";
+        target_command(
+            &mut cdp,
+            &mut pages,
+            client,
+            1,
+            method,
+            json!({}),
+            true,
+            None,
+        );
+        assert_eq!(target_reply(&mut root)["error"]["code"], -32000);
+        let response = rpc_pages(
+            &mut cdp,
+            &mut pages,
+            &mut root,
+            2,
+            "Target.attachToTarget",
+            json!({"targetId":"page-7","flatten":true}),
+            None,
+        );
+        let sid = response["result"]["sessionId"].as_str().unwrap();
+        let mut direct = wire(&cdp, "/devtools/page/page-1");
+        let page = cdp.server.page_clients()[0].0;
+        for (socket, id, session, expected) in [
+            (&mut root, client, Some(sid), "page-7"),
+            (&mut direct, page, None, "page-1"),
+        ] {
+            let browser = session.is_some();
+            let reply = rpc_pages(&mut cdp, &mut pages, socket, 3, method, json!({}), session);
+            assert_eq!(reply["error"]["code"], -32000, "{reply}");
+            assert!(reply["error"]["message"].as_str().unwrap().contains("host"));
+            target_command(
+                &mut cdp,
+                &mut pages,
+                id,
+                4,
+                method,
+                json!({"targetId":"page-1"}),
+                browser,
+                session,
+            );
+            assert_eq!(target_reply(socket)["error"]["code"], -32602);
+            assert!(cdp.take_target_request().is_none());
+            target_command(
+                &mut cdp,
+                &mut pages,
+                id,
+                5,
+                method,
+                json!({}),
+                browser,
+                session,
+            );
+            let request = cdp.take_target_request().unwrap();
+            assert_eq!(
+                request.action(),
+                &TargetAction::Activate {
+                    target: expected.into()
+                }
+            );
+            assert!(matches!(socket.read(), Err(tungstenite::Error::Io(_))));
+            let outcome = if browser {
+                Ok(TargetOutcome::Activated)
+            } else {
+                Err("refused".into())
+            };
+            cdp.complete_target_request(request, outcome, &mut pages)
+                .unwrap();
+            let reply = target_reply(socket);
+            assert_eq!(reply["id"], 5);
+            assert_eq!(reply["sessionId"].as_str(), session);
+            if browser {
+                assert_eq!(reply["result"], json!({}));
+            } else {
+                assert_eq!(reply["error"]["code"], -32000);
+            }
+        }
     }
 
     #[test]
@@ -4445,6 +4627,76 @@ mod tests {
         );
     }
     #[test]
+    fn device_metrics_clear_preserves_scale_and_later_host_resizes() {
+        let mut app = fixture();
+        app.set_chrome(false);
+        let mut cdp = BrowserCdp::bind(0).unwrap();
+        let r = route();
+        let set = "Emulation.setDeviceMetricsOverride";
+        let clear = "Emulation.clearDeviceMetricsOverride";
+        let size = json!({"width":640,"height":480});
+        app.resize_surface(3840, 2160);
+        cdp.dispatch(&mut app, &r, false, set, &size).unwrap();
+        app.resize_surface(3840, 2160); // Unchanged pane after opening a sibling.
+        assert_eq!((app.width, app.height), (640, 480));
+        cdp.dispatch(&mut app, &r, false, clear, &json!({}))
+            .unwrap();
+        assert_eq!((app.width, app.height), (3840, 2160));
+        app.set_system_scale(200);
+        app.resize_surface(1601, 1201);
+        cdp.dispatch(&mut app, &r, false, set, &size).unwrap();
+        app.resize_surface(1602, 1202); // Both round to 801 by 601.
+        assert_eq!((app.width, app.height), (801, 601));
+        app.resize_surface(1600, 1200);
+        cdp.dispatch(&mut app, &r, false, set, &size).unwrap();
+        app.resize_surface(1280, 960); // Even an equal logical size supersedes the override.
+        cdp.dispatch(&mut app, &r, false, clear, &json!({}))
+            .unwrap();
+        assert_eq!((app.width, app.height), (640, 480));
+        assert_eq!(app.metrics()["visualViewport"]["clientWidth"], 1280);
+        cdp.dispatch(&mut app, &r, false, set, &size).unwrap();
+        app.resize(720, 540);
+        cdp.dispatch(&mut app, &r, false, clear, &json!({}))
+            .unwrap();
+        assert_eq!((app.width, app.height), (720, 540));
+    }
+
+    #[test]
+    fn device_metrics_fit_the_actual_toolbar_before_mutating() {
+        let mut app = fixture();
+        app.bookmarks_bar = true;
+        app.resize(600, 260);
+        let mut cdp = BrowserCdp::bind(0).unwrap();
+        let r = route();
+        let set = "Emulation.setDeviceMetricsOverride";
+        for height in [480, 160, 200] {
+            cdp.dispatch(
+                &mut app,
+                &r,
+                false,
+                set,
+                &json!({"width":840,"height":height}),
+            )
+            .unwrap();
+            assert_eq!(app.viewport_height(), height);
+        }
+        let revision = app.geometry_revision;
+        let err = cdp
+            .dispatch(
+                &mut app,
+                &r,
+                false,
+                set,
+                &json!({"width":900,"height":1800}),
+            )
+            .unwrap_err();
+        assert_eq!(err.0, -32602);
+        assert_eq!(revision, app.geometry_revision);
+        app.set_debugging(false);
+        assert_eq!((app.width, app.height), (600, 260));
+    }
+
+    #[test]
     fn toolbar_free_cdp_uses_the_full_page_surface_and_coordinates() {
         let mut app = fixture();
         app.set_chrome(false);
@@ -4782,6 +5034,36 @@ mod tests {
         assert!(app.values.get(&node).is_none());
         assert!(cdp.scopes.is_empty());
     }
+    #[test]
+    fn queued_paste_does_not_survive_a_protocol_focus_round_trip() {
+        let mut app = fixture();
+        app.document = document::parse("<input name=q><input id=b>", "http://localhost/");
+        app.set_host_clipboard_enabled(true);
+        let first = input(&app).1;
+        let other = app.node_id(app.document.query_selector(0, "#b").unwrap().unwrap());
+        let mut cdp = BrowserCdp::bind(0).unwrap();
+        cdp.tick_pages(&mut [(TARGET, &mut app)]).unwrap();
+        let mut socket = wire(&cdp, "/devtools/page/page-1");
+        for (id, target) in [(1, first), (2, other), (3, first)] {
+            let reply = rpc_pages(
+                &mut cdp,
+                &mut [(TARGET, &mut app)],
+                &mut socket,
+                id,
+                "DOM.focus",
+                json!({"nodeId":target}),
+                None,
+            );
+            assert_eq!(reply["result"], json!({}), "{reply}");
+            if id == 1 {
+                app.paste_from_source(crate::PasteSource::Clipboard, false);
+            }
+        }
+        assert!(app.take_paste_request().is_none());
+        app.paste_from_source(crate::PasteSource::Clipboard, false);
+        assert!(app.take_paste_request().is_some());
+    }
+
     #[test]
     fn input_is_atomic_bounded_and_raw_key_does_not_duplicate_char() {
         let mut app = fixture();
@@ -5192,8 +5474,8 @@ mod tests {
             scripts::{ScriptRuntime, ScriptSession, SessionUpdate, SourceWireMode},
         };
         use mg_sparkle::page_session::{
-            ArenaSnapshot, DefaultAction, EventOutcome, LifecyclePhase, LifecycleProgress,
-            RealmState, SessionInput, SessionReply,
+            ArenaSnapshot, LifecyclePhase, LifecycleProgress, RealmState, SessionInput,
+            SessionReply,
         };
         use std::sync::{Arc, Mutex};
 
@@ -5293,32 +5575,19 @@ mod tests {
             Some(Ok(ScriptLoad {
                 session: Some(Box::new(Session(state.clone()))),
                 reply: SessionReply {
-                    revision: 0,
                     snapshot: Some(ArenaSnapshot {
                         nodes: document::parse(html, url).nodes,
                     }),
-                    outcome: EventOutcome::default(),
-                    default_action: DefaultAction::None,
-                    navigation: None,
                     errors: vec!["Owned fuel exhaustion".into()],
-                    scripts_executed: 0,
                     allocations,
                     boa,
-                    state: RealmState::Fatal,
-                    acknowledgements: Vec::new(),
-                    task_wake: None,
                     lifecycle: (!legacy).then_some(LifecycleProgress {
                         phase: LifecyclePhase::Initializing,
                         initial_failure: true,
                     }),
                     observer: (!legacy)
                         .then_some(mg_sparkle::page_session::observer::ObserverReply::Disabled),
-                    local_storage_ops: Vec::new(),
-                    session_storage_ops: Vec::new(),
-                    cookie_writes: Vec::new(),
-                    history_ops: Vec::new(),
-                    fetch_requests: Vec::new(),
-                    scroll_request: None,
+                    ..crate::test_session_reply(RealmState::Fatal)
                 },
             }))
         } else if case == "legacy-worker" {
@@ -5437,15 +5706,7 @@ mod tests {
     fn lifecycle_events_are_gated_and_navigation_failure_has_no_load_success() {
         let mut app = fixture();
         let mut cdp = BrowserCdp::bind(0).unwrap();
-        let stream = TcpStream::connect(("127.0.0.1", cdp.server.port())).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_millis(150)))
-            .unwrap();
-        let (mut socket, _) = tungstenite::client(
-            format!("ws://127.0.0.1:{}/devtools/page/page-1", cdp.server.port()),
-            stream,
-        )
-        .unwrap();
+        let mut socket = test_socket(cdp.server.port(), "/devtools/page/page-1", 150);
         let client = cdp.server.page_client_ids()[0];
         let r = Route {
             client,

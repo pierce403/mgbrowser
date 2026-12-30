@@ -21,6 +21,8 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
+type PasteTarget = (TabId, mg_chassis::PasteDestination);
+
 pub struct Options {
     pub initial: String,
     pub has_initial_url: bool,
@@ -40,6 +42,7 @@ pub struct Options {
 const BG: u32 = 0xfafbf8;
 const STRIP: u32 = 34;
 const DIVIDER: u32 = 6;
+const TAB_LIMIT: &str = "Maximum 16 tabs reached. Close a tab first.";
 
 #[derive(Clone, Copy)]
 struct NativeWindow {
@@ -309,6 +312,43 @@ impl Desktop {
         self.dirty_all();
     }
 
+    fn clear_saved_data(
+        &mut self,
+        storage: Result<(), String>,
+        history: &crate::history::HistoryStore,
+        session_store: &crate::session_store::SessionStore,
+    ) -> String {
+        let mut failed = Vec::new();
+        if history
+            .apply_batch(&[mg_chassis::history::HistoryChange::ClearAll])
+            .is_err()
+        {
+            failed.push("history");
+        }
+        if storage.is_err() {
+            failed.push("local storage");
+        }
+        if session_store.clear().is_err() {
+            failed.push("session");
+        }
+        self.previous_session.clear();
+        self.closed_tabs.clear();
+        for (_, app) in self.space.tabs_mut() {
+            // The clear precedes the next input and poll. Discard older
+            // queued visits and the ClearAll we have just handled.
+            app.take_history_changes();
+            app.set_browsing_history(Vec::new());
+            app.set_downloads(Vec::new());
+            app.set_previous_session(Vec::new());
+            app.refresh_current_internal_page();
+        }
+        if failed.is_empty() {
+            "Cleared history, cookies, local storage, session and download list".into()
+        } else {
+            format!("Could not clear saved {}", failed.join(", "))
+        }
+    }
+
     fn cancel_input(&mut self) {
         for (_, app) in self.space.tabs_mut() {
             app.cancel_pointer_input();
@@ -329,6 +369,46 @@ impl Desktop {
         self.space.focus_pane(pane)
     }
 
+    fn queue_clipboard(
+        &mut self,
+        conn: &RustConnection,
+        clipboard: &mut platform::clipboard::X11Clipboard<PasteTarget>,
+    ) -> Result<(), Box<dyn Error>> {
+        let active = self.space.active_tab();
+        for (id, app) in self.space.tabs_mut() {
+            if let Some(update) = app.take_clipboard_update() {
+                clipboard.apply_update(conn, update)?;
+            }
+            if let Some(req) = app.take_paste_request()
+                && Some(id) == active
+                && let Some((_, text, and_go)) =
+                    clipboard.queue_paste(conn, (id, app.paste_destination()), req)?
+            {
+                app.complete_paste(&text, and_go);
+            }
+        }
+        Ok(())
+    }
+
+    fn accepts_paste(&mut self, (tab, destination): PasteTarget) -> bool {
+        self.space.active_tab() == Some(tab)
+            && self
+                .space
+                .get_mut(tab)
+                .is_some_and(|app| app.paste_destination() == destination)
+    }
+
+    fn deliver_paste(&mut self, result: Option<(PasteTarget, String, bool)>) {
+        if let Some((target, text, and_go)) = result
+            && self.accepts_paste(target)
+        {
+            self.space
+                .get_mut(target.0)
+                .unwrap()
+                .complete_paste(&text, and_go);
+        }
+    }
+
     fn cancel_drag(&mut self, conn: &RustConnection) -> Result<(), Box<dyn Error>> {
         if self.drag.take().is_some() {
             conn.ungrab_pointer(x11rb::CURRENT_TIME)?;
@@ -340,6 +420,14 @@ impl Desktop {
 
     fn sync_geometry(&mut self, conn: &RustConnection) -> Result<(), Box<dyn Error>> {
         let count = self.space.tabs().count();
+        if count < self.space.limits().tabs
+            && self
+                .notice
+                .as_ref()
+                .is_some_and(|(text, _)| text == TAB_LIMIT)
+        {
+            self.notice = None;
+        }
         for (_, app) in self.space.tabs_mut() {
             app.set_restart_tab_count(count);
         }
@@ -411,6 +499,7 @@ impl Desktop {
         conn: &RustConnection,
     ) -> Result<(), Box<dyn Error>> {
         self.fresh_tab_with_focus(pane, url, true, bookmarks, conn)
+            .map(|_| ())
     }
 
     fn fresh_tab_with_focus(
@@ -420,24 +509,29 @@ impl Desktop {
         activate: bool,
         bookmarks: &crate::bookmarks::BookmarkStore,
         conn: &RustConnection,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<bool, Box<dyn Error>> {
         if self.space.tabs().count() >= self.space.limits().tabs {
-            self.notify("Maximum16 tabs reached; close a tab first");
-            return Ok(());
+            self.notify(TAB_LIMIT);
+            return Ok(false);
         }
         let app = match self.tab_payload(bookmarks, false, false) {
             Ok(app) => app,
             Err(error) => {
                 self.notify(format!("Cannot create tab: {error}"));
-                return Ok(());
+                return Ok(false);
             }
         };
         self.cancel_drag(conn)?;
         match self.insert_tab_with_focus(pane, app, url, activate) {
-            Ok(_) => self.sync_geometry(conn)?,
-            Err(error) => self.notify(error.to_string()),
+            Ok(_) => {
+                self.sync_geometry(conn)?;
+                Ok(true)
+            }
+            Err(error) => {
+                self.notify(error.to_string());
+                Ok(false)
+            }
         }
-        Ok(())
     }
 
     fn fresh_window(
@@ -449,7 +543,7 @@ impl Desktop {
         screen_num: usize,
     ) -> Result<(), Box<dyn Error>> {
         if self.space.tabs().count() >= self.space.limits().tabs {
-            self.notify("Maximum16 tabs reached; close a tab first");
+            self.notify(TAB_LIMIT);
             return Ok(());
         }
         if self.space.windows().count() >= self.space.limits().windows {
@@ -497,12 +591,67 @@ impl Desktop {
         bookmarks: &crate::bookmarks::BookmarkStore,
         conn: &RustConnection,
     ) -> Result<(), Box<dyn Error>> {
-        if let Some(url) = self.closed_tabs.pop() {
-            self.fresh_tab(pane, Some(url), bookmarks, conn)
-        } else {
+        let Some(url) = self.closed_tabs.last().cloned() else {
             self.notify("No recently closed tabs");
-            Ok(())
+            return Ok(());
+        };
+        if self.fresh_tab_with_focus(pane, Some(url), true, bookmarks, conn)? {
+            self.closed_tabs.pop();
         }
+        Ok(())
+    }
+
+    fn session_tabs(&self) -> Vec<mg_chassis::SessionTab> {
+        self.space
+            .windows()
+            .flat_map(|(_, window)| window.panes())
+            .flat_map(|pane| pane.tabs())
+            .filter_map(|&tab| {
+                let page = self.space.get(tab)?;
+                // Keep the displayed page until a new document commits.
+                crate::session_store::sanitize_session_tab(page.page_url(), &page.visible_title())
+            })
+            .take(crate::session_store::MAX_SESSION_TABS)
+            .collect()
+    }
+
+    // Only a tab that actually starts reopening consumes a saved entry.
+    // Leave the suffix available in every window if we hit a tab limit.
+    fn restore_session(
+        &mut self,
+        tab: TabId,
+        mut open: impl FnMut(&mut Self, String, bool) -> Result<bool, Box<dyn Error>>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut opened = 0;
+        while let Some(saved) = self.previous_session.get(opened) {
+            let url = saved.url.clone();
+            let page = self.space.get_mut(tab).unwrap();
+            if opened == 0
+                && !page.is_loading()
+                && matches!(page.page_url(), "chrome://newtab" | "about:blank")
+            {
+                page.navigate(url, None, true);
+                if !page.is_loading() {
+                    break;
+                }
+            } else if !open(self, url, opened == 0)? {
+                break;
+            }
+            opened += 1;
+        }
+        self.previous_session.drain(..opened);
+        for (_, page) in self.space.tabs_mut() {
+            page.set_previous_session(self.previous_session.clone());
+        }
+        if self.previous_session.is_empty() {
+            self.notify(format!(
+                "Restored {opened} tab{} from previous session",
+                if opened == 1 { "" } else { "s" }
+            ));
+        } else if self.space.tabs().count() == self.space.limits().tabs {
+            self.notify("Close a tab and choose Restore session again.");
+        }
+        Ok(())
     }
 
     fn toggle_fullscreen(
@@ -536,39 +685,35 @@ impl Desktop {
         blank: bool,
         debugging: bool,
     ) -> Result<App, String> {
-        let fonts = platform::load_fonts().map_err(|error| error.to_string())?;
+        let fonts = self.fonts.for_new_page();
         let active = self
             .space
             .active_tab()
             .and_then(|tab| self.space.get(tab))
             .ok_or("No active native tab")?;
-        let scripts = std::sync::Arc::new(if self.interactive_scripts {
-            platform::LinuxScripts::interactive()
-        } else {
-            platform::LinuxScripts::default()
-        });
-        let mut app = if blank {
-            App::new_blank_with_session(fonts, scripts, self.session.clone())
-        } else {
-            App::new_with_session(fonts, scripts, self.session.clone())
-        };
-        app.set_build_info(env!("CARGO_PKG_VERSION"), crate::COMPILED, crate::REVISION);
+        let mut app = tab_with_session(fonts, &self.session, self.interactive_scripts, blank);
         app.set_theme_preference(active.theme_preference());
         app.set_scale_preference(active.scale_preference());
         app.set_search_engine(active.search_engine());
         app.set_bookmarks_bar(active.bookmarks_bar());
         app.set_browsing_history(active.browsing_history().to_vec());
-        app.set_downloads(active.downloads().to_vec());
+        // Only the originating tab owns the active fetch. It might close
+        // before the next result, so never copy its in-progress placeholder.
+        app.set_downloads(
+            active
+                .downloads()
+                .iter()
+                .filter(|row| row.state != mg_chassis::downloads::DownloadState::InProgress)
+                .cloned()
+                .collect(),
+        );
         app.set_previous_session(self.previous_session.clone());
         app.set_system_theme(self.system_theme);
         app.set_system_scale(self.system_scale);
         app.set_scripts_enabled(self.scripts);
         app.set_debugging(debugging);
         app.set_host_clipboard_enabled(true);
-        match bookmarks.load() {
-            Ok(entries) => app.set_bookmarks(entries),
-            Err(error) => app.set_bookmark_status(error),
-        }
+        load_bookmarks(&mut app, bookmarks);
         Ok(app)
     }
 
@@ -1641,8 +1786,14 @@ fn scaled_dimension(logical: u32, percent: u16) -> u32 {
 }
 
 fn logical_coordinate(physical: i16, percent: u16) -> i32 {
-    // Floor, rather than truncate, so a negative coordinate stays outside.
-    (i32::from(physical) * 100).div_euclid(i32::from(percent.clamp(75, 300)))
+    let percent = percent.clamp(75, 300);
+    if physical < 0 {
+        return (i32::from(physical) * 100).div_euclid(i32::from(percent));
+    }
+    // Canvas rounds each edge. Find the last logical edge whose scaled
+    // position is strictly below the physical pixel's center.
+    let scale = f64::from(f32::from(percent) / 100.);
+    ((f64::from(physical) + 0.5) / scale).ceil() as i32 - 1
 }
 
 fn set_size_hints<C: Connection>(
@@ -1684,62 +1835,23 @@ fn save_cdp_or_user_download(
 ) -> Result<PathBuf, String> {
     let seq = NEXT_DOWNLOAD_GUID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let guid = format!("{:08x}-0000-4000-8000-{seq:012x}", std::process::id());
-    if let Some(protocol) = cdp
-        && let Some(cfg) = protocol.download_behavior()
-    {
-        match cfg.behavior.as_str() {
-            "deny" => {
-                protocol.emit_download_events(
-                    frame_id,
-                    &guid,
-                    &pending.url,
-                    &pending.suggested_filename,
-                    "canceled",
-                    pending.body.len(),
-                );
-                return Err("Download denied by Browser.setDownloadBehavior".into());
-            }
-            "allowAndName" => {
-                let dir = cfg
-                    .download_path
-                    .as_deref()
-                    .map(std::path::Path::new)
-                    .or_else(|| downloads.directory())
-                    .ok_or("No downloadPath configured for allowAndName")?;
-                let res =
-                    crate::downloads::DownloadStore::save_exact_named(dir, &guid, &pending.body);
-                let state = if res.is_ok() { "completed" } else { "canceled" };
-                protocol.emit_download_events(
-                    frame_id,
-                    &guid,
-                    &pending.url,
-                    &pending.suggested_filename,
-                    state,
-                    pending.body.len(),
-                );
-                return res;
-            }
-            "allow" => {
-                let store = cfg
-                    .download_path
-                    .as_deref()
-                    .map(|p| crate::downloads::DownloadStore::from_dir(Some(PathBuf::from(p))));
-                let res = store.as_ref().unwrap_or(downloads).save(pending);
-                let state = if res.is_ok() { "completed" } else { "canceled" };
-                protocol.emit_download_events(
-                    frame_id,
-                    &guid,
-                    &pending.url,
-                    &pending.suggested_filename,
-                    state,
-                    pending.body.len(),
-                );
-                return res;
-            }
-            _ => {}
+    use crate::downloads::DownloadStore;
+    let policy = cdp.and_then(BrowserCdp::download_behavior);
+    let path = policy.and_then(|cfg| cfg.download_path.as_deref());
+    // Route every outcome through the same terminal event, including
+    // failure to resolve a directory before any write is attempted.
+    let res = match (policy.map(|cfg| cfg.behavior.as_str()), path) {
+        (Some("deny"), _) => Err("Download denied by Browser.setDownloadBehavior".into()),
+        (Some("allowAndName"), path) => path
+            .map(std::path::Path::new)
+            .or_else(|| downloads.directory())
+            .ok_or_else(|| "No downloadPath configured for allowAndName".to_owned())
+            .and_then(|dir| DownloadStore::save_exact_named(dir, &guid, &pending.body)),
+        (Some("allow"), Some(path)) => {
+            DownloadStore::from_dir(Some(PathBuf::from(path))).save(pending)
         }
-    }
-    let res = downloads.save(pending);
+        _ => downloads.save(pending),
+    };
     if let Some(protocol) = cdp {
         let state = if res.is_ok() { "completed" } else { "canceled" };
         protocol.emit_download_events(
@@ -1754,60 +1866,103 @@ fn save_cdp_or_user_download(
     res
 }
 
-struct HeadlessRuntime {
-    initial: String,
-    has_initial_url: bool,
-    restore_tabs: Vec<String>,
-    scripts: bool,
-    interactive_scripts: bool,
-    cdp: Option<BrowserCdp>,
-    remote_debugging_pipe: bool,
-    no_startup_window: bool,
-    session: mg_chassis::net::Session,
-    bookmarks: crate::bookmarks::BookmarkStore,
-    history: crate::history::HistoryStore,
-    downloads: crate::downloads::DownloadStore,
-}
-
-fn new_headless_page(
+fn tab_with_session(
+    fonts: Fonts,
     session: &mg_chassis::net::Session,
-    bookmarks: &crate::bookmarks::BookmarkStore,
-    scripts: bool,
     interactive_scripts: bool,
-    debugging: bool,
     blank: bool,
-) -> Result<App, String> {
-    let fonts = platform::load_fonts().map_err(|error| error.to_string())?;
-    let runtime = std::sync::Arc::new(if interactive_scripts {
+) -> App {
+    let scripts = std::sync::Arc::new(if interactive_scripts {
         platform::LinuxScripts::interactive()
     } else {
         platform::LinuxScripts::default()
     });
-    let mut page = if blank {
-        App::new_blank_with_session(fonts, runtime, session.clone())
+    let mut app = if blank {
+        App::new_blank_with_session(fonts, scripts, session.clone())
     } else {
-        App::new_with_session(fonts, runtime, session.clone())
+        App::new_with_session(fonts, scripts, session.clone())
     };
-    page.set_build_info(env!("CARGO_PKG_VERSION"), crate::COMPILED, crate::REVISION);
-    page.set_chrome(false);
-    page.resize_surface(1280, 720);
-    page.set_scripts_enabled(scripts);
-    page.set_debugging(debugging);
+    app.set_build_info(env!("CARGO_PKG_VERSION"), crate::COMPILED, crate::REVISION);
+
+    app
+}
+
+fn load_bookmarks(app: &mut App, bookmarks: &crate::bookmarks::BookmarkStore) {
     match bookmarks.load() {
-        Ok(entries) => page.set_bookmarks(entries),
-        Err(error) => page.set_bookmark_status(error),
+        Ok(entries) => app.set_bookmarks(entries),
+        Err(error) => app.set_bookmark_status(error),
     }
-    Ok(page)
+}
+
+fn load_preferences(
+    app: &mut App,
+    history: &crate::history::HistoryStore,
+    settings: &Settings,
+    previous_session: &[mg_chassis::SessionTab],
+) {
+    app.set_previous_session(previous_session.to_vec());
+    if let Ok(entries) = history.load() {
+        app.set_browsing_history(entries);
+    }
+    match settings.load() {
+        Ok(preferences) => {
+            app.set_theme_preference(preferences.theme);
+            app.set_scale_preference(preferences.scale);
+            app.set_search_engine(preferences.search_engine);
+            app.set_bookmarks_bar(preferences.bookmarks_bar);
+        }
+        Err(error) => {
+            eprintln!("SETTINGS: {error}");
+            app.set_settings_status(error);
+        }
+    }
+}
+
+struct HeadlessRuntime {
+    initial: String,
+    has_initial_url: bool,
+    restore_tabs: Vec<String>,
+    cdp: Option<BrowserCdp>,
+    remote_debugging_pipe: bool,
+    no_startup_window: bool,
+    downloads: crate::downloads::DownloadStore,
+    tabs: HeadlessTabs,
+}
+
+struct HeadlessTabs {
+    fonts: Fonts,
+    session: mg_chassis::net::Session,
+    bookmarks: crate::bookmarks::BookmarkStore,
+    history: crate::history::HistoryStore,
+    selected: Option<(Settings, Vec<mg_chassis::SessionTab>)>,
+    scripts: bool,
+    interactive_scripts: bool,
+    debugging: bool,
+}
+
+impl HeadlessTabs {
+    fn open(&self, blank: bool) -> App {
+        let fonts = self.fonts.for_new_page();
+        let mut page = tab_with_session(fonts, &self.session, self.interactive_scripts, blank);
+        page.set_chrome(false);
+        page.resize_surface(1280, 720);
+        page.set_scripts_enabled(self.scripts);
+        page.set_debugging(self.debugging);
+        load_bookmarks(&mut page, &self.bookmarks);
+        if let Some((settings, previous_session)) = &self.selected {
+            load_preferences(&mut page, &self.history, settings, previous_session);
+        }
+        page
+    }
 }
 
 fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box<dyn Error>> {
     let mut pages: BTreeMap<u64, App> = BTreeMap::new();
     let mut next_id: u64 = 1;
-    let debugging = rt.cdp.is_some();
     if !rt.no_startup_window || rt.has_initial_url {
         initial_app.set_chrome(false);
         initial_app.resize_surface(1280, 720);
-        initial_app.set_debugging(debugging);
+        initial_app.set_debugging(rt.tabs.debugging);
         initial_app.navigate(rt.initial.clone(), None, true);
         let id = next_id;
         next_id += 1;
@@ -1817,14 +1972,7 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
         if pages.len() >= Limits::default().tabs {
             break;
         }
-        let mut page = new_headless_page(
-            &rt.session,
-            &rt.bookmarks,
-            rt.scripts,
-            rt.interactive_scripts,
-            debugging,
-            false,
-        )?;
+        let mut page = rt.tabs.open(false);
         page.navigate(url, None, true);
         let id = next_id;
         next_id += 1;
@@ -1839,15 +1987,8 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
             let new_tab = pages.get_mut(&id).and_then(App::take_new_tab_request_full);
             if let Some(req) = new_tab
                 && pages.len() < Limits::default().tabs
-                && let Ok(mut page) = new_headless_page(
-                    &rt.session,
-                    &rt.bookmarks,
-                    rt.scripts,
-                    rt.interactive_scripts,
-                    debugging,
-                    false,
-                )
             {
+                let mut page = rt.tabs.open(false);
                 page.navigate(req.url, None, true);
                 let new_id = next_id;
                 next_id += 1;
@@ -1858,7 +1999,7 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
                 .map(App::take_history_changes)
                 .unwrap_or_default();
             if !hist_changes.is_empty()
-                && let Ok(updated) = rt.history.apply_batch(&hist_changes)
+                && let Ok(updated) = rt.tabs.history.apply_batch(&hist_changes)
             {
                 for page in pages.values_mut() {
                     page.set_browsing_history(updated.clone());
@@ -1903,27 +2044,16 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
                         if pages.len() >= Limits::default().tabs {
                             Err("Maximum16 tabs reached".into())
                         } else {
-                            match new_headless_page(
-                                &rt.session,
-                                &rt.bookmarks,
-                                rt.scripts,
-                                rt.interactive_scripts,
-                                true,
-                                true,
-                            ) {
-                                Ok(mut page) => {
-                                    let id = next_id;
-                                    next_id += 1;
-                                    if !url.is_empty() && url != "about:blank" {
-                                        page.navigate(url.clone(), None, true);
-                                    }
-                                    let name = format!("page-{id}");
-                                    eprintln!("TAB opened={id} pane=1");
-                                    pages.insert(id, page);
-                                    Ok(TargetOutcome::Created(name))
-                                }
-                                Err(err) => Err(err),
+                            let mut page = rt.tabs.open(true);
+                            let id = next_id;
+                            next_id += 1;
+                            if !url.is_empty() && url != "about:blank" {
+                                page.navigate(url.clone(), None, true);
                             }
+                            let name = format!("page-{id}");
+                            eprintln!("TAB opened={id} pane=1");
+                            pages.insert(id, page);
+                            Ok(TargetOutcome::Created(name))
                         }
                     }
                     TargetAction::Close { target } => {
@@ -1978,7 +2108,20 @@ fn run_headless(mut initial_app: App, mut rt: HeadlessRuntime) -> Result<(), Box
     }
 }
 
-pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
+pub fn run(app: App, options: Options) -> Result<(), Box<dyn Error>> {
+    run_with_data_dir(app, options, None)
+}
+
+/// Use the same explicit profile for desktop stores, headless tabs and relaunch.
+pub fn run_with_data_dir(
+    mut app: App,
+    options: Options,
+    data_dir: Option<&std::path::Path>,
+) -> Result<(), Box<dyn Error>> {
+    use crate::{bookmarks::BookmarkStore, history::HistoryStore, session_store::SessionStore};
+    if data_dir.is_some_and(|dir| !dir.is_absolute()) {
+        return Err("Expected an absolute user data directory".into());
+    }
     let Options {
         initial,
         has_initial_url,
@@ -1994,31 +2137,14 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
         no_startup_window,
         session,
     } = options;
-    let settings = Settings::user();
-    let bookmarks = crate::bookmarks::BookmarkStore::user();
-    let history = crate::history::HistoryStore::user();
+    let file = |name: &str| data_dir.map(|dir| dir.join(name));
+    let settings = file("settings.json").map_or_else(Settings::user, Settings::at_path);
+    let bookmarks = file("bookmarks.json").map_or_else(BookmarkStore::user, BookmarkStore::at_path);
+    let history = file("history.json").map_or_else(HistoryStore::user, HistoryStore::at_path);
+    let session_store = file("session.json").map_or_else(SessionStore::user, SessionStore::at_path);
     let downloads = crate::downloads::DownloadStore::user();
-    let session_store = crate::session_store::SessionStore::user();
-    app.set_previous_session(previous_session.clone());
-    match bookmarks.load() {
-        Ok(entries) => app.set_bookmarks(entries),
-        Err(error) => app.set_bookmark_status(error),
-    }
-    if let Ok(entries) = history.load() {
-        app.set_browsing_history(entries);
-    }
-    match settings.load() {
-        Ok(preferences) => {
-            app.set_theme_preference(preferences.theme);
-            app.set_scale_preference(preferences.scale);
-            app.set_search_engine(preferences.search_engine);
-            app.set_bookmarks_bar(preferences.bookmarks_bar);
-        }
-        Err(error) => {
-            eprintln!("SETTINGS: {error}");
-            app.set_settings_status(error);
-        }
-    }
+    load_bookmarks(&mut app, &bookmarks);
+    load_preferences(&mut app, &history, &settings, &previous_session);
     let (update_tx, update_rx) = std::sync::mpsc::channel();
     let mut update_running = false;
     let mut restart_ready = false;
@@ -2042,6 +2168,7 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
         protocol.set_allow_zero_targets(true);
     }
     app.set_debugging(cdp.is_some());
+    let fonts = app.fonts_for_new_page();
     if headless {
         return run_headless(
             app,
@@ -2049,14 +2176,19 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                 initial,
                 has_initial_url,
                 restore_tabs,
-                scripts: restart_scripts,
-                interactive_scripts,
+                tabs: HeadlessTabs {
+                    fonts,
+                    session,
+                    bookmarks,
+                    history,
+                    selected: data_dir.map(|_| (settings, previous_session)),
+                    scripts: restart_scripts,
+                    interactive_scripts,
+                    debugging: cdp.is_some(),
+                },
                 cdp,
                 remote_debugging_pipe,
                 no_startup_window,
-                session,
-                bookmarks,
-                history,
                 downloads,
             },
         );
@@ -2065,7 +2197,8 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
         format!("Cannot open X11 display: {error}. Run inside an X11 or XWayland desktop with DISPLAY set.")
     })?;
     let screen = &conn.setup().roots[screen_num];
-    let mut x11_clipboard = platform::clipboard::X11Clipboard::<TabId>::new(&conn, screen.root)?;
+    let mut x11_clipboard =
+        platform::clipboard::X11Clipboard::<PasteTarget>::new(&conn, screen.root)?;
     app.set_host_clipboard_enabled(true);
     let system_scale = platform::scaling::read_scale(&conn, screen_num).unwrap_or(100);
     app.set_system_scale(system_scale);
@@ -2181,9 +2314,12 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
     conn.map_window(window)?;
     conn.flush()?;
     let first = conn.setup().min_keycode;
-    let mapping = conn
-        .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)?
-        .reply()?;
+    let read_mapping = || -> Result<_, Box<dyn Error>> {
+        Ok(conn
+            .get_keyboard_mapping(first, conn.setup().max_keycode - first + 1)?
+            .reply()?)
+    };
+    let mut mapping = Some(read_mapping()?);
     eprintln!("WINDOW id={window} pid={}", std::process::id());
     if !no_startup_window || has_initial_url {
         app.navigate(initial, None, true);
@@ -2218,7 +2354,7 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
         initial_tab: opened.tab,
         strip: false,
         drag: None,
-        fonts: platform::load_fonts()?,
+        fonts,
         system_theme: ColorScheme::Light,
         system_scale,
         scripts: restart_scripts,
@@ -2241,10 +2377,37 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
     .to_string();
     let mut update_progress = None;
     let mut last_tabs = Vec::new();
-    let mut last_saved_session: Vec<mg_chassis::SessionTab> = Vec::new();
-    let mut session_cleared_for_current = false;
+    let mut last_seen_session: Vec<mg_chassis::SessionTab> = Vec::new();
     loop {
-        while let Some(event) = conn.poll_for_event()? {
+        let clear_notice = loop {
+            // Complete a clear before a queued close can drop its initiating tab.
+            if desktop
+                .space
+                .tabs()
+                .any(|(_, app)| app.download_clear_requested())
+            {
+                for (_, app) in desktop.space.tabs_mut() {
+                    app.clear_finished_downloads();
+                }
+            }
+            let clear = desktop
+                .space
+                .tabs_mut()
+                .find_map(|(_, app)| app.take_clear_browsing_data_result());
+            if let Some(storage) = clear {
+                break Some(desktop.clear_saved_data(storage, &history, &session_store));
+            }
+            // Recheck between events, even if the same tab gains focus again.
+            if x11_clipboard
+                .paste_target()
+                .is_some_and(|target| !desktop.accepts_paste(target))
+            {
+                x11_clipboard.cancel_paste(&conn)?;
+            }
+            let Some(event) = conn.poll_for_event()? else {
+                break None;
+            };
+            let mut clipboard_input = false;
             match event {
                 Event::Expose(e) => {
                     if let Some(id) = desktop.window_id(e.window) {
@@ -2267,12 +2430,14 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                 Event::ButtonPress(e) => {
                     x11_clipboard.note_timestamp(e.time);
                     if let Some(id) = desktop.window_id(e.event) {
+                        clipboard_input = true;
                         desktop.press(id, e, &conn, &bookmarks)?;
                     }
                 }
                 Event::ButtonRelease(e) => {
                     x11_clipboard.note_timestamp(e.time);
                     if let Some(id) = desktop.window_id(e.event) {
+                        clipboard_input = true;
                         desktop.release(id, e, &conn, &atoms, screen_num)?;
                     }
                 }
@@ -2283,19 +2448,21 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                 Event::LeaveNotify(e) if e.mode == NotifyMode::NORMAL && desktop.drag.is_none() => {
                     desktop.clear_hover();
                 }
+                Event::MappingNotify(e) if e.request == Mapping::KEYBOARD => mapping = None,
                 Event::KeyPress(e) => {
                     x11_clipboard.note_timestamp(e.time);
                     if let Some(id) = desktop.window_id(e.event) {
                         let shift = e.state.contains(KeyButMask::SHIFT);
                         let ctrl = e.state.contains(KeyButMask::CONTROL);
                         let alt = e.state.contains(KeyButMask::MOD1);
-                        let base = e.detail.saturating_sub(first) as usize
-                            * mapping.keysyms_per_keycode as usize;
-                        let mut sym = *mapping.keysyms.get(base + usize::from(shift)).unwrap_or(&0);
-                        if sym == 0 {
-                            sym = *mapping.keysyms.get(base).unwrap_or(&0);
-                        }
-                        if let Some(key) = platform::translate_keysym(sym) {
+                        // Coalesce changes until the next key for a browser window.
+                        let map = match &mapping {
+                            Some(map) => map,
+                            None => mapping.insert(read_mapping()?),
+                        };
+                        if let Some(key) = platform::translate_keycode(map, first, e.detail, shift)
+                        {
+                            clipboard_input = true;
                             desktop.key(
                                 id, key, ctrl, shift, alt, &conn, &bookmarks, &atoms, screen_num,
                             )?;
@@ -2309,20 +2476,10 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                     x11_clipboard.handle_selection_clear(e);
                 }
                 Event::SelectionNotify(e) => {
-                    if let Some((tab, text, and_go)) =
-                        x11_clipboard.handle_selection_notify(&conn, e)?
-                        && let Some(app) = desktop.space.get_mut(tab)
-                    {
-                        app.complete_paste(&text, and_go);
-                    }
+                    desktop.deliver_paste(x11_clipboard.handle_selection_notify(&conn, e)?);
                 }
                 Event::PropertyNotify(e) => {
-                    if let Some((tab, text, and_go)) =
-                        x11_clipboard.handle_property_notify(&conn, e)?
-                        && let Some(app) = desktop.space.get_mut(tab)
-                    {
-                        app.complete_paste(&text, and_go);
-                    }
+                    desktop.deliver_paste(x11_clipboard.handle_property_notify(&conn, e)?);
                 }
                 Event::ClientMessage(e) if e.data.as_data32()[0] == close => {
                     if let Some(id) = desktop.window_id(e.window) {
@@ -2341,27 +2498,19 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                 }
                 _ => {}
             }
+            if clipboard_input {
+                desktop.queue_clipboard(&conn, &mut x11_clipboard)?;
+            }
             if desktop.space.is_empty() {
                 return Ok(());
             }
-        }
+        };
         for (_, app) in desktop.space.tabs_mut() {
             app.poll();
         }
-        x11_clipboard.expire_stale(Instant::now());
-        let clip_tabs = desktop.space.tabs().map(|(id, _)| id).collect::<Vec<_>>();
-        for id in clip_tabs {
-            if let Some(update) = desktop.space.get_mut(id).unwrap().take_clipboard_update() {
-                x11_clipboard.apply_update(&conn, update)?;
-            }
-            if let Some(req) = desktop.space.get_mut(id).unwrap().take_paste_request()
-                && let Some((target_tab, text, and_go)) =
-                    x11_clipboard.request_paste(&conn, id, req)?
-                && let Some(app) = desktop.space.get_mut(target_tab)
-            {
-                app.complete_paste(&text, and_go);
-            }
-        }
+        x11_clipboard.expire_stale(&conn, Instant::now())?;
+        desktop.queue_clipboard(&conn, &mut x11_clipboard)?;
+        desktop.deliver_paste(x11_clipboard.start_queued_paste(&conn)?);
         let ids = desktop.space.tabs().map(|(id, _)| id).collect::<Vec<_>>();
         for id in ids {
             if let Some(req) = desktop
@@ -2387,68 +2536,9 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                 && !desktop.previous_session.is_empty()
                 && let Some(location) = desktop.space.location(id)
             {
-                let saved = std::mem::take(&mut desktop.previous_session);
-                for (_, app) in desktop.space.tabs_mut() {
-                    app.set_previous_session(Vec::new());
-                }
-                let replace_current = desktop
-                    .space
-                    .get(id)
-                    .is_some_and(|a| matches!(a.page_url(), "chrome://newtab" | "about:blank"));
-                let mut opened_count = 0usize;
-                let mut iter = saved.into_iter();
-                if replace_current
-                    && let Some(first) = iter.next()
-                    && let Some(app) = desktop.space.get_mut(id)
-                {
-                    app.navigate(first.url, None, true);
-                    opened_count += 1;
-                }
-                for (idx, item) in iter.enumerate() {
-                    if desktop.space.tabs().count() >= Limits::default().tabs {
-                        break;
-                    }
-                    let focus_this = !replace_current && idx == 0;
-                    if desktop
-                        .fresh_tab_with_focus(
-                            location.pane,
-                            Some(item.url),
-                            focus_this,
-                            &bookmarks,
-                            &conn,
-                        )
-                        .is_ok()
-                    {
-                        opened_count += 1;
-                    }
-                }
-                if opened_count > 0 {
-                    session_cleared_for_current = false;
-                    desktop.notify(format!(
-                        "Restored {opened_count} tab{} from previous session",
-                        if opened_count == 1 { "" } else { "s" }
-                    ));
-                }
-            }
-            if desktop
-                .space
-                .get_mut(id)
-                .unwrap()
-                .take_clear_browsing_data()
-            {
-                let _ = history.apply_batch(&[mg_chassis::history::HistoryChange::ClearAll]);
-                let _ = session_store.clear();
-                desktop.previous_session.clear();
-                session_cleared_for_current = true;
-                for (_, app) in desktop.space.tabs_mut() {
-                    app.set_browsing_history(Vec::new());
-                    app.set_downloads(Vec::new());
-                    app.set_previous_session(Vec::new());
-                    app.refresh_current_internal_page();
-                }
-                desktop.notify(
-                    "Cleared browsing history, cookies, local storage, session, cache, and download list",
-                );
+                desktop.restore_session(id, |host, url, focus| {
+                    host.fresh_tab_with_focus(location.pane, Some(url), focus, &bookmarks, &conn)
+                })?;
             }
             let hist_changes = desktop.space.get_mut(id).unwrap().take_history_changes();
             if !hist_changes.is_empty() {
@@ -2470,49 +2560,29 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
             let pending_downloads = desktop.space.get_mut(id).unwrap().take_pending_downloads();
             let frame_id = target_name(desktop.initial_tab, id);
             for pending in pending_downloads {
-                match save_cdp_or_user_download(&pending, &downloads, cdp.as_ref(), &frame_id) {
-                    Ok(saved_path) => {
-                        let name = saved_path
+                let result =
+                    save_cdp_or_user_download(&pending, &downloads, cdp.as_ref(), &frame_id);
+                let message = match &result {
+                    Ok(path) => {
+                        let name = path
                             .file_name()
                             .and_then(|n| n.to_str())
-                            .unwrap_or(&pending.suggested_filename)
-                            .to_string();
-                        if let Some(app) = desktop.space.get_mut(id) {
-                            app.complete_download(pending.id, Ok(saved_path.display().to_string()));
-                        }
-                        let list = desktop
-                            .space
-                            .get(id)
-                            .map(|a| a.downloads().to_vec())
-                            .unwrap_or_default();
-                        for (tid, app) in desktop.space.tabs_mut() {
-                            if tid != id {
-                                app.set_downloads(list.clone());
-                            }
-                            if app.page_url() == "chrome://downloads" {
-                                app.refresh_current_internal_page();
-                            }
-                        }
-                        desktop.notify(format!("Saved download: {name}"));
+                            .unwrap_or(&pending.suggested_filename);
+                        format!("Saved download: {name}")
                     }
-                    Err(error) => {
-                        if let Some(app) = desktop.space.get_mut(id) {
-                            app.complete_download(pending.id, Err(error.clone()));
-                        }
-                        let list = desktop
-                            .space
-                            .get(id)
-                            .map(|a| a.downloads().to_vec())
-                            .unwrap_or_default();
-                        for (tid, app) in desktop.space.tabs_mut() {
-                            if tid != id {
-                                app.set_downloads(list.clone());
-                            }
-                            if app.page_url() == "chrome://downloads" {
-                                app.refresh_current_internal_page();
-                            }
-                        }
-                        desktop.notify(format!("Download failed: {error}"));
+                    Err(error) => format!("Download failed: {error}"),
+                };
+                let app = desktop.space.get_mut(id).unwrap();
+                app.complete_download(pending.id, result.map(|path| path.display().to_string()));
+                desktop.notify(message);
+            }
+            if let Some(message) = desktop.space.get_mut(id).unwrap().take_download_warning() {
+                desktop.notify(message);
+            }
+            for done in desktop.space.get_mut(id).unwrap().take_download_results() {
+                for (tid, other) in desktop.space.tabs_mut() {
+                    if tid != id {
+                        other.merge_download(done.clone());
                     }
                 }
             }
@@ -2554,27 +2624,16 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                 }
             }
         }
-        let current_session: Vec<mg_chassis::SessionTab> = desktop
-            .space
-            .windows()
-            .flat_map(|(_, window)| window.panes())
-            .flat_map(|pane| pane.tabs())
-            .filter_map(|&tab| {
-                let a = desktop.space.get(tab)?;
-                if a.is_loading() {
-                    return None;
-                }
-                crate::session_store::sanitize_session_tab(a.page_url(), &a.visible_title())
-            })
-            .take(crate::session_store::MAX_SESSION_TABS)
-            .collect();
-        if current_session != last_saved_session {
-            if session_cleared_for_current {
-                last_saved_session = current_session;
-                session_cleared_for_current = false;
+        let current_session = desktop.session_tabs();
+        if current_session != last_seen_session {
+            if clear_notice.is_some() {
+                last_seen_session = current_session;
             } else if !current_session.is_empty() {
-                let _ = session_store.save(&current_session);
-                last_saved_session = current_session;
+                if let Err(error) = session_store.save(&current_session) {
+                    eprintln!("SESSION: {error}");
+                    desktop.notify("Could not save open tabs");
+                }
+                last_seen_session = current_session;
             }
         }
         while let Ok(theme) = system_themes.try_recv() {
@@ -2737,14 +2796,16 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
                 .flat_map(|pane| pane.tabs())
                 .map(|&tab| {
                     let url = desktop.space.get(tab).unwrap().page_url();
-                    if url.starts_with("http://") || url.starts_with("https://") {
-                        url.to_string()
-                    } else {
-                        "https://example.com/".into()
-                    }
+                    crate::restart::committed_url(url).to_owned()
                 })
                 .collect::<Vec<_>>();
-            match crate::restart::launch_tabs(&executable, &urls, restart_scripts, auto_update) {
+            match crate::restart::launch_in_profile(
+                &executable,
+                &urls,
+                restart_scripts,
+                auto_update,
+                data_dir,
+            ) {
                 Ok(child) => {
                     eprintln!("RESTART: launched pid={}", child.id());
                     return Ok(());
@@ -2768,6 +2829,10 @@ pub fn run(mut app: App, options: Options) -> Result<(), Box<dyn Error>> {
             {
                 return Ok(());
             }
+            desktop.queue_clipboard(&conn, &mut x11_clipboard)?;
+        }
+        if let Some(message) = clear_notice {
+            desktop.notify(message);
         }
         desktop.paint(&conn, depth)?;
         let journey_result = desktop
@@ -2854,8 +2919,7 @@ mod display_coordinate_tests {
         assert_eq!(space.tabs().count(), 1);
     }
 
-    #[test]
-    fn native_focus_transfer_cancels_old_press_but_same_window_focus_preserves_it() {
+    fn two_windows() -> (Desktop, crate::workspace::Opened, crate::workspace::Opened) {
         let app = || {
             App::new(
                 platform::load_fonts().unwrap(),
@@ -2866,7 +2930,7 @@ mod display_coordinate_tests {
         let first = space.open_window(app()).map_err(|r| r.error).unwrap();
         let second = space.open_window(app()).map_err(|r| r.error).unwrap();
         space.focus_pane(first.pane).unwrap();
-        let mut desktop = Desktop {
+        let desktop = Desktop {
             space,
             root: 0,
             native: BTreeMap::new(),
@@ -2885,6 +2949,121 @@ mod display_coordinate_tests {
             previous_session: Vec::new(),
             tab_menu: None,
         };
+        (desktop, first, second)
+    }
+
+    #[test]
+    fn clearing_with_unavailable_history_still_forgets_recently_closed_tabs() {
+        let (mut desktop, _, _) = two_windows();
+        desktop.record_closed_url("https://example.test/closed");
+        desktop.record_closed_url("chrome://history");
+        assert_eq!(desktop.closed_tabs.len(), 2);
+        let result = desktop.clear_saved_data(
+            Ok(()),
+            &crate::history::HistoryStore::at_path(PathBuf::new()),
+            &crate::session_store::SessionStore::at_path(PathBuf::new()),
+        );
+        assert_eq!(result, "Could not clear saved history");
+        assert!(desktop.closed_tabs.is_empty());
+        assert_eq!(desktop.space.tabs().count(), 2);
+    }
+
+    #[test]
+    fn pending_navigation_keeps_the_displayed_page_in_the_session() {
+        use std::io::{BufRead, BufReader, ErrorKind, Write};
+
+        let (mut desktop, first, _) = two_windows();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", server.local_addr().unwrap());
+        let url = format!("{origin}/shown");
+        let page = desktop.space.get_mut(first.tab).unwrap();
+        page.navigate(url.clone(), None, true);
+        let timeout = Duration::from_secs(5);
+        let deadline = Instant::now() + timeout;
+        let mut socket = loop {
+            match server.accept() {
+                Ok((socket, _)) => break socket,
+                Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(e) => panic!("session fixture: {e}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket.set_read_timeout(Some(timeout)).unwrap();
+        socket.set_write_timeout(Some(timeout)).unwrap();
+        let mut lines = BufReader::new(&socket).lines();
+        assert!(lines.next().unwrap().unwrap().starts_with("GET /shown "));
+        assert!(lines.any(|line| line.unwrap().is_empty()));
+        let body = "<title>Shown</title>";
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        drop(socket);
+        while page.is_loading() {
+            assert!(Instant::now() < deadline, "{}", page.status());
+            page.poll();
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(page.last_load_succeeded());
+        let shown = [mg_chassis::SessionTab {
+            url,
+            title: "HTTP: Not secure | Shown".into(),
+        }];
+        assert_eq!(desktop.session_tabs(), shown);
+
+        // Keep the second response pending and the other window on New Tab.
+        let page = desktop.space.get_mut(first.tab).unwrap();
+        page.navigate(format!("{origin}/next"), None, true);
+        assert!(page.is_loading());
+        assert_eq!(desktop.session_tabs(), shown);
+        let page = desktop.space.get_mut(first.tab).unwrap();
+        page.handle_key(mg_chassis::Key::Escape, false, false, false);
+        assert!(!page.is_loading());
+        assert_eq!(desktop.session_tabs(), shown);
+    }
+
+    #[test]
+    fn restore_retries_only_the_unopened_tabs_in_another_window() {
+        let (mut desktop, first, second) = two_windows();
+        for (_, page) in desktop.space.tabs_mut() {
+            page.navigate("chrome://history".into(), None, true);
+        }
+        let saved = ["a", "b", "c"].map(|label| mg_chassis::SessionTab {
+            url: format!("https://example.test/{label}"),
+            title: label.into(),
+        });
+        desktop.previous_session = saved.to_vec();
+        let mut opened = vec![];
+        for (tab, limit) in [(first.tab, 0), (first.tab, 1), (second.tab, 3)] {
+            let start = opened.len();
+            desktop
+                .restore_session(tab, |_, url, focus| {
+                    assert_eq!(focus, opened.len() == start);
+                    if opened.len() == limit {
+                        return Ok(false);
+                    }
+                    opened.push(url);
+                    Ok(true)
+                })
+                .unwrap();
+            assert_eq!(opened.len(), limit);
+            assert_eq!(desktop.previous_session, saved[limit..]);
+            for (_, page) in desktop.space.tabs() {
+                assert_eq!(page.previous_session(), &saved[limit..]);
+            }
+        }
+        assert_eq!(opened, saved.map(|entry| entry.url));
+    }
+
+    #[test]
+    fn native_focus_transfer_cancels_old_press_but_same_window_focus_preserves_it() {
+        let (mut desktop, first, second) = two_windows();
         let first_app = desktop.space.get_mut(first.tab).unwrap();
         let baseline = first_app.paint().pixels;
         let menu_x = first_app.width() as i32 - 40;
@@ -2910,6 +3089,21 @@ mod display_coordinate_tests {
             baseline,
             "same-window focus must still open the menu"
         );
+    }
+
+    #[test]
+    fn native_pixels_belong_to_the_logical_cell_that_painted_them() {
+        for percent in 75..=300 {
+            let canvas = Canvas::new_scaled(1, 1, 0, f32::from(percent) / 100.);
+            for pixel in 0..1024 {
+                let x = i64::from(logical_coordinate(pixel, percent));
+                let p = i64::from(pixel);
+                assert!(
+                    canvas.physical_edge(x) <= p && p < canvas.physical_edge(x + 1),
+                    "physical {p} mapped to {x} at {percent}%"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2941,5 +3135,51 @@ mod display_coordinate_tests {
         let plan = space.prepare_detach(replacement).unwrap();
         space.commit_detach(plan).unwrap();
         assert!(!membership_changed(&mut previous, &space));
+    }
+}
+
+#[cfg(test)]
+mod headless_tests {
+    use super::*;
+    #[test]
+    fn selected_tabs_start_with_their_profiles_history_and_preferences() {
+        use mg_chassis::{history::HistoryChange, omnibox::SearchEngine};
+        let dir = std::env::temp_dir().join(format!("mg-headless-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let settings = Settings::at_path(dir.join("settings.json"));
+        settings
+            .save(Preferences {
+                search_engine: SearchEngine::Wikipedia,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut tabs = HeadlessTabs {
+            fonts: platform::load_fonts().unwrap(),
+            session: mg_chassis::net::Session::new(),
+            bookmarks: crate::bookmarks::BookmarkStore::at_path(dir.join("bookmarks.json")),
+            history: crate::history::HistoryStore::at_path(dir.join("history.json")),
+            scripts: false,
+            interactive_scripts: false,
+            debugging: true,
+            selected: Some((settings, Vec::new())),
+        };
+        let visits = tabs
+            .history
+            .apply_batch(&[HistoryChange::Record {
+                url: "https://fixture.example/".into(),
+                title: "Marker".into(),
+                timestamp_secs: 123,
+            }])
+            .unwrap();
+        for blank in [true, false] {
+            let page = tabs.open(blank);
+            assert_eq!(page.browsing_history(), &visits);
+            assert_eq!(page.search_engine(), SearchEngine::Wikipedia);
+        }
+        tabs.selected = None;
+        let page = tabs.open(true);
+        assert!(page.browsing_history().is_empty());
+        assert_ne!(page.search_engine(), SearchEngine::Wikipedia);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -37,13 +37,14 @@ fails pending navigation replies, emits `Target.detachedFromTarget` for attached
 browser sessions, and closes its direct page sockets. A replacement tab gets a
 new ID. Inactive tabs remain addressable. `Target.getTargetInfo` without a target
 uses the direct/attached page; on an unattached browser socket it requires an
-explicit `targetId` when zero or multiple pages exist. No automatic attach or
-target-discovery event subscription is implemented: poll the real target list
-and attach explicitly.
+explicit `targetId` when zero or multiple pages exist. A browser connection
+can also use `Target.setDiscoverTargets` for target events or
+`Target.setAutoAttach` for automatic sessions. See the
+[pinned client checks](PLAYWRIGHT.md) for the tested configuration.
 
-The next source increment implements native-host-backed `Target.createTarget`,
+v0.9.21 introduced native-host-backed `Target.createTarget`,
 `Target.closeTarget` and `Target.activateTarget` under
-[TARGET_LIFECYCLE.md](TARGET_LIFECYCLE.md). Release acceptance is still pending.
+[TARGET_LIFECYCLE.md](TARGET_LIFECYCLE.md).
 These commands require the browser endpoint without `sessionId`. Creation accepts
 only `url`, at most16KiB: empty or `about:blank` creates a genuinely empty page,
 while HTTP(S) starts normal navigation after tab admission. It does not wait for
@@ -53,8 +54,15 @@ own Browser and script service. Extra contexts/windows/geometry/background
 options reject. Closure removes only the named tab and completes ordinary
 teardown before replying; closing the last native tab explicitly rejects in
 this subset. Activation selects the real tab/pane/window and requests X11
-raising/input focus, subject to desktop window-manager policy. It does not
-implement the separate `Page.bringToFront` command or general Playwright support.
+raising/input focus, subject to desktop window-manager policy.
+
+`Page.bringToFront` requests the same activation using the page bound to
+its direct connection or attached session. It takes no parameters. A
+browser connection without a page session cannot choose a tab this way.
+Closing the target or detaching the session invalidates the route.
+The response waits for the host to finish. An embedding without a target
+host reports an error. Headless mode checks the live target and has no
+native window to raise.
 
 Embedding hosts call `BrowserCdp::tick_pages(&mut [(&str, &mut Browser)])` with
 all live tabs, not just visible panes. It returns an error before processing
@@ -82,6 +90,13 @@ Browser teardown already cancels and reaps its workers.
 
 The endpoint grants control of this browser session to local clients. The transport checks loopback Host values; an Origin must be absent or the same loopback HTTP origin and port. Other web origins are rejected. It limits clients, message sizes, pending commands, and output queues; an oversized or stalled client is disconnected. It is not a remote hosting service or an authentication mechanism for other local users.
 
+On Linux a debugger pause and resume can interrupt a timed socket read.
+The transport retries interrupted reads while preserving partial HTTP
+headers and WebSocket messages. A retry keeps the original two-second
+handshake deadline and five-minute command idle limit. To exercise this
+with a private headless browser child, run
+`cargo test --locked -p mg-browser --test cdp_resume`.
+
 ## Initial subset
 
 The initial local CDP journey passed on 2026-09-07: the external WebSocket client loaded the fixture, entered a Unicode search, submitted the hidden form field, rejected the old document's node ID, clicked the first local result, loaded its destination, and decoded a 1100×683 PNG. A separate browser connection attached, inspected the same page through a flattened session, and detached. The client reported `CDP_JOURNEY_OK`. This verifies that local workflow; it does not establish full protocol or third-party client compatibility.
@@ -98,12 +113,13 @@ the local `/script-loop` fuel error is separately checked before onward navigati
 | Target | `getTargets`, `getTargetInfo`, `attachToTarget`, `detachFromTarget`, `createTarget`, `closeTarget`, `activateTarget` |
 | Page | `enable`, `disable`, `navigate`, `reload`, `getFrameTree`, `getLayoutMetrics`, `captureScreenshot` |
 | DOM | `enable`, `disable`, `getDocument`, `querySelector`, `querySelectorAll`, `getAttributes`, `getBoxModel`, `focus` |
+| Emulation | `setDeviceMetricsOverride`, `clearDeviceMetricsOverride` |
 | Input | `dispatchMouseEvent`, `dispatchKeyEvent`, `insertText` |
 | Runtime | `enable`, `disable`, `evaluate`, `callFunctionOn`, `getProperties`, `releaseObject`, `releaseObjectGroup` |
 
 `Browser.getVersion` identifies mgbrowser and reports `jsVersion: "mgbrowser-js/0.1-experimental"`. This identifies the bundled partial interpreter, not whether script execution is enabled for a document. Protocol fields have their ordinary [Browser-domain meanings](https://chromedevtools.github.io/devtools-protocol/tot/Browser/#method-getVersion).
 
-Each page target uses one top-level frame, real navigation, the actual parser tree, existing editable controls, and the software raster. It does not introduce a second HTML renderer or a JavaScript interpretation shortcut. There are no subframes, worker targets, browser contexts, emulation, full CSS inspection, touch gestures, or downloads. `Page.navigate` requires an absolute HTTP(S) URL, accepts only that target's `frame-N`, and delays its reply until completion. Transport failures and superseded navigations return `errorText`; HTTP error responses still represent delivered documents. `Page.reload` acknowledges initiation, with completion reported through enabled events. Frame metadata separates the fragment-free `url` from optional `urlFragment`, which includes its leading `#`.
+Each page target uses one top-level frame, real navigation, the actual parser tree, existing editable controls, and the software raster. It does not introduce a second HTML renderer or a JavaScript interpretation shortcut. For the later desktop viewport and pinned Playwright extensions see below and [PLAYWRIGHT.md](PLAYWRIGHT.md). `Page.navigate` requires an absolute HTTP(S) URL, accepts only that target's `frame-N`, and delays its reply until completion. Transport failures and superseded navigations return `errorText`; HTTP error responses still represent delivered documents. `Page.reload` acknowledges initiation, with completion reported through enabled events. Frame metadata separates the fragment-free `url` from optional `urlFragment`, which includes its leading `#`.
 
 `DOM.getDocument` reads the bounded parser arena and implicitly enables DOM events. The default depth is one; `0..256` and `-1` are accepted, with `-1` requesting the available subtree. The serialized root is limited to 4 MiB. Node IDs expire on document replacement; node operations accept `nodeId`, without backend-ID or Runtime-object alternatives. Attributes use alternating names and values. The selector subset supports tag/universal selectors, IDs, classes, attribute presence/equality, compounds, and whitespace descendants. Other selector syntax returns an error. A missing `querySelector` match returns zero. The wire objects follow the [DOM domain](https://chromedevtools.github.io/devtools-protocol/tot/DOM/).
 
@@ -118,7 +134,7 @@ pixels since v0.7.1's compact toolbar. Screenshots crop that
 viewport in **physical** pixels and encode PNG, with the unchanged 7 MiB encoded
 output limit. CSS layout/visual viewport fields stay logical; deprecated device-
 pixel fields scale with the output. Visual `scale` and `zoom` remain 1: there is
-no separate pinch or page-only zoom. Other image formats, `clip` and
+no separate pinch gesture. On a direct page connection, other formats, `clip` and
 `captureBeyondViewport: true` return errors. Either `fromSurface` value uses the
 same software raster. [Page reference](https://chromedevtools.github.io/devtools-protocol/tot/Page/).
 
@@ -128,9 +144,9 @@ A scale or viewport-size change cancels a pending mouse press; release cannot
 activate a different target after reflow. This does not fabricate document events
 or invalidate DOM IDs. Native size shortcuts are not added to CDP's key subset.
 
-Keyboard modifiers support Ctrl=2 and Shift=8; Ctrl+A is the sole control shortcut. Named keys are Enter, Backspace, Tab, PageUp/Down, ArrowUp/Down, Shift, and Control. Windows virtual-key fallback covers Enter=13, Backspace=8, and Tab=9. The `code`, `nativeVirtualKeyCode`, `unmodifiedText`, and `autoRepeat` fields are accepted as validated metadata and do not supply alternative key translation. Use printable `char` text or `insertText` for Unicode input into focused controls. Key release does not edit, and printable raw key-down leaves insertion to a following character event. No clipboard, IME composition, or command-array editing support is provided.
+Keyboard modifiers support Ctrl=2 and Shift=8; Ctrl+A is the sole control shortcut. Named keys are Enter, Backspace, Tab, PageUp/Down, ArrowUp/Down, Shift, and Control. Windows virtual-key fallback covers Enter=13, Backspace=8, and Tab=9. The `code`, `nativeVirtualKeyCode`, `unmodifiedText`, and `autoRepeat` fields are accepted as validated metadata and do not supply alternative key translation. For printable Unicode input, send `char` text, `insertText` or a single scalar as the `key` of a `keyDown`. On such a key-down, explicit `text` takes precedence and an empty string suppresses insertion. Fullwidth punctuation such as － (U+FF0D) is text. Send the named key `Enter` to submit. Key release does not edit, and printable raw key-down leaves insertion to a following character event. No clipboard, IME composition, or command-array editing support is provided.
 
-Text commands preflight the resulting editable value, which may hold at most 8191 UTF-8 bytes. A selected value is replaced rather than counted toward retained text. Invalid control characters and excess size return an error without modifying either text or selection. This limit applies to the resulting value, not a separate 16 KiB insertion allowance.
+Text commands preflight the resulting editable value, which may hold at most 8191 UTF-8 bytes. Only bytes outside the selected UTF-8 range count as retained text. A DOM focus change to another field drops the previous range immediately, even before the next paint. Focusing the same field preserves a partial selection. Invalid control characters and excess size return an error without modifying either text or selection. This limit applies to the resulting value, not a separate 16 KiB insertion allowance.
 
 With `--enable-scripts`, real activations now reach retained click/submit handlers
 under [the page-session contract](PAGE_SESSIONS.md). Input acknowledgment means the
@@ -146,7 +162,50 @@ and emits only DOM.documentUpdated, not a page load. Requery before further DOM
 operations. That retained-event increment itself added no Runtime commands;
 the separate source integration is described below.
 
+## Desktop viewport overrides
+
+`Emulation.setDeviceMetricsOverride` sizes the page in logical pixels.
+Both dimensions must be integers. Close the inspector before setting
+a new size. Nonzero dimensions must fit the existing 360–2400 by
+240–1800 logical range after adding any toolbar, bookmarks bar and
+footer. Width or height zero on its own restores the
+corresponding host dimension even when the original native surface was
+larger. Setting both to zero and `Emulation.clearDeviceMetricsOverride`
+restore the first saved surface. Clearing again is harmless.
+
+The override belongs to the target. Direct and attached sessions on the
+same page share it across navigation and detachment. Opening another tab in an
+unchanged pane preserves the override. A changed native surface or scale
+supersedes it even if the rounded logical size is unchanged. Explicit host
+resizes and disabling debugging also remove it. Geometry changes cancel
+pending presses. The existing platform path sends an override or its
+restoration and the clamped scroll to an idle modern worker. A resize
+that replaces an override can coalesce with subsequent resizes until
+the next viewport command, Runtime evaluation or function call.
+Ordinary tab-strip and window changes on a target without an override
+do not schedule worker transactions here. A native resize alone does
+not guarantee immediate JavaScript viewport synchronization.
+
+Only desktop settings are supported. Omit `mobile` and `dontSetVisibleSize`
+or use false. Optional screen dimensions must match the requested values.
+The pinned client's `landscapePrimary` orientation with angle zero is the
+only accepted orientation. The requested device scale factor must be zero
+or match the current scale. Zoom and system scale are preserved. Unsupported
+arguments reject before resizing. This subset of the
+[Emulation domain](https://chromedevtools.github.io/devtools-protocol/tot/Emulation/)
+does not simulate mobile hardware, a separate screen or a different DPI.
+
+After changing size through a raw CDP session, use `Page.getLayoutMetrics`
+and `Page.captureScreenshot` without a clip to check the current viewport.
+Playwright's `page.screenshot()` can still request a crop using its last
+`page.setViewportSize()` dimensions. The browser honors that crop.
+
 ## Synchronous worker-backed Runtime
+
+This section describes the original v0.9.20 main-world contract.
+For the later isolated utility world, Promise awaiting and locator
+support tested with page scripts disabled, see
+[Playwright acceptance](PLAYWRIGHT.md).
 
 This subset operates only an existing accepted main world after LoadComplete,
 with debugging and scripting enabled. It cannot enable scripts, start a new
@@ -201,8 +260,8 @@ command-line helpers, side-effect analysis and REPL mode are unsupported. Their
 semantic flags accept only false; unknown parameters reject. There is no DOM
 resolveNode/requestNode bridge, Debugger domain or exception-event stream.
 Enabling Runtime acknowledges before reporting existing actual contexts; context
-destruction precedes replacement creation. Full Playwright remains a separate
-unmodified-client gate, including its still-failing attachment initialization.
+destruction precedes replacement creation. The pinned client's attachment
+initialization still failed in that release.
 
 Enabled Page sessions receive `frameStartedLoading`, `frameNavigated`, `domContentEventFired`, `loadEventFired`, and `frameStoppedLoading` as the corresponding navigation work occurs. Transport failures omit the two content/load completion events. DOM sessions receive `documentUpdated` when their node references become stale. Attach/detach events describe actual session changes. Navigation errors stay distinguishable from successful content delivery. Event timestamps use monotonic seconds; load events cannot establish that unsupported scripts or images completed.
 
@@ -256,9 +315,9 @@ with `python3 -B tools/test_target_lifecycle_smoke.py` separately; neither these
 controls nor the native fixture are WPT or ordinary-client compatibility.
 Current release/public verification remains in the dated work log.
 
-The last recorded ordinary Playwright 1.58.2 probe, on public v0.9.19, fails
-during attachment before any locator or page operation. See
-[the actual pinned baseline and acceptance command](PLAYWRIGHT.md).
+The public v0.9.19 and v0.9.21 client probes failed during attachment.
+v0.9.29 passed the [pinned Playwright 1.58.2 checks](PLAYWRIGHT.md)
+over HTTP, WebSocket and a headless pipe.
 The Rust client below is not a substitute for that independent-client gate.
 
 Reproduce the local journey in three terminals. Start the fixture service:

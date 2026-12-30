@@ -3,19 +3,19 @@
   "counts": {
     "CRASH": 0,
     "ERROR": 0,
-    "FAIL": 391,
-    "PASS": 558,
+    "FAIL": 243,
+    "PASS": 706,
     "TIMEOUT": 0,
     "UNSUPPORTED": 62,
     "total": 1011
   },
   "results": [
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/abspos/abspos-autopos-htb-ltr.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/abspos/abspos-autopos-htb-rtl.html"
     },
     {
@@ -163,11 +163,11 @@
       "test": "css/css-flexbox/align-content-005.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/align-content-006.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/align-content-007.htm"
     },
     {
@@ -215,7 +215,7 @@
       "test": "css/css-flexbox/align-items-004.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/align-items-005.htm"
     },
     {
@@ -323,31 +323,31 @@
       "test": "css/css-flexbox/alignment/flow-start-flow-end-wrap-reverse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-block.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-003.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-004.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-005.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/anonymous-flex-item-006.html"
     },
     {
@@ -355,23 +355,23 @@
       "test": "css/css-flexbox/anonymous-flex-item-restyle.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-003.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-004.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-005.html"
     },
     {
@@ -383,7 +383,7 @@
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-007.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-008.html"
     },
     {
@@ -391,27 +391,27 @@
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-009.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-010.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-011.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-012.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-013.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-intrinsic-size-014.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/aspect-ratio-transferred-max-size.html"
     },
     {
@@ -679,7 +679,7 @@
       "test": "css/css-flexbox/css-flexbox-test1.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/display-flex-001.htm"
     },
     {
@@ -723,7 +723,7 @@
       "test": "css/css-flexbox/dynamic-orthogonal-flex-item.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/dynamic-stretch-change.html"
     },
     {
@@ -739,7 +739,7 @@
       "test": "css/css-flexbox/fieldset-as-item-overflow.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/fieldset-baseline-alignment.html"
     },
     {
@@ -763,19 +763,19 @@
       "test": "css/css-flexbox/fixed-table-layout-with-percentage-width-in-flex-item.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-001.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-002.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-003.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-004.htm"
     },
     {
@@ -843,7 +843,7 @@
       "test": "css/css-flexbox/flex-aspect-ratio-img-column-005.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-aspect-ratio-img-column-006.html"
     },
     {
@@ -995,11 +995,11 @@
       "test": "css/css-flexbox/flex-basis-007.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-basis-008.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-basis-010.html"
     },
     {
@@ -1023,7 +1023,7 @@
       "test": "css/css-flexbox/flex-child-percent-basis-resize-1.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-column-reverse-multiline-item-position.html"
     },
     {
@@ -1047,11 +1047,11 @@
       "test": "css/css-flexbox/flex-cross-size-border-box-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-direction-column-reverse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-direction-column.html"
     },
     {
@@ -1155,7 +1155,7 @@
       "test": "css/css-flexbox/flex-grow-008.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-grow-009.html"
     },
     {
@@ -1255,7 +1255,7 @@
       "test": "css/css-flexbox/flex-lines/multi-line-wrap-with-row-reverse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-margin-no-collapse.html"
     },
     {
@@ -1355,7 +1355,7 @@
       "test": "css/css-flexbox/flex-minimum-height-flex-items-028.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flex-minimum-height-flex-items-029.html"
     },
     {
@@ -1519,7 +1519,7 @@
       "test": "css/css-flexbox/flexbox-align-self-baseline-horiz-002.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-baseline-horiz-003.xhtml"
     },
     {
@@ -1535,7 +1535,7 @@
       "test": "css/css-flexbox/flexbox-align-self-baseline-horiz-006.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-baseline-horiz-007.xhtml"
     },
     {
@@ -1543,11 +1543,11 @@
       "test": "css/css-flexbox/flexbox-align-self-baseline-horiz-008.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-horiz-001-block.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-horiz-001-table.xhtml"
     },
     {
@@ -1555,7 +1555,7 @@
       "test": "css/css-flexbox/flexbox-align-self-horiz-002.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-horiz-003.xhtml"
     },
     {
@@ -1579,7 +1579,7 @@
       "test": "css/css-flexbox/flexbox-align-self-vert-001.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-vert-002.xhtml"
     },
     {
@@ -1599,15 +1599,15 @@
       "test": "css/css-flexbox/flexbox-align-self-vert-rtl-002.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-vert-rtl-003.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-vert-rtl-004.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-align-self-vert-rtl-005.xhtml"
     },
     {
@@ -1615,11 +1615,11 @@
       "test": "css/css-flexbox/flexbox-anonymous-items-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-baseline-align-self-baseline-horiz-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-baseline-align-self-baseline-vert-001.html"
     },
     {
@@ -1631,27 +1631,27 @@
       "test": "css/css-flexbox/flexbox-baseline-empty-001b.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-baseline-multi-item-horiz-001a.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-baseline-multi-item-horiz-001b.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-baseline-multi-item-vert-001a.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-baseline-multi-item-vert-001b.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-baseline-multi-line-horiz-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-baseline-multi-line-horiz-002.html"
     },
     {
@@ -1823,7 +1823,7 @@
       "test": "css/css-flexbox/flexbox-definite-cross-size-constrained-percentage.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-definite-sizes-001.html"
     },
     {
@@ -1887,23 +1887,23 @@
       "test": "css/css-flexbox/flexbox-flex-direction-column-percentage-ignored.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-direction-column-reverse.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-direction-column.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-direction-default.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-direction-row-reverse.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-direction-row.htm"
     },
     {
@@ -1919,7 +1919,7 @@
       "test": "css/css-flexbox/flexbox-flex-wrap-default.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-wrap-flexing-002.html"
     },
     {
@@ -1947,15 +1947,15 @@
       "test": "css/css-flexbox/flexbox-flex-wrap-vert-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-wrap-vert-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-wrap-wrap-reverse.htm"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-flex-wrap-wrap.htm"
     },
     {
@@ -2011,11 +2011,11 @@
       "test": "css/css-flexbox/flexbox-justify-content-vert-001a.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-justify-content-vert-001b.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-justify-content-vert-002.xhtml"
     },
     {
@@ -2023,7 +2023,7 @@
       "test": "css/css-flexbox/flexbox-justify-content-vert-003.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-justify-content-vert-004.xhtml"
     },
     {
@@ -2091,7 +2091,7 @@
       "test": "css/css-flexbox/flexbox-mbp-horiz-004.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-height-auto-001.html"
     },
     {
@@ -2099,7 +2099,7 @@
       "test": "css/css-flexbox/flexbox-min-height-auto-002a.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-height-auto-002b.html"
     },
     {
@@ -2107,19 +2107,19 @@
       "test": "css/css-flexbox/flexbox-min-height-auto-002c.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-width-auto-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-width-auto-002a.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-width-auto-002b.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-min-width-auto-002c.html"
     },
     {
@@ -2139,7 +2139,7 @@
       "test": "css/css-flexbox/flexbox-min-width-auto-006.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-order-only-flexitems.html"
     },
     {
@@ -2147,7 +2147,7 @@
       "test": "css/css-flexbox/flexbox-overflow-horiz-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-overflow-horiz-002.html"
     },
     {
@@ -2175,7 +2175,7 @@
       "test": "css/css-flexbox/flexbox-overflow-vert-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-overflow-vert-002.html"
     },
     {
@@ -2203,11 +2203,11 @@
       "test": "css/css-flexbox/flexbox-paint-ordering-003.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-root-node-001a.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-root-node-001b.html"
     },
     {
@@ -2235,7 +2235,7 @@
       "test": "css/css-flexbox/flexbox-safe-overflow-position-006.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-single-line-clamp-1.html"
     },
     {
@@ -2243,7 +2243,7 @@
       "test": "css/css-flexbox/flexbox-single-line-clamp-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-single-line-clamp-3.html"
     },
     {
@@ -2255,7 +2255,7 @@
       "test": "css/css-flexbox/flexbox-sizing-horiz-002.xhtml"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-sizing-vert-001.xhtml"
     },
     {
@@ -2299,7 +2299,7 @@
       "test": "css/css-flexbox/flexbox-with-pseudo-elements-003.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-writing-mode-001.html"
     },
     {
@@ -2311,7 +2311,7 @@
       "test": "css/css-flexbox/flexbox-writing-mode-003.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox-writing-mode-004.html"
     },
     {
@@ -2503,11 +2503,11 @@
       "test": "css/css-flexbox/flexbox_columns-flexitems.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_direction-column-reverse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_direction-column.html"
     },
     {
@@ -2519,7 +2519,7 @@
       "test": "css/css-flexbox/flexbox_display.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_fbfc.html"
     },
     {
@@ -3071,7 +3071,7 @@
       "test": "css/css-flexbox/flexbox_margin-auto.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_margin-left-ex.html"
     },
     {
@@ -3091,7 +3091,7 @@
       "test": "css/css-flexbox/flexbox_order-abspos-space-around.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_order-box.html"
     },
     {
@@ -3167,11 +3167,11 @@
       "test": "css/css-flexbox/flexbox_stf-table-row.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_stf-table-singleline-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_stf-table-singleline.html"
     },
     {
@@ -3187,7 +3187,7 @@
       "test": "css/css-flexbox/flexbox_visibility-collapse-line-wrapping.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/flexbox_visibility-collapse.html"
     },
     {
@@ -3387,7 +3387,7 @@
       "test": "css/css-flexbox/gap-collapse.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/gap-percentage-wrap.html"
     },
     {
@@ -3419,7 +3419,7 @@
       "test": "css/css-flexbox/grid-flex-item-006.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/grid-flex-item-007.html"
     },
     {
@@ -3447,31 +3447,31 @@
       "test": "css/css-flexbox/intrinsic-size/auto-min-size-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-003.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-006.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-007.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-008.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-009.html"
     },
     {
@@ -3483,11 +3483,11 @@
       "test": "css/css-flexbox/intrinsic-size/col-wrap-012.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-013.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-014.html"
     },
     {
@@ -3503,11 +3503,11 @@
       "test": "css/css-flexbox/intrinsic-size/col-wrap-017.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-020.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/col-wrap-dynamic.html"
     },
     {
@@ -3515,15 +3515,15 @@
       "test": "css/css-flexbox/intrinsic-size/row-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/row-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/row-003.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/row-004.html"
     },
     {
@@ -3531,7 +3531,7 @@
       "test": "css/css-flexbox/intrinsic-size/row-006.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/intrinsic-size/row-007.html"
     },
     {
@@ -3571,7 +3571,7 @@
       "test": "css/css-flexbox/justify-content-sideways-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/justify-content_space-between-003.tentative.html"
     },
     {
@@ -3587,7 +3587,7 @@
       "test": "css/css-flexbox/min-size-auto-overflow-clip.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/multiline-column-max-height.html"
     },
     {
@@ -3599,7 +3599,7 @@
       "test": "css/css-flexbox/multiline-reverse-wrap-baseline.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/multiline-shrink-to-fit.html"
     },
     {
@@ -3639,11 +3639,11 @@
       "test": "css/css-flexbox/ortho-table-item-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/overflow-area-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/overflow-area-002.html"
     },
     {
@@ -3707,23 +3707,23 @@
       "test": "css/css-flexbox/percentage-heights-010.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/percentage-heights-014.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/percentage-heights-015.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/percentage-heights-016.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/percentage-heights-017.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/percentage-heights-018.html"
     },
     {
@@ -3739,7 +3739,7 @@
       "test": "css/css-flexbox/percentage-heights-021.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/percentage-heights-022.html"
     },
     {
@@ -3847,11 +3847,11 @@
       "test": "css/css-flexbox/select-element-zero-height-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/stretch-flex-item-checkbox-input.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/stretch-flex-item-radio-input.html"
     },
     {
@@ -3883,7 +3883,7 @@
       "test": "css/css-flexbox/stretched-child-in-nested-flexbox-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/stretched-child-in-nested-flexbox-003.html"
     },
     {
@@ -3899,11 +3899,11 @@
       "test": "css/css-flexbox/svg-root-as-flex-item-001.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/svg-root-as-flex-item-002.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/svg-root-as-flex-item-003.html"
     },
     {
@@ -3919,11 +3919,11 @@
       "test": "css/css-flexbox/synthesize-vrl-baseline.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-flex-item-max-content.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-auto-min-width.html"
     },
     {
@@ -3935,15 +3935,15 @@
       "test": "css/css-flexbox/table-as-item-fixed-min-width-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-fixed-min-width-3.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-fixed-min-width.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-flex-cross-size.html"
     },
     {
@@ -3951,7 +3951,7 @@
       "test": "css/css-flexbox/table-as-item-inflexible-in-column-1.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-inflexible-in-column-2.html"
     },
     {
@@ -3959,19 +3959,19 @@
       "test": "css/css-flexbox/table-as-item-inflexible-in-row-1.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-inflexible-in-row-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-large-intrinsic-size.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-min-content-height-1.tentative.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-min-content-height-2.tentative.html"
     },
     {
@@ -3983,7 +3983,7 @@
       "test": "css/css-flexbox/table-as-item-narrow-content-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-narrow-content.html"
     },
     {
@@ -4003,43 +4003,43 @@
       "test": "css/css-flexbox/table-as-item-specified-width.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size-2.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size-3.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size-4.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size-5.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-stretch-cross-size.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-as-item-wide-content.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-item-flex-percentage-min-width.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-item-flex-percentage-width.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-with-float-paint.html"
     },
     {
-      "status": "FAIL",
+      "status": "PASS",
       "test": "css/css-flexbox/table-with-infinite-max-intrinsic-width.html"
     },
     {
@@ -4057,6 +4057,6 @@
   ],
   "schema_version": 1,
   "scope": "static-reftest-pilot",
-  "source_sha256": "a83ab45639b2bab60ad8c33e3f7d1160aaf9cb39b7ad7af4158f2e31e1e8e56e",
+  "source_sha256": "3e92d19aeee654669351c770e186a596dd445fd5d5817c40d4d4c9f527f80709",
   "upstream_revision": "84daed4ae966d9624bed22f43587c79283ad1fea"
 }

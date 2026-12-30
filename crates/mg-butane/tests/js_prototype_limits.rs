@@ -1,31 +1,14 @@
 //! Authored typed-prototype resource and admission checks. No website source,
 //! alternate engine, unsafe allocation probe or enlarged thread stack is used.
 
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
+#[path = "support/allocation.rs"]
+pub mod allocation;
 
-struct NoIo;
-
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    assert!(report.accepted_bytes <= LIMIT);
-    report
-}
+use allocation::{LIMIT, checked_report as report, leave_with_slack as leave_budget};
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
+use support::NoIo;
 
 fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
     assert_eq!(
@@ -84,19 +67,6 @@ fn prototype(runtime: &mut Runtime, object: Value) -> Result<Value, String> {
 fn warm_identity_helpers(runtime: &mut Runtime) {
     let object = create(runtime, Value::Null).unwrap();
     assert_eq!(prototype(runtime, object).unwrap(), Value::Null);
-}
-
-fn leave_budget(runtime: &mut Runtime, desired_remaining: u64) {
-    // Keep a full KiB of slack for the existing global property's metadata.
-    // This is an ordinary charged public string ingress, not a budget bypass.
-    let remaining = LIMIT - report(runtime).accepted_bytes;
-    assert!(remaining > desired_remaining + 1024);
-    let units = ((remaining - desired_remaining - 1024) / 2) as usize;
-    runtime.set_global("padding", Value::String(vec![b'p' as u16; units]));
-    let after = report(runtime);
-    assert!(after.first_rejected.is_none());
-    assert!(LIMIT - after.accepted_bytes >= desired_remaining);
-    assert!(LIMIT - after.accepted_bytes <= desired_remaining + 1024);
 }
 
 #[test]

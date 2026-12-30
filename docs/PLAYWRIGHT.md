@@ -18,13 +18,14 @@ MGBROWSER_BIN=/absolute/path/to/mgbrowser node --test tools/playwright/launch.te
 
 The separate package/lock pins `playwright-core` **1.58.2**, Apache-2.0. It adds
 no Cargo dependency and downloads no browser. Do not run `playwright install`.
-The checked-in client source is unmodified. The harness starts only the supplied
+The checked-in client source is unmodified. The HTTP and WebSocket
+acceptance harness starts only the supplied
 mgbrowser binary, an owned Xvfb, a temporary HOME/XDG profile and a loopback HTTP
 fixture on an ephemeral port. It does not use port 7878 or an existing desktop
 session. Automatic updates and page scripting are disabled.
-The launch configuration passes `--disable-scripts` explicitly: production
-scripting has defaulted on since v0.9.4. The summary records the actual arguments
-from that same configuration; a remembered default is not evidence of permission.
+This harness passes `--disable-scripts` explicitly and records the actual
+arguments in its summary. The separate pipe launch tests use the normal
+browser defaults.
 
 Each run prints its ignored `tmp/playwright-acceptance-*` directory. It retains
 native startup logs, HTTP and WebSocket client results, `pw:protocol` traffic,
@@ -46,15 +47,81 @@ to unmodified `chromium.connectOverCDP`. A successful client must then assert:
 
 Console, page-error and request-failure events are retained when delivered, but
 this scripts-disabled fixture does **not** establish JavaScript error reporting.
-That requires a separate engine-enabled acceptance path after real remote
-execution contexts exist. A 404 is a delivered HTTP response, not necessarily a
-`requestfailed` event.
+Check that separately with page scripts enabled. A 404 is a delivered HTTP
+response. It need not trigger a `requestfailed` event.
 
-The command exits nonzero when any required step fails. There are no `xfail`
-rules, accepted unsupported-method responses or client patches that turn this
-baseline green. It is intentionally not added to the currently passing CI suite.
-The pure configuration regression runs separately in CI; it
-neither launches a browser nor changes the failing compatibility assertions.
+The command exits nonzero when any required step fails. CI checks
+the configuration before the build. It then runs the pipe, HTTP and
+WebSocket tests against the same executable from the preview package.
+Both connection tests require a passing report and zero exit status.
+The summary records each exit code alongside the client result.
+
+When set, `MGBROWSER_BIN` must point to an executable file. An empty,
+missing or non-executable selection fails the pipe tests even if a
+different build is available. With the variable unset, the pipe tests
+look for the local preview package, then a release build, then a debug
+build. The HTTP and WebSocket checks require an explicit path.
+
+## Development builds
+
+For a local comparison with the packaged browser, select an optimized
+build explicitly. Run these commands from the repository root after the
+dependency setup above.
+
+```sh
+(
+  set -e
+  cargo build --locked --release --bin mgbrowser
+  export MGBROWSER_BIN="$PWD/target/release/mgbrowser"
+  mkdir -p tmp
+  profile=$(mktemp -d "$PWD/tmp/playwright-local-XXXXXXXX")
+  export HOME="$profile" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+  export TMPDIR="$profile" XDG_DATA_HOME="$profile/data" XDG_STATE_HOME="$profile/state"
+  export MGBROWSER_NO_AUTO_UPDATE=1
+  unset XDG_DOWNLOAD_DIR MGBROWSER_DOWNLOAD_DIR
+  node --test tools/playwright/launch.test.mjs
+  node tools/playwright/acceptance.mjs "$MGBROWSER_BIN"
+)
+```
+
+The default debug build can run out of worker CPU time during
+locator setup. A local reproduction on the first pipe test reported a
+truncated script-session reply and a five-second Playwright timeout.
+Increasing the client timeout cannot restore a terminated worker.
+Use `DEBUG=pw:browser` on the fixture to inspect browser diagnostics.
+Record the executable, build profile and failing step with each result.
+Keep the worker limits and both client checks intact.
+
+## Desktop viewport regression
+
+The additional launch test starts with a 1280×720 headless surface and
+uses `page.setViewportSize()` for 1280×800 and 1024×768. It compares
+the PNG dimensions, CSS metrics and JavaScript viewport. A second CDP
+session on the same page tests clearing, restoring one axis, repeating
+the clear and refusing invalid settings. A sibling retains its own size.
+See [desktop viewport overrides](CDP.md#desktop-viewport-overrides) for
+supported parameters and screenshot clipping. The launch test uses the
+ordinary pipe defaults. The separate HTTP and WebSocket fixture above
+keeps page scripts disabled.
+
+## Selecting a native tab
+
+On a desktop connection, `await page.bringToFront()` selects the tab
+belonging to that page. It preserves the other page and its session.
+To verify activation, switch between two pages with distinct titles and
+visible content. Check the native window title, input focus and page
+pixels after each switch. A screenshot from a background page can still
+show its content. Desktop policy can restrict window raising and focus.
+
+## Download cancellation
+
+The pipe launch suite also opens an isolated profile with no download
+directory and asks for `allowAndName` with events enabled, omitting
+`downloadPath`. It navigates to a loopback attachment. The auto-attached
+client receives `Browser.downloadWillBegin` and `Browser.downloadProgress`
+with the same GUID, zero received bytes and state `canceled`. Playwright
+reports the suggested filename and resolves `download.failure()` with
+`canceled`. The separate positive test still reads the saved file.
 
 ## Verified v0.9.29 compatibility: 2026-10-31
 
@@ -206,7 +273,9 @@ this exact client/workflow before changing its status.
 
 ## Proposed implementation sequence
 
-This is a source-derived sequence, not completed client acceptance.
+The rest of this document preserves the original v0.9.20–v0.9.21
+implementation plan and its open questions at that time. For current
+acceptance use the [reproduction steps](#reproduce) above.
 v0.9.20 ships the [separately frozen Runtime contract](RUNTIME_AUTOMATION.md).
 Its focused typed-realm, parent/broker, actual child, native/CDP and local
 Rust/JSPLAN controls pass. Both complete score lanes, normal publication and

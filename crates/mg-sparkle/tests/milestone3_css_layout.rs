@@ -1,20 +1,11 @@
 //! End-to-end Milestone 3 CSS & Layout fidelity regressions.
+pub mod common;
+
+use common::rect as box_of;
 use mg_sparkle::{
     document::{Document, parse},
-    paint::Fonts,
-    render::{Controls, Frame, LayoutBox, Viewport, render_scaled},
+    render::Frame,
 };
-
-fn fonts() -> Fonts {
-    Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap()
-}
 
 fn render_doc(html: &str, width: u32, height: u32, scroll: i32) -> (Document, Frame) {
     let doc = parse(
@@ -23,17 +14,7 @@ fn render_doc(html: &str, width: u32, height: u32, scroll: i32) -> (Document, Fr
         ),
         "https://fixture.example/",
     );
-    let f = render_scaled(
-        &doc,
-        &mut fonts(),
-        Viewport {
-            width,
-            height,
-            scroll,
-        },
-        &Controls::default(),
-        1.0,
-    );
+    let f = common::render_at(&doc, width, height, scroll, 1.0);
     assert!(
         f.diagnostics.entries.is_empty(),
         "unexpected diagnostics: {:?}",
@@ -44,11 +25,6 @@ fn render_doc(html: &str, width: u32, height: u32, scroll: i32) -> (Document, Fr
 
 fn px(frame: &Frame, x: u32, y: u32) -> u32 {
     frame.canvas.pixels[(y * frame.canvas.width + x) as usize]
-}
-
-fn box_of<'a>(doc: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let id = doc.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|b| b.node == id).unwrap()
 }
 
 #[test]

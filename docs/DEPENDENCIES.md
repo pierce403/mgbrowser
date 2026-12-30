@@ -47,6 +47,19 @@ The manifest sets allowed features; Cargo.lock pins the resolved versions. The G
 
 ## Integration status
 
+### Font loading in development builds
+
+Desktop and headless sessions parse the default font and its optional
+bold companion at startup. New tabs reuse those immutable faces with
+their own text caches. Downloaded fonts remain local to each page.
+Development and test builds use optimization level 2 for `fontdue`
+and `ttf-parser` to reduce the time to the first frame. Both retain
+debug assertions, overflow checks and debug symbols. Source stepping
+inside these two libraries may skip lines. For an unoptimized comparison,
+pass `--config profile.dev.package.fontdue.opt-level=0` and
+`--config profile.dev.package.ttf-parser.opt-level=0` to Cargo.
+The release profile and the selected font files are unchanged.
+
 ### Pure-Rust WebP image decoding: v0.9.34
 
 `mg-sparkle` enables the `webp` feature on `image = 0.25.10` (`default-features =
@@ -112,9 +125,13 @@ for the separate rendering, regression, real-page and publication gates.
   Other unreviewed missing texts still fail. arrayvec/smallvec retain their
   MIT OR Apache-2.0 declarations; all applicable notices remain in the package.
 - The additional direct `stylo_static_prefs = 0.21.0` dependency was already
-  in the lock graph and remains MPL-2.0. Mg initializes only
-  `layout.grid.enabled` before parsing sheets or attributes. No other
-  preference is enabled. Typed snapshots preserve flex/grid inputs, checked
+  in the lock graph and remains MPL-2.0. Mg sets `layout.grid.enabled` and
+  `layout.writing-mode.enabled` once per process before parsing styles,
+  accessing declarations or evaluating CSS feature queries. The pinned Servo
+  build exposes the inherited writing-mode longhand through the latter flag.
+  Vertical flow still produces a renderer diagnostic. No crate, Cargo feature,
+  or worker permission changes with these preferences.
+  Typed snapshots preserve flex/grid inputs, checked
   numeric placement and at most 128 expanded template tracks per axis. Owned track
   storage is charged to the existing 8 MiB snapshot-heap admission bound;
   text inheritance does not clone these non-inherited grid vectors.
@@ -194,6 +211,14 @@ direct-`eval` dynamic `var` binding slot indexing across repeated function
 invocations (`FunctionEnvironment` static binding reservation, outer-scope
 deleted-binding lookup, and `GetNameOrUndefined` post-lookup global check) with
 zero dependency-graph, feature, unsafe-code, or MIT-license changes.
+
+Development and test builds compile the `boa_engine` dependency at
+optimization level 1. The unoptimized engine can exhaust the one-second
+CPU limit on slower cores before an endless Promise chain reports its
+2,048-job failure. Debug assertions, overflow checks and debug symbols
+remain enabled. Stepping through the optimized dependency may skip source
+lines. Page and interactive worker limits and the release profile are
+unchanged.
 
 The isolated [source/feature/license review](jsplan/DEPENDENCY_AUDIT.md) records
 the pinned engine. The combined production lock graph is independently guarded

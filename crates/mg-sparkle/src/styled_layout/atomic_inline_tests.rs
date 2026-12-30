@@ -731,3 +731,19 @@ fn atomic_measurement_retains_existing_depth_and_work_exhaustion() {
         assert!(layout.content_height_cache.is_empty());
     }
 }
+
+#[test]
+fn inline_block_baseline_measurement_and_emission_share_outer_height() {
+    assert_flow(
+        180.,
+        "#a{width:48px;height:54px;font:12px/12px sans-serif}#n{width:32px;height:22px;font:22px/22px sans-serif}",
+        PAIR,
+        64.,
+        &[
+            ("#a", (20., 20., 48., 54.)),
+            ("#n", (68., 10., 32., 22.)),
+        ],
+        &[("#a", 48.), ("#n", 32.)],
+        &[("#a", 20.), ("#n", 68.)],
+    );
+}

@@ -5,23 +5,10 @@
 //! Retain the documented partial descriptors and bounded prototype traversal.
 //! Allocation benefits and first-admission failures have separate tests.
 
-use mg_butane::runtime::{Host, Runtime, Value};
+mod support;
 
-struct NoIo;
-
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("unexpected host get: {object}.{key}");
-    }
-
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected host set: {object}.{key}");
-    }
-
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected host call: {name}");
-    }
-}
+use mg_butane::runtime::{Runtime, Value};
+use support::NoIo;
 
 fn yes(source: &str) {
     let result = Runtime::new()

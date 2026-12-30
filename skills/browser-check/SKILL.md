@@ -39,6 +39,13 @@ Unknown process/fixture cleanup stops admission; it cannot free another renderer
 slot. Keep partial PENDING evidence honest and verify exact-commit cold CI and
 actual public report delivery after normal publication.
 
+When checking the original Butane default-stack tests, run
+`python3 -B tools/test_check_butane_stack.py`, then
+`python3 -B tools/check_butane_stack.py` in both default and `--release`
+profiles. The four frozen parent filters still use pre-extraction
+paths. Require all four named children in each profile and preserve
+the JSPLAN source fingerprint.
+
 For JSPLAN engine research, also read `experiments/jsplan/README.md` and
 `docs/jsplan/RESULTS.md`. Keep the experiment's workspace/lockfile separate from
 production. Build its release executable with Rust 1.91.1, run protocol and
@@ -447,12 +454,14 @@ Multi-target CDP must retain the named page across moves and reject closed
 targets; it must never follow whichever tab is active. Build workspace_cdp_smoke
 and run tools/workspace-cdp-smoke.sh on the supplied packaged/public binary to
 verify native creation/detachment/closure through actual protocol routes.
-Run the unmodified pinned
-client in tools/playwright before claiming Playwright compatibility: a passing
-Rust CDP journey or successful attachment is insufficient.
-Run its pure configuration regression separately. Record the actual browser
-arguments; the ordinary-client fixture must explicitly pass --disable-scripts,
-not assume an older default. Production scripting defaults on since v0.9.4.
+Run the unmodified pinned client in `tools/playwright` before claiming
+Playwright compatibility. A passing Rust CDP journey or successful
+attachment is insufficient. Run the configuration regression separately.
+Set `MGBROWSER_BIN` for the launch tests and pass the same executable
+to `acceptance.mjs`. Only an unset variable allows build discovery.
+Record the actual browser arguments. The ordinary-client fixture must
+explicitly pass `--disable-scripts`. Production scripting defaults on
+since v0.9.4.
 An outer output limit does not cover the probe's internal protocol/native logs;
 admit those artifacts separately. Its direct-child shutdown alone is not proof
 of descendant cleanup: use finite owned-group supervision when recording a

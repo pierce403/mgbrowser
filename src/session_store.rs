@@ -4,32 +4,27 @@
 //! permissions, `O_NOFOLLOW | O_NONBLOCK`, regular-file checks, exclusive
 //! `.session.lock`, and atomic temp-file rename.
 
+use crate::store_file::StoreFile;
 use mg_chassis::SessionTab;
-use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{DirBuilderExt, OpenOptionsExt},
-    },
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::path::PathBuf;
 
 pub const MAX_SESSION_TABS: usize = 16;
 const MAX_SESSION_BYTES: u64 = 256 * 1024;
 const MAX_URL_BYTES: usize = 8191;
 const MAX_TITLE_BYTES: usize = 512;
-static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
-struct SessionLock(std::fs::File);
-
-impl Drop for SessionLock {
-    fn drop(&mut self) {
-        // SAFETY: this guard owns a live, exclusively locked descriptor.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
-    }
-}
+static STORE: StoreFile = StoreFile {
+    temp_prefix: ".session",
+    open_flags: libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    serial: std::sync::atomic::AtomicU64::new(0),
+    name: "session",
+    max_bytes: MAX_SESSION_BYTES,
+    not_regular: "Session must be a regular file",
+    too_large: "Session exceeds 256 KiB; existing file preserved",
+    lock_name: ".session.lock",
+    invalid_lock: "Session lock must be a regular file",
+    busy: "Session store is busy in another window",
+};
 
 pub struct SessionStore {
     path: Option<PathBuf>,
@@ -80,17 +75,8 @@ pub fn sanitize_session_tab(url: &str, title: &str) -> Option<SessionTab> {
 
 impl SessionStore {
     pub fn user() -> Self {
-        let root = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join(".config"))
-            });
         Self {
-            path: root.map(|p| p.join("mgbrowser/session.json")),
+            path: crate::store_file::user_path("session.json"),
         }
     }
 
@@ -100,65 +86,14 @@ impl SessionStore {
         }
     }
 
-    fn ensure_private_parent(parent: &Path) -> Result<(), String> {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true).mode(0o700);
-        builder
-            .create(parent)
-            .map_err(|e| format!("Cannot create session directory: {e}"))
-    }
-
-    fn acquire_lock(parent: &Path) -> Result<SessionLock, String> {
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(parent.join(".session.lock"))
-            .map_err(|e| format!("Cannot lock session: {e}"))?;
-        if !lock.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("Session lock must be a regular file".into());
-        }
-        // SAFETY: the live file owns this descriptor.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err("Session store is busy in another window".into());
-        }
-        Ok(SessionLock(lock))
-    }
-
     pub fn load(&self) -> Result<Vec<SessionTab>, String> {
         let path = self
             .path
             .as_ref()
             .ok_or("No absolute HOME or XDG_CONFIG_HOME; session cannot be loaded")?;
-        if let Ok(meta) = fs::symlink_metadata(path)
-            && !meta.is_file()
-        {
-            return Err("Session must be a regular file".into());
-        }
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-        {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(format!("Cannot read session: {e}")),
+        let Some(stored) = STORE.read::<Stored>(path)? else {
+            return Ok(Default::default());
         };
-        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("Session must be a regular file".into());
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_SESSION_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_SESSION_BYTES {
-            return Err("Session exceeds 256 KiB; existing file preserved".into());
-        }
-        let stored: Stored = serde_json::from_slice(&bytes)
-            .map_err(|_| "Invalid session JSON; existing file preserved")?;
         if stored.version != 1 || stored.tabs.len() > MAX_SESSION_TABS {
             return Err("Unsupported session version or too many tabs".into());
         }
@@ -176,13 +111,10 @@ impl SessionStore {
             .as_ref()
             .ok_or("No absolute HOME or XDG_CONFIG_HOME; session cannot be saved")?;
         let parent = path.parent().ok_or("Invalid session path")?;
-        Self::ensure_private_parent(parent)?;
-        if let Ok(meta) = fs::symlink_metadata(path)
-            && !meta.is_file()
-        {
-            return Err("Cannot replace non-regular session file".into());
-        }
-        let _lock = Self::acquire_lock(parent)?;
+        STORE.ensure_private_parent(parent)?;
+        let lock = STORE.lock(parent)?;
+        // A failed load at startup is not permission to replace the file.
+        self.load()?;
         let sanitized: Vec<SessionTab> = tabs
             .iter()
             .filter_map(|t| sanitize_session_tab(&t.url, &t.title))
@@ -198,67 +130,25 @@ impl SessionStore {
                 })
                 .collect(),
         };
-        let temporary = parent.join(format!(
-            ".session-{}-{}.tmp",
-            std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&temporary)
-            .map_err(|e| format!("Cannot save session: {e}"))?;
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            serde_json::to_writer(&mut file, &stored)?;
-            file.write_all(b"\n")?;
-            file.sync_all()?;
-            fs::rename(&temporary, path)?;
-            Ok(())
-        })();
-        if let Err(error) = result {
-            let _ = fs::remove_file(&temporary);
-            return Err(format!("Cannot save session: {error}"));
-        }
+        lock.save_json(path, &stored)?;
         Ok(sanitized)
     }
 
     pub fn clear(&self) -> Result<(), String> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        if let Ok(meta) = fs::symlink_metadata(path) {
-            if !meta.is_file() {
-                return Err("Refusing to remove non-regular session entry".into());
-            }
-        } else {
-            return Ok(());
-        }
-        if let Some(parent) = path.parent()
-            && parent.exists()
-        {
-            let _lock = Self::acquire_lock(parent)?;
-            match fs::remove_file(path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("Cannot clear session: {e}")),
-            }
-        }
-        Ok(())
+        STORE.clear(self.path.as_deref())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     fn scratch_store() -> (PathBuf, SessionStore) {
         let dir = std::env::temp_dir().join(format!(
             "mg-session-{}-{}",
             std::process::id(),
-            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+            STORE.next_id()
         ));
         let path = dir.join("mgbrowser/session.json");
         (dir, SessionStore::at_path(path))
@@ -305,5 +195,20 @@ mod tests {
         assert!(store.save(&saved).is_err());
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn store_read_limit() {
+        let (dir, store) = scratch_store();
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("mgbrowser")).unwrap();
+        crate::store_file::check_read_limit(
+            store.path.as_ref().unwrap(),
+            r#"{"version":1,"tabs":[]}"#,
+            256 * 1024,
+            "Session exceeds 256 KiB; existing file preserved",
+            || store.load(),
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }

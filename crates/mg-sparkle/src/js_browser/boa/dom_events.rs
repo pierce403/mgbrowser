@@ -20,24 +20,27 @@ pub(super) const MAX_STANDALONE_LISTENERS: usize = 32;
 pub(super) const MAX_BROWSER_LISTENERS: usize = 2048;
 pub(super) const MAX_MODERN_EVENTS: usize = 512;
 
-pub(super) const DISPATCH_EVENT: &str = "host.m2.dispatchEvent";
-pub(super) const ELEMENT_CLICK: &str = "host.m2.click";
-pub(super) const ELEMENT_FOCUS: &str = "host.m2.focus";
-pub(super) const ELEMENT_BLUR: &str = "host.m2.blur";
-pub(super) const ELEMENT_SELECT: &str = "host.m2.select";
-pub(super) const ELEMENT_FORM_SUBMIT: &str = "host.m2.form.submit";
-pub(super) const ELEMENT_FORM_RESET: &str = "host.m2.form.reset";
-pub(super) const ELEMENT_FORM_REQUEST_SUBMIT: &str = "host.m2.form.requestSubmit";
-pub(super) const DOC_CREATE_EVENT: &str = "host.m2.createEvent";
-pub(super) const MEVENT_PREVENT_DEFAULT: &str = "host.m2.mevent.preventDefault";
-pub(super) const MEVENT_STOP_PROPAGATION: &str = "host.m2.mevent.stopPropagation";
-pub(super) const MEVENT_STOP_IMMEDIATE: &str = "host.m2.mevent.stopImmediatePropagation";
-pub(super) const MEVENT_COMPOSED_PATH: &str = "host.m2.mevent.composedPath";
-pub(super) const MEVENT_INIT_EVENT: &str = "host.m2.mevent.initEvent";
-pub(super) const MEVENT_INIT_UI_EVENT: &str = "host.m2.mevent.initUIEvent";
-pub(super) const MEVENT_INIT_MOUSE_EVENT: &str = "host.m2.mevent.initMouseEvent";
-pub(super) const MEVENT_INIT_CUSTOM_EVENT: &str = "host.m2.mevent.initCustomEvent";
-pub(super) const MEVENT_GET_MODIFIER_STATE: &str = "host.m2.mevent.getModifierState";
+host_methods! {
+    DISPATCH_EVENT = "host.m2.dispatchEvent": 1,
+    "host.window.dispatchEvent": 1,
+    ELEMENT_CLICK = "host.m2.click": 0,
+    ELEMENT_FOCUS = "host.m2.focus": 0,
+    ELEMENT_BLUR = "host.m2.blur": 0,
+    ELEMENT_SELECT = "host.m2.select": 0,
+    ELEMENT_FORM_SUBMIT = "host.m2.form.submit": 0,
+    ELEMENT_FORM_RESET = "host.m2.form.reset": 0,
+    ELEMENT_FORM_REQUEST_SUBMIT = "host.m2.form.requestSubmit": 0,
+    MEVENT_PREVENT_DEFAULT = "host.m2.mevent.preventDefault": 0,
+    MEVENT_STOP_PROPAGATION = "host.m2.mevent.stopPropagation": 0,
+    MEVENT_STOP_IMMEDIATE = "host.m2.mevent.stopImmediatePropagation": 0,
+    MEVENT_COMPOSED_PATH = "host.m2.mevent.composedPath": 0,
+    DOC_CREATE_EVENT = "host.m2.createEvent": 1,
+    MEVENT_INIT_EVENT = "host.m2.mevent.initEvent": 1,
+    MEVENT_INIT_UI_EVENT = "host.m2.mevent.initUIEvent": 1,
+    MEVENT_INIT_MOUSE_EVENT = "host.m2.mevent.initMouseEvent": 1,
+    MEVENT_INIT_CUSTOM_EVENT = "host.m2.mevent.initCustomEvent": 1,
+    MEVENT_GET_MODIFIER_STATE = "host.m2.mevent.getModifierState": 1,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EventFlavor {
@@ -77,6 +80,8 @@ pub(super) struct ModernEvent {
     pub composed: bool,
     #[unsafe_ignore_trace]
     pub canceled: bool,
+    #[unsafe_ignore_trace]
+    in_passive_listener: bool,
     #[unsafe_ignore_trace]
     pub stopped: bool,
     #[unsafe_ignore_trace]
@@ -139,6 +144,12 @@ pub(super) struct ModernEvent {
 }
 
 impl ModernEvent {
+    fn prevent_default(&mut self) {
+        if self.cancelable && !self.in_passive_listener {
+            self.canceled = true;
+        }
+    }
+
     pub(super) fn simple(
         event_type: &str,
         bubbles: bool,
@@ -153,6 +164,7 @@ impl ModernEvent {
             cancelable,
             composed: false,
             canceled: false,
+            in_passive_listener: false,
             stopped: false,
             immediate: false,
             dispatching: false,
@@ -244,30 +256,6 @@ pub(super) const WINDOW_HANDLER_PROPERTIES: &[&str] = &[
     "onpopstate",
     "onhashchange",
 ];
-
-pub(super) fn method_metadata(name: &str) -> Option<(&'static str, usize)> {
-    match name {
-        DISPATCH_EVENT | "host.window.dispatchEvent" => Some(("dispatchEvent", 1)),
-        ELEMENT_CLICK => Some(("click", 0)),
-        ELEMENT_FOCUS => Some(("focus", 0)),
-        ELEMENT_BLUR => Some(("blur", 0)),
-        ELEMENT_SELECT => Some(("select", 0)),
-        ELEMENT_FORM_SUBMIT => Some(("submit", 0)),
-        ELEMENT_FORM_RESET => Some(("reset", 0)),
-        ELEMENT_FORM_REQUEST_SUBMIT => Some(("requestSubmit", 0)),
-        MEVENT_PREVENT_DEFAULT => Some(("preventDefault", 0)),
-        MEVENT_STOP_PROPAGATION => Some(("stopPropagation", 0)),
-        MEVENT_STOP_IMMEDIATE => Some(("stopImmediatePropagation", 0)),
-        MEVENT_COMPOSED_PATH => Some(("composedPath", 0)),
-        DOC_CREATE_EVENT => Some(("createEvent", 1)),
-        MEVENT_INIT_EVENT => Some(("initEvent", 1)),
-        MEVENT_INIT_UI_EVENT => Some(("initUIEvent", 1)),
-        MEVENT_INIT_MOUSE_EVENT => Some(("initMouseEvent", 1)),
-        MEVENT_INIT_CUSTOM_EVENT => Some(("initCustomEvent", 1)),
-        MEVENT_GET_MODIFIER_STATE => Some(("getModifierState", 1)),
-        _ => None,
-    }
-}
 
 pub(super) fn register(context: &mut Context) -> Result<(), String> {
     let event_proto = ObjectInitializer::new(context)
@@ -1098,12 +1086,8 @@ pub(super) fn try_set(
                 if !value.to_boolean() {
                     let shared = state(context);
                     let mut data = shared.borrow_mut();
-                    let passive = data.passive_listener_depth > 0;
-                    if !passive
-                        && let Some(ev) = data.modern_events.get_mut(id)
-                        && ev.cancelable
-                    {
-                        ev.canceled = true;
+                    if let Some(ev) = data.modern_events.get_mut(id) {
+                        ev.prevent_default();
                     }
                 }
                 return Ok(true);
@@ -1143,12 +1127,8 @@ pub(super) fn call(
             let id = mevent_receiver(this, context)?;
             let shared = state(context);
             let mut data = shared.borrow_mut();
-            let passive = data.passive_listener_depth > 0;
-            if !passive
-                && let Some(ev) = data.modern_events.get_mut(id)
-                && ev.cancelable
-            {
-                ev.canceled = true;
+            if let Some(ev) = data.modern_events.get_mut(id) {
+                ev.prevent_default();
             }
             Ok(JsValue::undefined())
         }
@@ -1577,15 +1557,14 @@ fn build_propagation_path(target: Target, nodes: &[Node]) -> Vec<Target> {
 pub(super) fn invoke_callback_object(
     callback: &JsObject,
     this_val: &JsValue,
+    event_id: usize,
     event_wrapper: &JsValue,
     property: bool,
     passive: bool,
     context: &mut Context,
 ) -> JsResult<bool> {
     modern::check_context(context)?;
-    if passive {
-        state(context).borrow_mut().passive_listener_depth += 1;
-    }
+    state(context).borrow_mut().modern_events[event_id].in_passive_listener = passive;
     let call_res = if callback.is_callable() {
         callback.call(this_val, std::slice::from_ref(event_wrapper), context)
     } else {
@@ -1605,9 +1584,7 @@ pub(super) fn invoke_callback_object(
             Err(e) => Err(e),
         }
     };
-    if passive {
-        state(context).borrow_mut().passive_listener_depth -= 1;
-    }
+    state(context).borrow_mut().modern_events[event_id].in_passive_listener = false;
     match call_res {
         Ok(ret) => Ok(property && ret.as_boolean() == Some(false)),
         Err(err) => {
@@ -1653,9 +1630,9 @@ pub(super) fn dispatch_modern_event(
                 context,
             ));
         }
+        // A caller may have stopped this event before dispatch. Clear the
+        // stop flags with the rest of the dispatch state at the end.
         ev.dispatching = true;
-        ev.stopped = false;
-        ev.immediate = false;
         ev.target = Some(target);
         ev.current = None;
         ev.phase = 0;
@@ -1692,30 +1669,22 @@ pub(super) fn dispatch_modern_event(
                 context,
             )?;
         }
-        // 2. At-target phase
-        if !state(context).borrow().modern_events[mevent_id].stopped {
+        // Both invocations use AT_TARGET, even for a non-bubbling event.
+        // Stopping propagation in capture skips the second invocation.
+        for capture in [true, false] {
+            if state(context).borrow().modern_events[mevent_id].stopped {
+                break;
+            }
             dispatch_modern_at(
                 mevent_id,
                 path[0],
                 &event_type,
-                true,
+                capture,
                 2,
                 cancelable,
                 &wrapper,
                 context,
             )?;
-            if !state(context).borrow().modern_events[mevent_id].immediate {
-                dispatch_modern_at(
-                    mevent_id,
-                    path[0],
-                    &event_type,
-                    false,
-                    2,
-                    cancelable,
-                    &wrapper,
-                    context,
-                )?;
-            }
         }
         // 3. Bubbling phase
         if bubbles {
@@ -1956,13 +1925,17 @@ fn dispatch_modern_at(
         };
         let invoke_res = if entry.3 == caller_world {
             let this_val = from_host(owner.value(), context)?;
-            invoke_callback_object(&entry.0, &this_val, wrapper, entry.1, entry.2, context)
+            invoke_callback_object(
+                &entry.0, &this_val, mevent_id, wrapper, entry.1, entry.2, context,
+            )
         } else {
             super::enter_world_in_context(entry.3, context);
             let r = (|| {
                 let this_val = from_host(owner.value(), context)?;
                 let ev_wrap = wrap_modern_event(mevent_id, flavor, context)?;
-                invoke_callback_object(&entry.0, &this_val, &ev_wrap, entry.1, entry.2, context)
+                invoke_callback_object(
+                    &entry.0, &this_val, mevent_id, &ev_wrap, entry.1, entry.2, context,
+                )
             })();
             super::enter_world_in_context(caller_world, context);
             r

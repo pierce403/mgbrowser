@@ -21,6 +21,10 @@ including query strings are private local data, not encrypted secrets. Do not
 bookmark sensitive token-bearing URLs. There are no folders, rename, import,
 export or per-site settings yet. Cookies remain memory-only.
 
+If the page has no usable title, the bookmark shows up to the
+first 128 characters of its address. Opening it still uses the
+full saved address.
+
 Writes use a 0600 temporary file and atomic replacement. A nonblocking lock
 merges each change with the latest file, avoiding lost edits between windows.
 Opening the list reloads it. Another window's toolbar may remain stale until

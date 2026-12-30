@@ -78,6 +78,26 @@ grep -q '^WORKSPACE_RESTART_ARGS_OK tabs=3' "$scratch/browser.log"
 new_window=$(sed -n 's/^WINDOW id=\([0-9]*\).*/\1/p' "$scratch/browser.log" | tail -n 1)
 target/debug/examples/chrome_smoke "$new_window" "$scratch/about-after.png" about 34
 ! grep -q 'SCRIPT_SHUTDOWN_ERROR\|thread .*panicked' "$scratch/browser.log"
+# Reopening the same URLs must add visits to the original profile.
+python3 -B - "$scratch/config/mgbrowser/history.json" "${urls[@]}" <<'HISTORY'
+import json
+from pathlib import Path
+import sys
+import time
+
+path = Path(sys.argv[1])
+expected = {url: 2 for url in sys.argv[2:]}
+deadline = time.monotonic() + 5
+while True:
+    entries = json.loads(path.read_bytes())["entries"] if path.exists() else []
+    visits = {entry["url"]: entry["visits"] for entry in entries}
+    if len(entries) == len(expected) and visits == expected:
+        break
+    if time.monotonic() >= deadline:
+        raise SystemExit(f"Unexpected saved visits after restart: {visits!r}")
+    time.sleep(0.1)
+print("RESTART_SAVED_VISITS_OK", len(entries))
+HISTORY
 printf 'NATIVE_WORKSPACE_RESTART_OK tabs=3 new_windows=1\n'
 SMOKE
 printf 'WORKSPACE_RESTART_SMOKE_OK %s\n' "$scratch"

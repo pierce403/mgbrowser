@@ -420,17 +420,15 @@ fn rtl_physical_justify_flips_inline_edges_and_nonhorizontal_writing_modes_retai
             let css =
                 format!("display:{display};justify-content:right;writing-mode:{writing_mode}");
             let (style, diagnostics) = computed_with_diagnostics(&css);
-            // The pinned Servo configuration rejects this property at parse
-            // time. Its retained initial horizontal snapshot is not itself an
-            // unsupported computed value, and must not imply vertical support.
+            // Stylo now cascades the value. Horizontal fallback must still be
+            // diagnosed even though the adapter can use the physical boxes.
             assert!(!style.layout.unsupported, "{css}");
             assert_eq!(diagnostics.omitted, 0, "{css}");
-            assert!(
-                diagnostics.entries.iter().any(
-                    |entry| entry.kind == "css-parse" && entry.message.contains("writing-mode")
-                ),
-                "{css}"
-            );
+            assert_eq!(diagnostics.entries.len(), 1, "{css}: {diagnostics:?}");
+            let entry = &diagnostics.entries[0];
+            assert_eq!(entry.kind, "css-unsupported");
+            assert!(entry.message.contains("writing-mode"), "{css}");
+            assert!(entry.node.is_some(), "{css}");
             for view in views(&style) {
                 assert_eq!(view.validate(), Ok(()), "{css}");
                 assert_eq!(

@@ -18,15 +18,19 @@ pub(super) fn prepare(layout: &mut Layout<'_, '_>) {
             layout.fail(id, "anonymous table discovery work limit");
             return;
         }
+        let display = layout.styles[id].display;
+        let table = is_table(display);
         if layout.document.nodes[id].tag == "#text"
-            || !matches!(
-                layout.styles[id].display,
-                Display::Block | Display::InlineBlock | Display::ListItem | Display::TableCell
-            )
+            || (!table
+                && !matches!(
+                    display,
+                    Display::Block | Display::InlineBlock | Display::ListItem | Display::TableCell
+                ))
         {
             continue;
         }
         let mut cells = Vec::new();
+        let mut captions = Vec::new();
         let mut columns = 0usize;
         let mut mixed = false;
         for index in 0..layout.document.nodes[id].children.len() {
@@ -41,6 +45,10 @@ pub(super) fn prepare(layout: &mut Layout<'_, '_>) {
                 || matches!(style.layout.position, Position::Absolute | Position::Fixed)
                 || (node.tag == "#text" && node.text.chars().all(is_css_space))
             {
+                continue;
+            }
+            if table && style.display == Display::TableCaption {
+                captions.push(child);
                 continue;
             }
             if node.tag == "#text" || style.display != Display::TableCell {
@@ -103,10 +111,12 @@ pub(super) fn prepare(layout: &mut Layout<'_, '_>) {
             layout.fail(id, "anonymous table column limit (256)");
             return;
         }
-        layout.anonymous_tables[id] = true;
+        // A real table needs only the row. Its own box still sets the width.
+        layout.anonymous_tables[id] = !table;
         layout.table_cache.insert(
             id,
             Table {
+                captions,
                 rows: vec![(None, false, cells)],
                 collapsed_cols: Vec::new(),
                 columns,

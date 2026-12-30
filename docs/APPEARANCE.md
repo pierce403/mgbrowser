@@ -40,6 +40,13 @@ minimum sizes. Desktop title bars remain controlled by the window manager.
 
 ## Saved preferences
 
+At a window size of at least 600 by 320 logical pixels, Settings
+shows **Search engine** and **Bookmarks bar** beside the size
+controls. Click the engine name to cycle through DuckDuckGo, Google
+and Wikipedia. Click **Hidden** or **Shown** to toggle the bar.
+The same choices work with Tab and Enter. Smaller windows keep
+their existing preferences.
+
 The small JSON file is `$XDG_CONFIG_HOME/mgbrowser/settings.json`, or
 `~/.config/mgbrowser/settings.json` when XDG_CONFIG_HOME is unset or relative:
 
@@ -80,8 +87,10 @@ HTTP warning retention and unchanged page/no-chrome pixels. Host tests cover
 bounded persistence, XDG paths, malformed files and save failures. The native
 `tools/theme-smoke.sh` acceptance test uses an isolated session bus and temporary
 configuration to exercise the packaged executable, explicit overrides, live
-system changes, restart persistence and the window-manager hint. It does not
-change the real desktop's preference.
+system changes, restart persistence and the window-manager hint. It waits for
+the Settings menu item and each theme button in a native frame before clicking,
+then checks that closing Settings restores the original page pixels. It leaves
+the real desktop preference unchanged.
 
 Display sizing adds bounded DPI/parser and preference-migration tests, physical
 text/image/composition checks, logical hit geometry and CDP screenshot checks.

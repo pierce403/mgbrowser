@@ -247,13 +247,7 @@ pub fn render_scaled_cached(
         dom_nodes: document.nodes.len(),
         ..Default::default()
     };
-    let styled = !document.stylesheets.is_empty()
-        || !document.resources.is_empty()
-        || document
-            .nodes
-            .iter()
-            .any(|node| node.has("style") || matches!(node.tag.as_str(), "svg" | "canvas"));
-    if styled {
+    if document.uses_style(&document.stylesheets) {
         let cache_key = (doc_key, viewport.width, viewport.height);
         let computed = if doc_key != 0
             && style_cache.key == Some(cache_key)

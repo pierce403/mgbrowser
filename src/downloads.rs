@@ -5,7 +5,7 @@
 
 use mg_chassis::downloads::{MAX_DOWNLOAD_BYTES, PendingDownload, sanitize_download_filename};
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::Write,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
@@ -48,13 +48,7 @@ impl DownloadStore {
             .dir
             .as_ref()
             .ok_or("No absolute Downloads directory configured (set HOME or XDG_DOWNLOAD_DIR)")?;
-        fs::create_dir_all(dir)
-            .map_err(|e| format!("Cannot create Downloads directory {}: {e}", dir.display()))?;
-        let meta = fs::symlink_metadata(dir)
-            .map_err(|e| format!("Cannot inspect Downloads directory: {e}"))?;
-        if !meta.is_dir() {
-            return Err("Downloads target must be a real directory, not a symlink".into());
-        }
+        prepare_directory(dir)?;
         let safe_name = sanitize_download_filename(
             Some(&pending.suggested_filename),
             &pending.url,
@@ -70,24 +64,8 @@ impl DownloadStore {
                 format!("{stem} ({attempt}).{ext}")
             };
             let target = dir.join(&candidate_name);
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&target)
-            {
-                Ok(mut file) => {
-                    let write_res = (|| -> std::io::Result<()> {
-                        file.write_all(&pending.body)?;
-                        file.sync_all()
-                    })();
-                    if let Err(err) = write_res {
-                        let _ = fs::remove_file(&target);
-                        return Err(format!("Failed writing download: {err}"));
-                    }
-                    return Ok(target);
-                }
+            match create_file(&target) {
+                Ok(file) => return write_file(file, target, &pending.body),
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(err) => {
                     return Err(format!(
@@ -120,31 +98,40 @@ impl DownloadStore {
         {
             return Err("Invalid download target filename".into());
         }
-        fs::create_dir_all(dir)
-            .map_err(|e| format!("Cannot create Downloads directory {}: {e}", dir.display()))?;
-        let meta = fs::symlink_metadata(dir)
-            .map_err(|e| format!("Cannot inspect Downloads directory: {e}"))?;
-        if !meta.is_dir() {
-            return Err("Downloads target must be a real directory, not a symlink".into());
-        }
+        prepare_directory(dir)?;
         let target = dir.join(exact_name);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&target)
+        let file = create_file(&target)
             .map_err(|err| format!("Cannot create download file {}: {err}", target.display()))?;
-        let write_res = (|| -> std::io::Result<()> {
-            file.write_all(body)?;
-            file.sync_all()
-        })();
-        if let Err(err) = write_res {
-            let _ = fs::remove_file(&target);
-            return Err(format!("Failed writing download: {err}"));
-        }
-        Ok(target)
+        write_file(file, target, body)
     }
+}
+
+fn prepare_directory(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir)
+        .map_err(|e| format!("Cannot create Downloads directory {}: {e}", dir.display()))?;
+    let meta = fs::symlink_metadata(dir)
+        .map_err(|e| format!("Cannot inspect Downloads directory: {e}"))?;
+    if !meta.is_dir() {
+        return Err("Downloads target must be a real directory, not a symlink".into());
+    }
+    Ok(())
+}
+
+fn create_file(target: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(target)
+}
+
+fn write_file(mut file: File, target: PathBuf, body: &[u8]) -> Result<PathBuf, String> {
+    if let Err(err) = file.write_all(body).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&target);
+        return Err(format!("Failed writing download: {err}"));
+    }
+    Ok(target)
 }
 
 fn split_stem_ext(name: &str) -> (&str, &str) {

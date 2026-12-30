@@ -56,20 +56,21 @@ class ProcessControlTests(unittest.TestCase):
                 with self.assertRaises(type(error)):
                     self.assert_descendant_terminated(123456)
 
-    def cancel_when_created(self, path, cancel_event):
-        """Cancel only after the owned fixture has admitted its PID record."""
+    def watch_pid(self, path, cancel_event=None):
+        """Signal readiness only after the fixture has written its PID."""
         observed = threading.Event()
 
-        def cancel():
+        def watch():
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 if path.exists() and path.read_text().strip():
                     observed.set()
                     break
                 time.sleep(0.005)
-            cancel_event.set()
+            if cancel_event is not None:
+                cancel_event.set()
 
-        thread = threading.Thread(target=cancel)
+        thread = threading.Thread(target=watch)
         thread.start()
         self.addCleanup(thread.join, 3)
         return thread, observed
@@ -126,7 +127,7 @@ class ProcessControlTests(unittest.TestCase):
 
     def test_active_cancellation_kills_owned_group_before_reaping_leader(self):
         cancel_event = threading.Event()
-        thread, observed = self.cancel_when_created(self.root / "leader.pid", cancel_event)
+        thread, observed = self.watch_pid(self.root / "leader.pid", cancel_event)
         operations = []
         real_killpg = process_control.os.killpg
         real_wait = process_control.subprocess.Popen.wait
@@ -162,7 +163,7 @@ class ProcessControlTests(unittest.TestCase):
 
     def test_active_cancellation_terminates_owned_descendant(self):
         cancel_event = threading.Event()
-        thread, observed = self.cancel_when_created(self.root / "descendant.pid", cancel_event)
+        thread, observed = self.watch_pid(self.root / "descendant.pid", cancel_event)
         result = self.run_owned("import os,subprocess,sys,time; open('leader.pid','w').write(str(os.getpid())); p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']); open('descendant.pid','w').write(str(p.pid)); time.sleep(30)",
                                 cancel_event=cancel_event, timeout=3)
         thread.join(3)
@@ -247,12 +248,16 @@ class ProcessControlTests(unittest.TestCase):
         self.assertIs(result["completed"], False)
 
     def test_local_timeout_kills_group_and_reaps_leader(self):
-        result = self.run_owned("import os,time; open('leader.pid','w').write(str(os.getpid())); time.sleep(30)", timeout=0.15)
+        # The runner can kill the leader before Python executes its first line.
+        with patch.object(process_control, "_stop_group", wraps=process_control._stop_group) as stop:
+            result = self.run_owned("import time; time.sleep(30)", timeout=0.15)
         self.assertEqual(result["status"], "TIMEOUT")
         self.assertEqual(result["returncode"], -signal.SIGKILL)
         self.assertIs(result["completed"], False)
+        self.assertIs(result["cleanup_succeeded"], True)
         self.assertLess(result["elapsed_ms"], 1500)
-        pid = int((self.root / "leader.pid").read_text())
+        stop.assert_called_once()
+        pid = stop.call_args.args[0].pid
         with self.assertRaises(ChildProcessError):
             os.waitpid(pid, os.WNOHANG)
 
@@ -310,8 +315,31 @@ class ProcessControlTests(unittest.TestCase):
         self.assertIs(result["completed"], False)
 
     def test_timeout_terminates_descendants_sharing_the_owned_group(self):
-        result = self.run_owned("import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']); open('descendant.pid','w').write(str(p.pid)); time.sleep(30)", timeout=0.2)
+        thread, observed = self.watch_pid(self.root / "descendant.pid")
+        popen = process_control.subprocess.Popen
+
+        def start_fixture(*args, **kwargs):
+            # The runner charges launch to its original deadline. Include
+            # creation of the actual descendant in this fixture's launch.
+            process = popen(*args, **kwargs)
+            observed.wait(1)
+            return process
+
+        with patch.object(process_control.subprocess, "Popen", start_fixture):
+            result = self.run_owned(
+                "import subprocess,sys,time; "
+                "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']); "
+                "open('descendant.pid','w').write(str(p.pid)); time.sleep(30)",
+                timeout=0.2,
+            )
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(observed.is_set(), "Owned descendant never became ready")
         self.assertEqual(result["status"], "TIMEOUT")
+        self.assertEqual(result["returncode"], -signal.SIGKILL)
+        self.assertIs(result["completed"], False)
+        self.assertIs(result["cleanup_succeeded"], True)
+        self.assertLess(result["elapsed_ms"], 1500)
         self.assert_descendant_terminated(int((self.root / "descendant.pid").read_text()))
 
     def test_output_overflow_also_terminates_owned_descendants(self):

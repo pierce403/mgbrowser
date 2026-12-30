@@ -4,34 +4,26 @@
 //! Historical exact checkpoints below subtract only independently measured
 //! removed operator buffers under docs/STATIC_OPERATORS.md; other phases stay.
 
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
+#[path = "support/stack.rs"]
+pub mod stack;
+
+#[path = "support/vocabulary.rs"]
+mod vocabulary;
+
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{LIMIT, clean_runtime_only as runtime_delta, leave as leave_budget, report};
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
+use support::NoIo;
+
 const ORIGINAL: &str = "TypeError: property access on null or undefined";
 const CAUGHT: &str =
     "var rounds=0;for(var i=0;i<128;i++){try{null.length;}catch(e){rounds++;}}rounds;";
 const FINALLY: &str = "var prior=0;try{null.length;}finally{prior=7;}";
 const FUEL: &str = "var rounds=0,ticks=0;for(var i=0;i<128;i++){try{null.length;}catch(e){rounds++;}}while(true){ticks++;}";
-
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, _: &str, _: &str) -> Result<Value, String> {
-        panic!("diagnostic unexpectedly called Host.get")
-    }
-    fn set(&mut self, _: &str, _: &str, _: Value) -> Result<(), String> {
-        panic!("diagnostic unexpectedly called Host.set")
-    }
-    fn call(&mut self, _: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("diagnostic unexpectedly called Host.call")
-    }
-}
-
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
-}
 
 fn phase_tuple(report: AllocationReport) -> [u64; 7] {
     let phases = report.phases;
@@ -51,16 +43,6 @@ fn exact_report(runtime: &Runtime, accepted: u64, phases: [u64; 7]) {
     assert_eq!(report.accepted_bytes, accepted);
     assert_eq!(phase_tuple(report), phases);
     assert!(report.first_rejected.is_none());
-}
-
-fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
-    let mut expected = before.phases;
-    expected.runtime = after.phases.runtime;
-    assert_eq!(expected, after.phases);
-    assert!(before.first_rejected.is_none() && after.first_rejected.is_none());
-    let delta = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, delta);
-    delta
 }
 
 // Retain every old exact member block, source, phase and fuel assertion. The
@@ -84,19 +66,6 @@ fn function(runtime: &mut Runtime, body: &str) -> Value {
 
 fn invoke(runtime: &mut Runtime, function: Value, args: Vec<Value>) -> Result<Value, String> {
     runtime.invoke(function, Value::Undefined, args, &mut NoIo)
-}
-
-fn leave_budget(runtime: &mut Runtime, remaining: u64) {
-    runtime.set_global("padding", Value::String(vec![]));
-    let available = LIMIT - report(runtime).accepted_bytes;
-    assert!(available > remaining + 2);
-    runtime.set_global(
-        "padding",
-        Value::String(vec![b'p' as u16; ((available - remaining) / 2) as usize]),
-    );
-    let report = report(runtime);
-    assert!(report.first_rejected.is_none());
-    assert!((remaining..=remaining + 1).contains(&(LIMIT - report.accepted_bytes)));
 }
 
 fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
@@ -131,85 +100,7 @@ fn bootstrap_and_diagnostic_metadata_add_no_realm_storage() {
 #[test]
 fn fixed_whitelist_and_equal_length_redactions_have_identical_admitted_costs() {
     // This is the adopted public vocabulary, not names read from production.
-    let keys = [
-        "prototype",
-        "constructor",
-        "length",
-        "name",
-        "message",
-        "call",
-        "apply",
-        "bind",
-        "toString",
-        "valueOf",
-        "forEach",
-        "map",
-        "filter",
-        "some",
-        "every",
-        "reduce",
-        "push",
-        "pop",
-        "shift",
-        "unshift",
-        "slice",
-        "join",
-        "concat",
-        "indexOf",
-        "includes",
-        "reverse",
-        "appendChild",
-        "removeChild",
-        "insertBefore",
-        "remove",
-        "addEventListener",
-        "removeEventListener",
-        "querySelector",
-        "querySelectorAll",
-        "getElementById",
-        "getElementsByTagName",
-        "getElementsByClassName",
-        "createElement",
-        "createTextNode",
-        "setAttribute",
-        "getAttribute",
-        "hasAttribute",
-        "removeAttribute",
-        "textContent",
-        "innerHTML",
-        "innerText",
-        "style",
-        "classList",
-        "className",
-        "id",
-        "parentNode",
-        "parentElement",
-        "firstChild",
-        "lastChild",
-        "nextSibling",
-        "previousSibling",
-        "ownerDocument",
-        "documentElement",
-        "head",
-        "body",
-        "children",
-        "childNodes",
-        "forms",
-        "elements",
-        "document",
-        "navigator",
-        "location",
-        "href",
-        "search",
-        "cookie",
-        "userAgent",
-        "getComputedStyle",
-        "onload",
-        "onclick",
-        "submit",
-        "focus",
-    ];
-    for key in keys {
+    for key in vocabulary::MEMBER_KEYS {
         let mut results = Vec::new();
         for (units, label) in [
             (key.encode_utf16().collect(), key),
@@ -563,39 +454,11 @@ fn pending_fault_and_mixed_expression_recursion_stay_bounded_on_default_stack() 
         }
         return;
     }
-    use std::{
-        process::{Child, Command, Stdio},
-        time::{Duration, Instant},
-    };
-    struct OwnedChild(Child);
-    impl Drop for OwnedChild {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "pending_fault_and_mixed_expression_recursion_stay_bounded_on_default_stack",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("start only the owned diagnostic resource child"),
+    stack::run(
+        "pending_fault_and_mixed_expression_recursion_stay_bounded_on_default_stack",
+        CHILD,
+        10,
+        10,
+        stack::Output::Quiet,
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            assert!(status.success(), "owned diagnostic child failed: {status}");
-            break;
-        }
-        assert!(Instant::now() < deadline, "owned diagnostic child deadline");
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }

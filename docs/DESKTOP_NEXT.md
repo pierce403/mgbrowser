@@ -1,9 +1,9 @@
 # Desktop inspection, workspaces and Google News
 
 Requested 2026-09-17. Native inspection and the bounded tab workspace shipped in
-v0.8.0. Playwright and faithful Google News reading remain separate unfinished
-gates. Retain Rust-only implementation backends, verified HTTPS, restricted
-page execution and existing regression assertions.
+v0.8.0. Pinned Playwright control shipped in v0.9.29. Faithful Google News
+reading remains open. Retain Rust-only implementation backends, verified
+HTTPS, restricted page execution and existing regression assertions.
 
 ## Native inspection and diagnostics: T-019 / F-022
 
@@ -40,8 +40,9 @@ Window creation failure and canceled drags cannot lose
 a tab. Closing a tab invalidates stale loading results and cancels/reaps its
 script child; existing HTTP threads finish under bounded transport timeouts,
 not immediate socket cancellation. Other tabs survive.
-Restart reopens committed URLs with fresh sessions in one window, explicitly
-discarding pane placement, unsaved forms, cookies and history.
+Restart reopens committed web URLs in one pane of a new window. Unsaved
+forms, cookies and each tab's navigation history are lost. Visits saved
+in the profile remain available in History.
 
 Acceptance: new/switch/close/reorder, Ctrl+T/W/Tab, detach/redock and left/right
 drop previews through native input; state preservation; correct focused-pane
@@ -49,25 +50,21 @@ input at 100/125/200%; transactional failures and caps; final-window exit only.
 CDP stays bound to stable tab identities, never silently following the active tab.
 v0.8.0 exposes all live tabs through discovery and explicit attachment;
 moving a tab retains its target and closing it invalidates that target's routes.
-Automatic attachment remains absent. The next source increment adds real
-protocol-driven creation/activation/closure through the native workspace owner;
-its release acceptance remains pending in [TARGET_LIFECYCLE.md](TARGET_LIFECYCLE.md).
+The [native workspace owner](TARGET_LIFECYCLE.md) gained protocol-driven
+creation, activation and closure in v0.9.21. Automatic attachment followed
+in v0.9.29.
 
 ## Pinned Playwright acceptance: T-021 / F-024
 
-Use unmodified Playwright APIs and a pinned client, initially playwright-core
-1.58.2. Record protocol traffic against owned local fixtures. The present CDP
-server is not compatible. v0.8.0 fixes trailing-slash discovery, but the
-pinned probe still fails at `Target.setAutoAttach` over both HTTP and WebSocket.
-It needs real auto-attach/target lifecycles, frame lifecycle and Runtime
-contexts/handles. Locator evaluation needs the DOM APIs used by the injected
-script, not merely successful initialization replies.
+Run the [pinned client checks](PLAYWRIGHT.md) with unmodified
+`playwright-core` 1.58.2 against the packaged browser. Both HTTP and
+WebSocket connections must enumerate and create pages, navigate, read the
+title, fill and submit a real form, capture its result, observe a missing
+stylesheet's 404 and reject an unknown method. Closing the new page must
+preserve the original. These checks disable page scripts, so they do not
+establish JavaScript console or exception reporting. The separate headless
+pipe suite uses the browser defaults and also tests downloads.
 
-Required journey: connect, enumerate/create/select pages, navigate, read title,
-locate/fill/click an actual form, follow its result, capture a screenshot, receive
-page/console/resource errors, and close a page without retargeting another.
-Missing protocol behavior must return useful errors. Broad compatibility remains
-unverified until this exact client journey passes against the packaged binary.
 Do not execute injected/page JavaScript outside the restricted worker or rewrite
 Playwright assertions to treat an unsupported method as success.
 

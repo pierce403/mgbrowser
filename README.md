@@ -265,8 +265,8 @@ install/reinstall, worker/session/Boa/CSSOM/desktop/icon checks and actual
 v0.9.20 update/no-op pass. The downloaded executable passes all13 existing native
 helpers, both Runtime proofs, the new Target proof, eight layout proofs and
 both frozen direct-worker suites. All58 additive public images were inspected.
-The website installer delivers v0.9.21. Autoattachment, downloads, promise
-awaiting, utility worlds and the unchanged full Playwright journey remain open.
+At v0.9.21, autoattachment, downloads, promise awaiting, utility worlds
+and the full Playwright journey were still open.
 The high-severity undici build-tool dependency alert remains unresolved; it is
 not part of the Rust browser payload, and passing release checks do not resolve it.
 [Contract](docs/TARGET_LIFECYCLE.md), [release notes](docs/RELEASE-v0.9.21.md) and
@@ -665,26 +665,14 @@ native windows or form left/right page groups. Moves preserve the live page,
 including form edits and its script realm. Initial limits: 16 tabs, four windows
 and two groups per window. [Desktop scope](docs/DESKTOP_NEXT.md).
 
-**Ordinary Playwright compatibility remains unfinished.**
-Stable CDP targets and a failing pinned-client acceptance test are foundations,
-not a claim that ordinary Playwright locators work.
-The fresh ordinary-client probe, on public v0.9.21, fails target
-auto-attachment/download initialization before title or locators. That probe
-explicitly disables page scripts rather than assuming a default. The
-[worker-backed Runtime foundation](docs/RUNTIME_AUTOMATION.md) ships in v0.9.20,
-with packaged/public native execution and tab-move proofs. It is a synchronous
-main-world subset, not ordinary Playwright or locator compatibility. Promise
-awaiting, utility worlds and broader target/download behavior remain unfinished.
-v0.9.21 adds real native create/activate/close under the
-[Target lifecycle contract](docs/TARGET_LIFECYCLE.md), not autoattachment or
-download initialization.
-The next scoped increment requires both ordinary connection paths, actual
-utility-world title and initialized blank-page creation/closure. The
-[startup contract](docs/AUTOMATION_STARTUP.md) freezes genuine pre-navigation
-waiting; permission/world/download design and the full unchanged client journey
-remain open. This plan adds no browser capability or resource allowance.
-[Playwright acceptance](docs/PLAYWRIGHT.md) and the
-[signed-out News reading scope](docs/GOOGLE_NEWS.md) keep their remaining gates explicit.
+**Playwright control** shipped in v0.9.29 for the unmodified
+`playwright-core` 1.58.2 client. Connect to a running browser over HTTP
+or WebSocket with `chromium.connectOverCDP`, or pass the mgbrowser
+executable to `chromium.launch` for headless control over a pipe.
+The local checks exercise page creation, locator fill and click, Unicode
+form submission, a screenshot and page closure. The pipe checks also
+verify downloads. See [Playwright acceptance](docs/PLAYWRIGHT.md) for
+commands, tested configurations and development build limits.
 
 Wheel scrolling now eases over 150 ms. Repeated input accumulates and reversing
 responds immediately; clicks, keys and navigation stop motion at the visible
@@ -693,10 +681,11 @@ touchpad support or a guarantee of 60 fps on the software renderer.
 
 About shows download progress with received bytes and percentage when the server
 provides a total size. After an update installs, **Menu > About > Restart now** immediately launches the
-updated binary and reopens committed tab URLs in one window. Saved settings/bookmarks and the
-scripting preference carry over; unsaved edits, cookies and browsing history do
-not; pane/window placement is not restored. Restart is always your choice,
-never forced. [Update details](docs/UPDATES.md).
+updated binary and reopens your tabs in one pane of a new window.
+It reloads web pages, reopens built-in pages and keeps blank tabs blank.
+The browser keeps saved settings, bookmarks, browsing history and the scripting
+preference. You lose unsaved edits, cookies and the Back and Forward lists
+for each tab. You choose when to restart. [Update details](docs/UPDATES.md).
 
 The single-row navigation bar groups **Back, Forward, Refresh and Bookmark** to
 the left of the URL, with a **hamburger menu** on the right. The redundant browser/
@@ -855,7 +844,8 @@ See [updater behavior and trust](docs/UPDATES.md).
   remain placeholders. Dynamic resources are not fetched.
 - Linux X11/XWayland is the supported GUI target. Cookies are memory-only.
 - Navigation and script budgets apply per tab/worker, not as a whole-workspace
-  memory or CPU quota. Ordinary Playwright remains unsupported.
+  memory or CPU quota. Playwright coverage is limited to the
+  [pinned client journeys](docs/PLAYWRIGHT.md).
 - The restricted JavaScript worker is **not a sandbox for the browser as a whole**.
 - Do not use this release for banking, sensitive authenticated browsing, or
   arbitrary hostile websites.

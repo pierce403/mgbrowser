@@ -1,8 +1,10 @@
 //! Height percentages must not accidentally use the containing block's width.
+pub mod common;
+
+use common::{fonts, rect};
 use mg_sparkle::{
     document::{Document, ResourceData, parse},
-    paint::Fonts,
-    render::{Action, Controls, Frame, LayoutBox, Viewport, render},
+    render::{Action, Controls, Frame, Viewport, render},
 };
 
 fn document(body: &str) -> Document {
@@ -15,14 +17,7 @@ fn document(body: &str) -> Document {
 }
 
 fn frame(document: &Document, width: u32, height: u32, scroll: i32) -> Frame {
-    let mut fonts = Fonts::from_bytes(
-        std::fs::read(
-            std::env::var("MGBROWSER_FONT")
-                .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let mut fonts = fonts();
     let frame = render(
         document,
         &mut fonts,
@@ -41,11 +36,6 @@ fn frame(document: &Document, width: u32, height: u32, scroll: i32) -> Frame {
             .any(|d| d.kind == "layout-fallback")
     );
     frame
-}
-
-fn rect<'a>(document: &Document, frame: &'a Frame, selector: &str) -> &'a LayoutBox {
-    let node = document.query_selector(0, selector).unwrap().unwrap();
-    frame.boxes.iter().rev().find(|b| b.node == node).unwrap()
 }
 
 #[test]

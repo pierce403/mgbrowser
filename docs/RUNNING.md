@@ -13,6 +13,8 @@ Sans at common Linux locations. Set `MGBROWSER_FONT=/absolute/path/font.ttf` to
 choose another file; this reads font data and does not call a platform font API.
 The matching DejaVu/Liberation bold file is loaded when available. Set
 `MGBROWSER_FONT_BOLD` to supply a corresponding bold face for a custom font.
+Desktop and headless tabs reuse the regular and bold fonts loaded at
+startup. Restart the browser to pick up changes to those files.
 
 Use Ctrl+L to edit the URL, Enter to navigate, Tab to move between document input
 fields, Enter in a field to submit its form, and the mouse to activate links and
@@ -22,14 +24,67 @@ The duplicate title row is removed. Alt+Left/Right navigates history;
 Ctrl+R or F5 refreshes the loaded page, ignoring unsubmitted address edits.
 Ctrl+D toggles a bookmark; Menu > Bookmarks or Ctrl+Shift+O opens the saved list.
 See [bookmarks](BOOKMARKS.md). URL selection highlights only the displayed text.
-Text editing initially supports typing, select-all, and Backspace;
-there is no clipboard or full cursor/selection editor yet.
+Use Left and Right to move the caret and hold Shift to extend a selection.
+Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes.
+Middle-click pastes the X11 primary selection into an editable field.
+See [clipboard timing](#clipboard-timing).
 
-v0.8.0 adds right-click **Inspect element**, **F12** and
-**Ctrl+Shift+I**. The native read-only Elements/Diagnostics panel shows painted
-DOM identity and bounded CSS/resource/script errors. Escape closes it; wheel
-and arrow/Page Up/Page Down keys scroll the panel without affecting the page.
-This is not the Chrome DevTools frontend or a JavaScript debugger.
+Use Menu > Settings > Search engine to cycle through DuckDuckGo,
+Google and Wikipedia. The address bar and the search form on
+`chrome://newtab` both use that choice. The label and destination
+update on open New Tab pages too. The input shrinks to leave
+room for the Search button on narrow pages up to 520 logical
+pixels wide. Typing a provider's full URL in the address bar
+opens that address directly.
+
+Type part of a built-in address such as `about:h` or
+`mg://se` to see matches for History or Settings. Choose
+the matching row with the arrow keys and press Enter, or
+click it. The address bar shows the full `chrome://` address
+after navigation. Pressing Enter without choosing a row
+still submits the text you typed.
+
+An open address bar menu updates when another tab changes
+history or bookmarks. A highlighted suggestion follows its
+address if it moves. If it disappears, the menu drops the
+highlight and Enter uses the text you typed. Clearing history
+keeps matching bookmarks.
+
+All six choices fit above the status bar at the minimum
+360 × 240 logical window size. In narrow windows the list
+extends to the left of the address field. Clicking the border
+of the list or Find bar leaves covered links and bookmarks alone.
+
+Changing or dismissing the choices, opening Find or tabbing
+into a page field cancels a press on a suggestion. Click again
+once the new choices or page are visible. Dragging from a
+suggestion leaves the page text underneath unselected.
+
+Use Ctrl+F to search the page, F3 for the next match,
+Shift+F3 for the previous one and Escape to close Find.
+After a page change or zoom, Find and Select All use the
+new layout even if the window has yet to repaint. A click
+cannot select text left over from the previous page.
+
+An explicit Unicode keysym in the X11 layout types its character
+even when the scalar shares a number with a control key. This
+includes fullwidth punctuation and supplementary characters.
+Glyph coverage depends on the chosen font. The browser refreshes
+the core X11 keyboard map when the server reports a change.
+When Shift has no separate symbol it uses the same key's
+unshifted symbol. ISO level switches and dead keys do not insert
+characters on their own. XKB group selection, composition and
+input methods remain outside this mapping.
+
+Right-click and choose **Inspect element** or toggle DevTools with **F12**
+or **Ctrl+Shift+I**. Use **Ctrl+Shift+J** for Console, **Ctrl+Shift+E** for
+Network and **Ctrl+Shift+C** for the element picker. Escape cancels the picker.
+When a browser dialog opens above DevTools, Tab and Enter operate the
+dialog. Escape dismisses the dialog and leaves the dock open. Wheel
+input over an open dialog or context menu leaves the Inspector at
+its current row. If a narrow window would put compact DevTools over the
+dialog, the dialog stays visible until dismissed. Activating the picker
+moves focus to Elements.
 See [Inspector controls and acceptance](INSPECTOR.md).
 
 Ctrl+T opens a blank tab, Ctrl+W closes the active tab and Ctrl+Tab /
@@ -60,9 +115,11 @@ Installed builds check on startup and daily; restart to run the installed update
 About shows received bytes and a progress bar while downloading: a percentage
 when the server supplies a size, otherwise an activity segment without a guessed
 percentage. Verification/installation is a separate stage. Once installed, About
-offers **Restart now**. It reopens committed tab URLs in one fresh window using
-the new executable; unsaved edits, cookies, history and pane placement are lost.
-Blank tabs reopen example.com. Restart is optional.
+offers **Restart now**. It reopens the tabs in one pane of a new window.
+HTTP and HTTPS pages reload. Built-in pages such as History reopen
+locally. Blank tabs stay blank.
+Unsaved edits, cookies and each tab's Back and Forward lists are lost.
+Saved visits remain in the profile's History list. Restart is optional.
 `--no-auto-update` or `MGBROWSER_NO_AUTO_UPDATE=1` disables background checks.
 See [update behavior and trust](UPDATES.md), including persistent opt-out.
 
@@ -80,9 +137,16 @@ Wayland scaling or independent page zoom. See [sizing details](APPEARANCE.md).
 
 ## What it renders
 
-HTML uses our bounded tokenizer/tree builder. Styled documents use Rust Stylo for
-computed CSS and our tree-based block/inline/table layout, with bounded Rust Taffy
-flex/grid sizing. Unstyled or rejected documents retain readable flow.
+HTML uses our bounded tokenizer/tree builder. A leading `<!doctype html>` or
+the [HTML legacy-compat form](https://html.spec.whatwg.org/multipage/syntax.html#the-doctype)
+selects the browser's default styles even on a page with no author CSS. Adding
+an empty style no longer changes the body margin, paragraph layout or link
+positions on those pages. Styled documents use Rust Stylo for computed CSS
+and our tree-based block/inline/table layout, with bounded Rust Taffy flex/grid
+sizing. Plain fragments with no style or resource input retain readable flow.
+That flow also remains available if style computation or layout fails. Mg
+does not implement full HTML quirks-mode selection.
+
 Rustybuzz shapes text and fontdue rasterizes regular/bold faces. Chassis downloads
 same-origin linked CSS and policy-checked PNG/JPEG/GIF/restricted static SVG images.
 After an image chain crosses origin, it sends/stores no cookies on later hops,
@@ -98,7 +162,148 @@ HTTP(S) uses our own HTTP/1.1 transport and the selected experimental RustCrypto
 TLS provider, with public trust roots and certificate verification. Cookies are
 memory-only. HTML zero-delay refreshes are bounded. The script worker has a
 restricted process boundary, but the browser's renderer/network do not. There is
-no credential store, HTTP/2, proxy configuration or persistent browsing profile.
+no credential store, HTTP/2 or proxy configuration.
+
+## Choosing a profile directory
+
+Pass `--user-data-dir DIR` or `--user-data-dir=DIR` to keep desktop
+preferences, bookmarks, browsing history, the open-tab snapshot and
+local storage together. The files are `settings.json`, `bookmarks.json`,
+`history.json`, `session.json` and `local_storage.json` directly in DIR.
+For example, run `mgbrowser --user-data-dir "reading profile" chrome://newtab`.
+Relative paths resolve against the starting working directory. A desktop
+restart keeps the selected directory. An empty or missing value is an error.
+Use UTF-8 paths for the command line and restart.
+
+Without the flag the desktop uses `$XDG_CONFIG_HOME/mgbrowser` or
+`$HOME/.config/mgbrowser`. Headless mode also honors a selected directory
+for history and local storage. It reads the same bookmarks, settings
+and previous session when it creates tabs, including when the browser
+starts with no windows. It does not write the desktop's open-tab snapshot.
+Cookies stay in memory. Downloads keep their own destination. The separate
+`--profile` performance measurement exits before desktop startup.
+
+Automatic saves leave `session.json` and `local_storage.json` in
+place if the browser cannot read their format or they exceed the
+file limits. The desktop shows **Could not save open tabs** if
+the session write fails. Check the terminal for details, including
+local storage errors. Keep a copy of any data you want to recover
+before clearing it. The next change to the open pages or local
+storage can be saved once the affected file is readable or removed.
+
+### Browsing history
+
+Press Ctrl+H or visit `chrome://history` to review saved visits.
+Revisiting an address moves it to the top and increments its
+visit count. History removes control characters from a title
+and keeps the first 128 characters. If only whitespace remains,
+it keeps the previous title. On a first visit it uses up to 128
+characters from the address. Both History and Bookmarks retain
+the full destination even when the displayed title is shorter.
+
+On the History, Bookmarks and New Tab pages, each saved page
+has a title link with its address below. The visit count comes
+before the address in History and Recent History. Long lines
+are clipped at the card edge. Find and Select All still include
+the clipped text. Find does not scroll sideways to reveal it.
+
+### Clearing saved browsing data
+
+The History dialog's **Clear all** button requests the same profile
+clear as Ctrl+Shift+Delete. Resizing a browser dialog keeps keyboard
+focus on the same action and row if still visible. If the control
+disappears, focus moves to **Close**. Check the focus ring before
+pressing Enter.
+
+When rows appear, disappear or change order in an open History,
+Bookmarks or Downloads list, focus moves to **Close** and the dialog
+drops pending clicks on the old list. After removing a visit or
+bookmark, use Tab or the arrow keys to select another entry.
+Pressing Enter a second time closes the dialog.
+
+Press Ctrl+Shift+Delete in a desktop window to clear the history,
+cookies, local storage, saved tab list and download list for the current
+profile. This also empties the list of recently closed tabs across
+the windows of this browser process, even if a file is busy.
+Bookmarks, settings and files already downloaded stay in place.
+The browser processes the request before a queued Ctrl+W can close its
+tab. If a saved file could not be cleared, the notice names the affected
+stores. Other clears still take effect. After releasing a busy file,
+repeat Ctrl+Shift+Delete to retry. An open page can create new data.
+
+### Reopening a closed tab
+
+Press Ctrl+Shift+T to reopen the most recently closed page. The
+browser keeps up to 32 addresses in memory. At the 16-tab limit,
+close an unused blank tab and try again. The failed attempt leaves
+the list intact. Closing a page adds its address to the front of
+the list. Reopening it starts a new navigation.
+
+### Restoring a saved session
+
+Use **Restore session** in the menu or follow the restore link on
+`chrome://newtab`. An idle blank or New Tab page can reopen the first
+saved address. Other saved pages open in new tabs. The desktop
+allows 16 tabs across all its windows.
+
+If there is no room, close an unused tab and choose **Restore
+session** again. The new tab page shows the remaining count.
+This also works if you started the desktop with `--restore-session`
+and explicit URLs that left too little room. The browser keeps
+waiting addresses in memory until you open them, clear browsing
+data or exit. The saved session file continues to track the
+current pages. A failed page load still uses its tab.
+
+While a tab waits for a new page, the saved session keeps the
+address and title of the page still on screen. Pressing Escape or
+receiving a download leaves that entry intact. A new document
+replaces it. If you clear browsing data during the wait, pressing
+Escape does not recreate the saved session.
+
+### Downloads in multiple tabs
+
+Open `chrome://downloads` or press Ctrl+J to check saved files.
+Press Ctrl+J again to close the Downloads dialog. Ctrl+H
+opens and closes History. Each shortcut closes only its own
+dialog.
+
+Desktop tabs in the same session share saved paths and failures.
+While a link is loading, only its original tab shows it as pending.
+Opening another tab does not copy that temporary row. The result
+appears in the other tabs when the request finishes.
+
+When a server suggests a filename in `Content-Disposition`,
+quoted names can include semicolons. If the server supplies
+both `filename*` and `filename`, Mg prefers a valid UTF-8 or
+Latin-1 name from `filename*`. It falls back to `filename` if
+the extended value cannot be decoded. Directory components
+are discarded before saving.
+
+Downloads can be up to 8 MiB each. The desktop creates a new file
+and adds a number before the extension if the name is taken.
+It tries the original name and numbers 1 through 999. Automation
+using `allowAndName` requests an exact identifier as the filename.
+If that name is taken the save fails. Neither mode overwrites an
+existing file.
+
+The manager keeps up to 64 entries, newest requests first.
+It drops a finished entry before a request still in progress.
+If a tab already has 64 requests waiting for a response or a
+save, it reports that the queue is full. Wait for a request to
+finish before trying again.
+
+**Clear list** removes completed and failed entries across
+desktop tabs. Active transfers continue and saved files stay
+in place. The button appears only when an entry can be removed.
+If a file finishes while the dialog is open, keyboard focus
+moves to **Close**.
+
+Ctrl+S saves the complete decoded page source in UTF-8.
+Stylesheets, images and later script changes stay separate.
+The desktop can save retained HTML up to 8 MiB. The default
+automation profile retains up to 1 MiB. The Sources panel
+shows at most 256 KiB. If the browser no longer has the
+complete source, it reports the problem and writes no file.
 
 ## Auto-width atomic height acceptance
 
@@ -128,6 +333,13 @@ events exercise application handlers, not independent physical input; this is
 not live-site, Playwright, full inline formatting or upstream WPT evidence.
 
 ## Experimental scripting
+
+Each script transaction can send up to 256 changes to each of
+`localStorage` and `sessionStorage`. At the limit, `setItem` can
+still replace a pending write to the same key if the key has
+not been removed and the replacement fits throughout replay.
+Otherwise it raises `QuotaExceededError` and keeps the previous
+value. See [Web Storage replay](PAGE_SESSIONS.md#web-storage-replay).
 
 Boa scripting is enabled by default since v0.9.4. On Linux x86_64, it can also
 be selected explicitly for fixture reproduction (`--disable-scripts` opts out):
@@ -856,6 +1068,30 @@ Selftests cover real restricted children and manager cleanup; simulated elapsed
 validation charges test cumulative accounting, not two seconds of real CPU work.
 No new CDP commands or Runtime evaluation are exposed.
 
+The Linux workspace tests require `Xvfb` on `PATH` for the two-client
+X11 clipboard roundtrip. The test starts a temporary server with TCP
+disabled and connects both clients to the display number it receives.
+It runs even when `DISPLAY` is unset and leaves the desktop's clipboard
+and primary selection alone. A missing server fails the test.
+To run just this check, use
+`cargo test --locked -p mg-browser --lib x11_clipboard_and_primary_roundtrip_between_two_clients`.
+
+Only one external text paste can be pending at once. A new paste
+supersedes it, including a middle click using text the browser owns.
+Each conversion has its own reply window so a late reply cannot
+complete a newer paste or Paste and go. The browser keeps its
+selection owner window throughout. Check overlapping requests,
+timeouts and text fallback with
+`cargo test --locked -p mg-browser --test clipboard_requests`.
+
+### Clipboard timing
+
+The desktop applies text it already owns before the next keystroke.
+For an external paste, keep the same tab, document, field and selection
+while the other application supplies the text. Changing the destination
+or editing the field can cancel the transfer. Retry at the new position
+if needed. This also applies to Paste and go and to changes made with CDP.
+
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --workspace --features legacy-test-engine --all-targets
@@ -864,6 +1100,22 @@ mkdir -p tmp
 rustc --edition=2024 tools/check-dependencies.rs -o tmp/check-dependencies
 tmp/check-dependencies
 ```
+
+For the original Butane default-stack regressions, also run
+
+```sh
+python3 -B tools/test_check_butane_stack.py
+python3 -B tools/check_butane_stack.py
+python3 -B tools/check_butane_stack.py --release
+```
+
+Four unit-test parents in the pinned JSPLAN source select pre-extraction
+`js::runtime::` paths. A zero-match child still exits successfully. The
+separate check uses Cargo's current library test executable and selects
+each child directly by its present name. It verifies the child flag,
+removes `RUST_MIN_STACK` and requires a unique passing result within the
+original five-second getter or fifteen-second depth deadline. The
+workspace test summary alone cannot confirm these bodies ran.
 
 For retained AST storage, build and explicitly run the standalone measurement
 example (ordinary example test harnesses do not run `main`):

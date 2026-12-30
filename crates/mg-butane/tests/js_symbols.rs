@@ -5,20 +5,13 @@
 //! https://tc39.es/ecma262/multipage/ecmascript-language-expressions.html#sec-relational-operators-runtime-semantics-evaluation
 //! No existing engine, page source, iterator protocol or unsupported syntax.
 
-use mg_butane::runtime::{Host, Runtime, Value};
+#[path = "support/stack.rs"]
+pub mod stack;
 
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, object: &str, key: &str) -> Result<Value, String> {
-        panic!("Unexpected host read: {object}.{key}");
-    }
-    fn set(&mut self, object: &str, key: &str, _: Value) -> Result<(), String> {
-        panic!("Unexpected host write: {object}.{key}");
-    }
-    fn call(&mut self, name: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("Unexpected host call: {name}");
-    }
-}
+mod support;
+
+use mg_butane::runtime::{Runtime, Value};
+use support::NoIo;
 
 fn yes(source: &str) {
     let mut runtime = Runtime::new();
@@ -407,54 +400,14 @@ fn recursive_primitive_hooks_fail_fatally_on_the_default_stack() {
         }
         return;
     }
-    use std::{
-        io::Read,
-        process::{Child, Command, Stdio},
-        time::{Duration, Instant},
-    };
-    struct OwnedChild(Child);
-    impl Drop for OwnedChild {
-        fn drop(&mut self) {
-            // Reap our child even if a wait, output read or assertion fails.
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "recursive_primitive_hooks_fail_fatally_on_the_default_stack",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            break status;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Owned Symbol-hook test child exceeded deadline"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    fn output(reader: impl Read) -> String {
-        let mut bytes = Vec::new();
-        reader.take(65_537).read_to_end(&mut bytes).unwrap();
-        assert!(bytes.len() <= 65_536, "Owned child output exceeded 64 KiB");
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-    let stdout = output(child.0.stdout.take().unwrap());
-    let stderr = output(child.0.stderr.take().unwrap());
-    assert!(
-        status.success(),
-        "Default-stack child {status}\n{stdout}\n{stderr}"
+    stack::run(
+        "recursive_primitive_hooks_fail_fatally_on_the_default_stack",
+        CHILD,
+        10,
+        10,
+        stack::Output::Capture {
+            limit: 65_536,
+            inherit_stdin: true,
+        },
     );
 }

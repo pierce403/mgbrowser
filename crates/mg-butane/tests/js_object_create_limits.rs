@@ -1,31 +1,17 @@
 //! Independent Object.create-only descriptor resource controls.
 //! Authored inputs; unchanged caps; no public descriptor-definition/reflection API.
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
-use std::{
-    io::Read,
-    process::{Child, Command, Stdio},
-    time::{Duration, Instant},
-};
+mod support;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, _: &str, _: &str) -> Result<Value, String> {
-        panic!("unexpected Host.get")
-    }
-    fn set(&mut self, _: &str, _: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected Host.set")
-    }
-    fn call(&mut self, _: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected Host.call")
-    }
-}
-fn report(runtime: &Runtime) -> AllocationReport {
-    let result = runtime.allocation_report();
-    assert!(result.is_valid(), "{result:?}");
-    assert_eq!(result.limit_bytes, LIMIT);
-    result
-}
+#[path = "support/stack.rs"]
+pub mod stack;
+
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{clean_runtime_only as runtime_delta, leave, report};
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+use support::NoIo;
+
 fn create(runtime: &mut Runtime, arguments: Vec<Value>) -> Result<Value, String> {
     runtime.invoke(
         Value::Native("Object.create".into()),
@@ -33,15 +19,6 @@ fn create(runtime: &mut Runtime, arguments: Vec<Value>) -> Result<Value, String>
         arguments,
         &mut NoIo,
     )
-}
-fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
-    let mut phases = before.phases;
-    phases.runtime = after.phases.runtime;
-    assert_eq!(phases, after.phases);
-    assert!(before.first_rejected.is_none() && after.first_rejected.is_none());
-    let result = after.phases.runtime - before.phases.runtime;
-    assert_eq!(after.accepted_bytes - before.accepted_bytes, result);
-    result
 }
 fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
     assert!(runtime.is_fatal());
@@ -54,17 +31,6 @@ fn latch(runtime: &mut Runtime, error: &str, first: AllocationReport) {
     assert_eq!(runtime.get_global("forbidden"), Value::Undefined);
     assert_eq!(report(runtime), first);
 }
-fn leave(runtime: &mut Runtime, remaining: u64) {
-    runtime.set_global("padding", Value::String(vec![]));
-    let available = LIMIT - report(runtime).accepted_bytes;
-    assert!(available > remaining + 2);
-    runtime.set_global(
-        "padding",
-        Value::String(vec![b'p' as u16; ((available - remaining) / 2) as usize]),
-    );
-    assert!((remaining..=remaining + 1).contains(&(LIMIT - report(runtime).accepted_bytes)));
-}
-
 #[test]
 fn bootstrap_and_legacy_omitted_or_undefined_map_costs_stay_unchanged() {
     for args in [vec![Value::Null], vec![Value::Null, Value::Undefined]] {
@@ -287,13 +253,6 @@ fn repeated_discarded_descriptor_results_keep_cumulative_storage_and_first_failu
     panic!("cumulative descriptor storage unexpectedly escaped the fixed cap");
 }
 
-struct OwnedChild(Child);
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 #[test]
 fn accessor_reentry_stays_fatal_and_latched_on_an_owned_default_stack() {
     const CHILD: &str = "MGBROWSER_OBJECT_CREATE_RESOURCE_CHILD";
@@ -320,39 +279,14 @@ fn accessor_reentry_stays_fatal_and_latched_on_an_owned_default_stack() {
         }
         return;
     }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "accessor_reentry_stays_fatal_and_latched_on_an_owned_default_stack",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let status = loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "owned accessor test timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    fn output(reader: impl Read) -> String {
-        let mut bytes = Vec::new();
-        reader.take(16_385).read_to_end(&mut bytes).unwrap();
-        assert!(bytes.len() <= 16_384);
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-    let stdout = output(child.0.stdout.take().unwrap());
-    let stderr = output(child.0.stderr.take().unwrap());
-    assert!(
-        status.success(),
-        "owned accessor child {status}: {stdout}\n{stderr}"
+    stack::run(
+        "accessor_reentry_stays_fatal_and_latched_on_an_owned_default_stack",
+        CHILD,
+        5,
+        5,
+        stack::Output::Capture {
+            limit: 16_384,
+            inherit_stdin: false,
+        },
     );
 }

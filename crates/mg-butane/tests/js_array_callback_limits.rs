@@ -1,10 +1,14 @@
 //! Independently authored resource/Host gates for docs/ARRAY_CALLBACKS.md.
 //! No website input, alternate evaluator, old-test edits, or relaxed limits.
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+#[path = "support/stack.rs"]
+pub mod stack;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::{clean_runtime_only as runtime_delta, leave, report};
+use mg_butane::runtime::{AllocationPhase, Host, Runtime, Value};
+
 const METHODS: [&str; 7] = [
     "forEach",
     "map",
@@ -125,12 +129,6 @@ impl Host for Collection {
     }
 }
 
-fn report(runtime: &Runtime) -> AllocationReport {
-    let r = runtime.allocation_report();
-    assert!(r.is_valid(), "{r:?}");
-    assert_eq!(r.limit_bytes, LIMIT);
-    r
-}
 fn call(
     runtime: &mut Runtime,
     host: &mut Collection,
@@ -152,28 +150,6 @@ fn call(
 }
 fn callback() -> Value {
     Value::Native("host.callback".into())
-}
-fn runtime_delta(before: AllocationReport, after: AllocationReport) -> u64 {
-    let mut p = before.phases;
-    p.runtime = after.phases.runtime;
-    assert_eq!(p, after.phases);
-    assert!(before.first_rejected.is_none() && after.first_rejected.is_none());
-    assert_eq!(
-        after.accepted_bytes - before.accepted_bytes,
-        after.phases.runtime - before.phases.runtime
-    );
-    after.accepted_bytes - before.accepted_bytes
-}
-fn leave(runtime: &mut Runtime, remaining: u64) {
-    runtime.set_global("padding", Value::String(vec![]));
-    let available = LIMIT - report(runtime).accepted_bytes;
-    assert!(available > remaining + 2);
-    runtime.set_global(
-        "padding",
-        Value::String(vec![b'p' as u16; ((available - remaining) / 2) as usize]),
-    );
-    assert!((remaining..=remaining + 1).contains(&(LIMIT - report(runtime).accepted_bytes)));
-    assert!(report(runtime).first_rejected.is_none());
 }
 fn latch(runtime: &mut Runtime, error: &str) {
     assert!(error.starts_with("JavaScript "), "{error}");
@@ -715,14 +691,6 @@ fn bound_prefix_aggregation_preserves_the_existing_argument_cap() {
     }
 }
 
-struct OwnedChild(Child);
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 #[test]
 fn callback_reentry_is_bounded_on_an_owned_default_stack() {
     const FLAG: &str = "MGBROWSER_ARRAY_CALLBACK_RESOURCE_CHILD";
@@ -748,29 +716,11 @@ fn callback_reentry_is_bounded_on_an_owned_default_stack() {
         }
         return;
     }
-    let mut child = OwnedChild(
-        Command::new(std::env::current_exe().unwrap())
-            .arg("--exact")
-            .arg("callback_reentry_is_bounded_on_an_owned_default_stack")
-            .arg("--nocapture")
-            .env(FLAG, "1")
-            .env_remove("RUST_MIN_STACK")
-            .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap(),
+    stack::run(
+        "callback_reentry_is_bounded_on_an_owned_default_stack",
+        FLAG,
+        5,
+        10,
+        stack::Output::Inherit,
     );
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            assert!(status.success(), "default-stack child failed: {status}");
-            break;
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "bounded callback child timed out"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }

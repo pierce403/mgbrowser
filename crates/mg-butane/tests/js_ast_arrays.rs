@@ -2,29 +2,17 @@
 //! against the frozen pre-finalization library before the documented repeated-
 //! eval Source-phase migration. No website or alternate engine input;
 //! geometry-specific admission gates are in js_ast_array_limits.
-use mg_butane::runtime::{AllocationPhase, AllocationReport, Host, Runtime, Value};
+mod support;
+
+#[path = "support/allocation.rs"]
+pub mod allocation;
+
+use allocation::report;
+use mg_butane::runtime::{AllocationPhase, AllocationReport, Runtime, Value};
 use mg_butane::{Expr, Stmt, syntax};
 use std::rc::Rc;
+use support::NoIo;
 
-const LIMIT: u64 = 4 * 1024 * 1024;
-struct NoIo;
-impl Host for NoIo {
-    fn get(&mut self, _: &str, _: &str) -> Result<Value, String> {
-        panic!("unexpected Host Get")
-    }
-    fn set(&mut self, _: &str, _: &str, _: Value) -> Result<(), String> {
-        panic!("unexpected Host Set")
-    }
-    fn call(&mut self, _: &str, _: Value, _: Vec<Value>) -> Result<Value, String> {
-        panic!("unexpected Host call")
-    }
-}
-fn report(runtime: &Runtime) -> AllocationReport {
-    let report = runtime.allocation_report();
-    assert!(report.is_valid(), "{report:?}");
-    assert_eq!(report.limit_bytes, LIMIT);
-    report
-}
 fn yes(source: &str) {
     let mut runtime = Runtime::new();
     assert_eq!(

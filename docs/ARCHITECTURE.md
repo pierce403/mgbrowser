@@ -81,11 +81,16 @@ unchanged worker, page-image and encoded-screenshot budgets.
   the original interpreter's regression API, not a page fallback.
 - **Sparkle:** `document::parse`, `paint::Fonts::from_bytes` and `render::render`
   provide a synchronous, headless document pipeline. Optional regular/bold face
-  data is accepted by `Fonts::from_bytes_with_bold`. `js_browser::boa::BoaPageRealm`
+  data is accepted by `Fonts::from_bytes_with_bold`. `Fonts::for_new_page`
+  shares the immutable face bytes and parsed rasterizers. Each page starts
+  with empty downloaded families, glyph and shaping caches and counters.
+  `js_browser::boa::BoaPageRealm`
   integrates Boa and the bounded Rust DOM; embedders own execution isolation.
   The original `js_browser::PageRealm` remains the test baseline.
 - **Chassis:** `Browser::new(fonts, scripts)` accepts caller-selected font data
-  and an `Arc<dyn scripts::ScriptRuntime>`. The host polls navigation, supplies
+  and an `Arc<dyn scripts::ScriptRuntime>`. The desktop and headless hosts
+  use `Browser::fonts_for_new_page` to keep the starting faces available
+  even after the first page closes. The host polls navigation, supplies
   pointer/key input, and displays the `Canvas` returned by `paint`. `BrowserCdp`
   can expose the documented loopback protocol subset for that same browser.
   The v0.9.20 Runtime foundation carries only typed operations/results
