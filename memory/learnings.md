@@ -625,3 +625,10 @@
   layout is correct. Include a display fallback such as
   flow-root in both paths. The DOM measurement can retain
   geometry even when the painted frame has a diagnostic.
+
+- 2026-12-30: `git diff -- 'crates/*/src'` matches nothing and prints no error, so a
+  review built on it can look clean while skipping the engines. Use
+  `':(glob)crates/*/src/**'` and check the file count first.
+- 2026-12-30: GitHub started no workflows for a push made moments after 131 PRs were
+  retargeted (cause likely, not proven). After every push, confirm the runs exist for
+  that exact commit before waiting on them; never tag a commit with no CI evidence.
